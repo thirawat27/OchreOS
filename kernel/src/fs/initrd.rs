@@ -99,10 +99,9 @@ fn octal(b: &[u8]) -> u64 {
     for &c in b {
         if c.is_ascii_digit() {
             v = v * 8 + (c - b'0') as u64;
-        } else if (c == 0 || c == b' ')
-            && v != 0 {
-                break;
-            }
+        } else if (c == 0 || c == b' ') && v != 0 {
+            break;
+        }
     }
     v
 }

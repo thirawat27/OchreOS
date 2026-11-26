@@ -117,9 +117,10 @@ impl Inode for RamInode {
             Content::Dir(c) => {
                 let n = c.get(name).ok_or(-err::ENOENT)?;
                 if let Content::Dir(sub) = &*n.content.lock()
-                    && !sub.is_empty() {
-                        return Err(-err::ENOTEMPTY);
-                    }
+                    && !sub.is_empty()
+                {
+                    return Err(-err::ENOTEMPTY);
+                }
                 c.remove(name);
                 Ok(())
             }

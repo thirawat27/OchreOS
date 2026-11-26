@@ -23,7 +23,19 @@ pub fn caption_buttons(r: Rect, flags: u32) -> [Option<Rect>; 3] {
 
 /// Window frame: title text, app icon, caption buttons, outline.
 #[allow(clippy::too_many_arguments)]
-pub fn frame(c: &mut Canvas, fonts: &mut FontSet, r: Rect, rad: i32, title: &str, app: &str, flags: u32, focused: bool, hover: Option<u8>, pressed: Option<u8>, t: &Theme) {
+pub fn frame(
+    c: &mut Canvas,
+    fonts: &mut FontSet,
+    r: Rect,
+    rad: i32,
+    title: &str,
+    app: &str,
+    flags: u32,
+    focused: bool,
+    hover: Option<u8>,
+    pressed: Option<u8>,
+    t: &Theme,
+) {
     let fg = if focused { t.text } else { t.text2 };
     icons::draw(c, icons::for_app(app), r.x + 12, r.y + 8, 16);
     let btns = caption_buttons(r, flags);
@@ -72,7 +84,13 @@ pub fn frame(c: &mut Canvas, fonts: &mut FontSet, r: Rect, rad: i32, title: &str
 }
 
 pub fn accent_button(c: &mut Canvas, fonts: &mut FontSet, r: Rect, label: &str, hover: bool, pressed: bool, t: &Theme) {
-    let bg = if pressed { t.accent_pressed } else if hover { t.accent_hover } else { t.accent };
+    let bg = if pressed {
+        t.accent_pressed
+    } else if hover {
+        t.accent_hover
+    } else {
+        t.accent
+    };
     c.round_rect(r, 6, bg);
     c.round_rect_outline(r, 6, color::alpha(color::WHITE, 40));
     let tw = fonts.measure(label, 13.0, Style::Bold);
@@ -175,7 +193,19 @@ pub fn dock_layout_fx(w: i32, h: i32, n: usize, mag: f32, cursor_x: i32) -> Dock
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn dock(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, backdrop: &[Px], items: &[DockItem], hover: Hover, pressed: Hover, lang: u32, fx: &DockFx) {
+pub fn dock(
+    c: &mut Canvas,
+    fonts: &mut FontSet,
+    t: &Theme,
+    w: i32,
+    h: i32,
+    backdrop: &[Px],
+    items: &[DockItem],
+    hover: Hover,
+    pressed: Hover,
+    lang: u32,
+    fx: &DockFx,
+) {
     let l = dock_layout_fx(w, h, items.len(), fx.mag, fx.cursor_x);
     island(c, l.bar, DOCK_RADIUS, backdrop, w, t);
     let lift = |idx: usize| fx.bounce.iter().find(|b| b.0 == idx).map(|b| b.1 as i32).unwrap_or(0);
@@ -204,7 +234,13 @@ pub fn dock(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, back
         }
     }
     if let Hover::Dock(i) = hover {
-        let (r, name) = if i == 0 { (l.launcher, icons::app_name("launcher", lang)) } else if let (Some(it), Some(r)) = (items.get(i - 1), l.items.get(i - 1)) { (*r, icons::app_name(&it.app, lang)) } else { return };
+        let (r, name) = if i == 0 {
+            (l.launcher, icons::app_name("launcher", lang))
+        } else if let (Some(it), Some(r)) = (items.get(i - 1), l.items.get(i - 1)) {
+            (*r, icons::app_name(&it.app, lang))
+        } else {
+            return;
+        };
         tooltip(c, fonts, r.x + r.w / 2, r.y.min(l.bar.y) - 8, name);
     }
 }

@@ -134,36 +134,39 @@ fn discover(dt: Option<DeviceTree>, acpi: Option<&'static crate::acpi::Info>) ->
     let mut uart = None;
     if let Some(i) = acpi
         && let Some(g) = i.uart
-            && g.address != 0 && g.space == 0 {
-                // SPCR interface types: 3 = PL011, 0xd/0xe = SBSA generic (PL011 subset), 0x10 = BCM2835 mini UART
-                match i.uart_type {
-                    0x03 | 0x0d | 0x0e => uart = Some((g.address, UartKind::Pl011)),
-                    0x10 => uart = Some((g.address, UartKind::MiniUart)),
-                    t => klog!("platform: SPCR UART type {:#x} at {:#x} not supported", t, g.address),
-                }
-            }
-    if uart.is_none()
-        && let Some(t) = dt.as_ref() {
-            let kind = |n: usize| {
-                if t.is_compatible(n, &["arm,pl011", "arm,sbsa-uart"]) {
-                    Some(UartKind::Pl011)
-                } else if t.is_compatible(n, &["brcm,bcm2835-aux-uart"]) {
-                    Some(UartKind::MiniUart)
-                } else {
-                    None
-                }
-            };
-            // /chosen stdout-path first, then the first enabled PL011, then a mini UART.
-            let chosen = t.child(0, "chosen").and_then(|c| t.prop_str(c, "stdout-path").or_else(|| t.prop_str(c, "linux,stdout-path")));
-            let stdout = chosen.and_then(|p| t.find_path(p)).filter(|&n| t.enabled(n) && kind(n).is_some());
-            let node = stdout
-                .or_else(|| t.find_compatible(&["arm,pl011", "arm,sbsa-uart"]).next())
-                .or_else(|| t.find_compatible(&["brcm,bcm2835-aux-uart"]).next());
-            if let Some(n) = node
-                && let (Some(&(a, _)), Some(k)) = (t.reg(n).first(), kind(n)) {
-                    uart = Some((a, k));
-                }
+        && g.address != 0
+        && g.space == 0
+    {
+        // SPCR interface types: 3 = PL011, 0xd/0xe = SBSA generic (PL011 subset), 0x10 = BCM2835 mini UART
+        match i.uart_type {
+            0x03 | 0x0d | 0x0e => uart = Some((g.address, UartKind::Pl011)),
+            0x10 => uart = Some((g.address, UartKind::MiniUart)),
+            t => klog!("platform: SPCR UART type {:#x} at {:#x} not supported", t, g.address),
         }
+    }
+    if uart.is_none()
+        && let Some(t) = dt.as_ref()
+    {
+        let kind = |n: usize| {
+            if t.is_compatible(n, &["arm,pl011", "arm,sbsa-uart"]) {
+                Some(UartKind::Pl011)
+            } else if t.is_compatible(n, &["brcm,bcm2835-aux-uart"]) {
+                Some(UartKind::MiniUart)
+            } else {
+                None
+            }
+        };
+        // /chosen stdout-path first, then the first enabled PL011, then a mini UART.
+        let chosen = t.child(0, "chosen").and_then(|c| t.prop_str(c, "stdout-path").or_else(|| t.prop_str(c, "linux,stdout-path")));
+        let stdout = chosen.and_then(|p| t.find_path(p)).filter(|&n| t.enabled(n) && kind(n).is_some());
+        let node =
+            stdout.or_else(|| t.find_compatible(&["arm,pl011", "arm,sbsa-uart"]).next()).or_else(|| t.find_compatible(&["brcm,bcm2835-aux-uart"]).next());
+        if let Some(n) = node
+            && let (Some(&(a, _)), Some(k)) = (t.reg(n).first(), kind(n))
+        {
+            uart = Some((a, k));
+        }
+    }
     if uart.is_none() {
         uart = match board {
             Board::QemuVirt => Some((0x0900_0000, UartKind::Pl011)),
@@ -175,28 +178,30 @@ fn discover(dt: Option<DeviceTree>, acpi: Option<&'static crate::acpi::Info>) ->
     // ---- GIC ----
     let mut gic = None;
     if let Some(i) = acpi
-        && i.gicd_base != 0 {
-            let version = match i.gic_version {
-                0 if i.gicr_base != 0 => 3,
-                0 => 2,
-                v => v,
-            };
-            gic = Some(Gic { version, dist: i.gicd_base, redist: i.gicr_base, cpu: i.gicc_base });
-        }
+        && i.gicd_base != 0
+    {
+        let version = match i.gic_version {
+            0 if i.gicr_base != 0 => 3,
+            0 => 2,
+            v => v,
+        };
+        gic = Some(Gic { version, dist: i.gicd_base, redist: i.gicr_base, cpu: i.gicc_base });
+    }
     if gic.is_none()
-        && let Some(t) = dt.as_ref() {
-            if let Some(n) = t.find_compatible(GICV3_COMPAT).next() {
-                let r = t.reg(n);
-                if r.len() >= 2 {
-                    gic = Some(Gic { version: 3, dist: r[0].0, redist: r[1].0, cpu: r.get(2).map(|x| x.0).unwrap_or(0) });
-                }
-            } else if let Some(n) = t.find_compatible(GICV2_COMPAT).next() {
-                let r = t.reg(n);
-                if r.len() >= 2 {
-                    gic = Some(Gic { version: 2, dist: r[0].0, redist: 0, cpu: r[1].0 });
-                }
+        && let Some(t) = dt.as_ref()
+    {
+        if let Some(n) = t.find_compatible(GICV3_COMPAT).next() {
+            let r = t.reg(n);
+            if r.len() >= 2 {
+                gic = Some(Gic { version: 3, dist: r[0].0, redist: r[1].0, cpu: r.get(2).map(|x| x.0).unwrap_or(0) });
+            }
+        } else if let Some(n) = t.find_compatible(GICV2_COMPAT).next() {
+            let r = t.reg(n);
+            if r.len() >= 2 {
+                gic = Some(Gic { version: 2, dist: r[0].0, redist: 0, cpu: r[1].0 });
             }
         }
+    }
     let gic = gic.unwrap_or(match board {
         Board::RaspberryPi4 => Gic { version: 2, dist: 0xff84_1000, redist: 0, cpu: 0xff84_2000 },
         _ => Gic { version: 3, dist: 0x0800_0000, redist: 0x080a_0000, cpu: 0x0801_0000 },
@@ -219,7 +224,9 @@ fn discover(dt: Option<DeviceTree>, acpi: Option<&'static crate::acpi::Info>) ->
     });
 
     // ---- generic timer ----
-    let dt_timer = dt.as_ref().and_then(|t| t.find_compatible(&["arm,armv8-timer", "arm,armv7-timer"]).next().map(|n| (t.gic_interrupts(n), t.prop_u32(n, "clock-frequency").unwrap_or(0))));
+    let dt_timer = dt.as_ref().and_then(|t| {
+        t.find_compatible(&["arm,armv8-timer", "arm,armv7-timer"]).next().map(|n| (t.gic_interrupts(n), t.prop_u32(n, "clock-frequency").unwrap_or(0)))
+    });
     let timer_irq = acpi
         .map(|i| i.virt_timer_gsiv)
         .filter(|&g| (16..32).contains(&g))
@@ -241,18 +248,19 @@ fn discover(dt: Option<DeviceTree>, acpi: Option<&'static crate::acpi::Info>) ->
             }
         }
         if ecam.is_empty()
-            && let Some(t) = dt.as_ref() {
-                for n in t.find_compatible(&["pci-host-ecam-generic"]) {
-                    if let Some(&(base, size)) = t.reg(n).first() {
-                        let br = t.cells(n, "bus-range");
-                        let (s, e) = if br.len() >= 2 { (br[0] as u8, br[1].min(255) as u8) } else { (0, ((size >> 20).clamp(1, 256) - 1) as u8) };
-                        ecam.push((base, s, e));
-                    }
-                }
-                if t.find_compatible(&["brcm,bcm2711-pcie", "brcm,bcm7445-pcie"]).next().is_some() && ecam.is_empty() {
-                    pcie_note = Some("Broadcom STB PCIe is not ECAM-compatible; PCI is not supported");
+            && let Some(t) = dt.as_ref()
+        {
+            for n in t.find_compatible(&["pci-host-ecam-generic"]) {
+                if let Some(&(base, size)) = t.reg(n).first() {
+                    let br = t.cells(n, "bus-range");
+                    let (s, e) = if br.len() >= 2 { (br[0] as u8, br[1].min(255) as u8) } else { (0, ((size >> 20).clamp(1, 256) - 1) as u8) };
+                    ecam.push((base, s, e));
                 }
             }
+            if t.find_compatible(&["brcm,bcm2711-pcie", "brcm,bcm7445-pcie"]).next().is_some() && ecam.is_empty() {
+                pcie_note = Some("Broadcom STB PCIe is not ECAM-compatible; PCI is not supported");
+            }
+        }
         if ecam.is_empty() && board == Board::QemuVirt && pcie_note.is_none() {
             ecam.push((0x40_1000_0000, 0, 255)); // QEMU virt highmem ECAM
         }

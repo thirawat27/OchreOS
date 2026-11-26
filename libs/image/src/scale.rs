@@ -45,11 +45,7 @@ impl Kernel {
                     let overlap = hi.min((j + 1) * d) - lo.max(j * d);
                     weights.push(overlap);
                 }
-                taps.push(Tap {
-                    start: first as usize,
-                    offset,
-                    len: (last - first + 1) as usize,
-                });
+                taps.push(Tap { start: first as usize, offset, len: (last - first + 1) as usize });
             }
         } else {
             // Bilinear. The centre of output `i` maps to source coordinate
@@ -67,18 +63,10 @@ impl Kernel {
                 } else {
                     1
                 };
-                taps.push(Tap {
-                    start: j as usize,
-                    offset,
-                    len,
-                });
+                taps.push(Tap { start: j as usize, offset, len });
             }
         }
-        Kernel {
-            taps,
-            weights,
-            total,
-        }
+        Kernel { taps, weights, total }
     }
 
     /// Resamples `count` interleaved 4-channel samples spaced `step` apart in
@@ -126,38 +114,22 @@ pub(crate) fn scale(img: &Image, w: u32, h: u32) -> Image {
     let (dw, dh) = (w as usize, h as usize);
     let (sw, sh) = (img.width as usize, img.height as usize);
     if dw == 0 || dh == 0 {
-        return Image {
-            width: w,
-            height: h,
-            pixels: Vec::new(),
-        };
+        return Image { width: w, height: h, pixels: Vec::new() };
     }
     if sw == 0 || sh == 0 || img.pixels.len() < sw * sh {
-        return Image {
-            width: w,
-            height: h,
-            pixels: vec![0; dw * dh],
-        };
+        return Image { width: w, height: h, pixels: vec![0; dw * dh] };
     }
     if (sw, sh) == (dw, dh) {
         return img.clone();
     }
 
-    let src: Vec<[u16; 4]> = img.pixels[..sw * sh]
-        .iter()
-        .map(|&p| premultiply(p))
-        .collect();
+    let src: Vec<[u16; 4]> = img.pixels[..sw * sh].iter().map(|&p| premultiply(p)).collect();
 
     // Horizontal pass: sh rows of dw samples.
     let horiz = Kernel::new(sw, dw);
     let mut mid = vec![[0u16; 4]; dw * sh];
     for y in 0..sh {
-        horiz.apply(
-            &src[y * sw..(y + 1) * sw],
-            1,
-            &mut mid[y * dw..(y + 1) * dw],
-            1,
-        );
+        horiz.apply(&src[y * sw..(y + 1) * sw], 1, &mut mid[y * dw..(y + 1) * dw], 1);
     }
     drop(src);
 
@@ -168,9 +140,5 @@ pub(crate) fn scale(img: &Image, w: u32, h: u32) -> Image {
         vert.apply(&mid[x..], dw, &mut out[x..], dw);
     }
 
-    Image {
-        width: w,
-        height: h,
-        pixels: out.into_iter().map(unpremultiply).collect(),
-    }
+    Image { width: w, height: h, pixels: out.into_iter().map(unpremultiply).collect() }
 }

@@ -31,8 +31,7 @@ struct Gdt {
 }
 
 static mut GDTS: [Gdt; MAX_CPUS] = [const { Gdt { entries: [0; 7] } }; MAX_CPUS];
-static mut TSSS: [Tss; MAX_CPUS] =
-    [const { Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap_base: size_of::<Tss>() as u16 } }; MAX_CPUS];
+static mut TSSS: [Tss; MAX_CPUS] = [const { Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap_base: size_of::<Tss>() as u16 } }; MAX_CPUS];
 
 /// Stacks for double fault / NMI (IST 1 and 2).
 #[repr(C, align(16))]
@@ -60,11 +59,7 @@ pub fn init(cpu: usize) {
             0x00cff2000000ffff, // user data
             0x00affa000000ffff, // user code 64-bit
             // TSS descriptor (two entries)
-            (tss_limit & 0xffff)
-                | ((tss_base & 0xffffff) << 16)
-                | (0x89u64 << 40)
-                | (((tss_limit >> 16) & 0xf) << 48)
-                | (((tss_base >> 24) & 0xff) << 56),
+            (tss_limit & 0xffff) | ((tss_base & 0xffffff) << 16) | (0x89u64 << 40) | (((tss_limit >> 16) & 0xf) << 48) | (((tss_base >> 24) & 0xff) << 56),
             tss_base >> 32,
         ];
         let ptr = Pointer { limit: (size_of::<Gdt>() - 1) as u16, base: gdt as u64 };

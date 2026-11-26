@@ -133,7 +133,13 @@ fn main() -> i32 {
             return 1;
         }
     };
-    let sh = Arc::new(Shared { pos: AtomicUsize::new(0), playing: AtomicBool::new(true), quit: AtomicBool::new(false), level: AtomicU32::new(0), error: AtomicBool::new(false) });
+    let sh = Arc::new(Shared {
+        pos: AtomicUsize::new(0),
+        playing: AtomicBool::new(true),
+        quit: AtomicBool::new(false),
+        level: AtomicU32::new(0),
+        error: AtomicBool::new(false),
+    });
     {
         let (w, s) = (wav.clone(), sh.clone());
         let _ = rt::thread::spawn(move || player(w, s));

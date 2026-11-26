@@ -225,8 +225,7 @@ impl Driver for VirtioSound {
             core::ptr::copy_nonoverlapping(samples.as_ptr() as *const u8, self.tx_bufs.ptr::<u8>(base + SLOT_DATA), n);
         }
         let pa = self.tx_bufs.pa + base;
-        let Some(head) = self.tx.add(&[(pa + SLOT_HDR, 4, false), (pa + SLOT_DATA, n, false), (pa + SLOT_STATUS, 8, true)])
-        else {
+        let Some(head) = self.tx.add(&[(pa + SLOT_HDR, 4, false), (pa + SLOT_DATA, n, false), (pa + SLOT_STATUS, 8, true)]) else {
             self.free.push(slot);
             return Err(());
         };
@@ -358,13 +357,6 @@ pub fn probe(pci: PciDevice) {
         return;
     }
     dev.free = (0..NPERIODS).rev().collect();
-    klog!(
-        "virtio-sound: {} jacks, {} streams, {} chmaps; output stream {} ({})",
-        jacks,
-        streams,
-        chmaps,
-        stream,
-        if has_irq { "irq" } else { "polled" }
-    );
+    klog!("virtio-sound: {} jacks, {} streams, {} chmaps; output stream {} ({})", jacks, streams, chmaps, stream, if has_irq { "irq" } else { "polled" });
     crate::audio::register(Box::new(dev));
 }

@@ -77,9 +77,10 @@ impl AddressSpace {
 
     fn overlaps(&self, start: usize, end: usize) -> bool {
         if let Some((_, v)) = self.vmas.range(..end).next_back()
-            && v.end > start {
-                return true;
-            }
+            && v.end > start
+        {
+            return true;
+        }
         false
     }
 
@@ -200,10 +201,11 @@ impl AddressSpace {
         let mut va = v.start;
         while va < v.end {
             if let Some(pa) = self.pt.unmap(va)
-                && v.kind == VmaKind::Anon {
-                    frame::free(pa);
-                    self.resident -= 1;
-                }
+                && v.kind == VmaKind::Anon
+            {
+                frame::free(pa);
+                self.resident -= 1;
+            }
             va += PAGE_SIZE;
         }
     }

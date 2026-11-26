@@ -151,11 +151,7 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         p
     } else {
         let name = p.rsplit('/').next().unwrap_or("");
-        ["/sys/apps/", "/home/apps/"]
-            .iter()
-            .map(|d| alloc::format!("{}{}", d, name))
-            .find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
-            .ok_or(-err::ENOENT)?
+        ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{}{}", d, name)).find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0)).ok_or(-err::ENOENT)?
     };
     Ok((resolved, argv))
 }
@@ -279,9 +275,10 @@ fn sys_munmap(addr: usize, len: usize) -> SysResult {
     let mut a = p.aspace.lock();
     // Window buffers must be released with win_destroy.
     if let Some(v) = a.find(addr)
-        && v.kind != crate::mm::vmm::VmaKind::Anon {
-            return Err(-err::EINVAL);
-        }
+        && v.kind != crate::mm::vmm::VmaKind::Anon
+    {
+        return Err(-err::EINVAL);
+    }
     a.unmap(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
 }
 
@@ -332,9 +329,10 @@ fn sys_close(fd: usize) -> SysResult {
     let p = cur();
     let o = p.take_fd(fd)?;
     if let FdObj::File(f) = &o
-        && f.flags & abi::open::WRITE != 0 {
-            let _ = f.inode.sync();
-        }
+        && f.flags & abi::open::WRITE != 0
+    {
+        let _ = f.inode.sync();
+    }
     proc::close_obj(p.pid, o);
     Ok(0)
 }

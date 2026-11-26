@@ -293,9 +293,10 @@ pub fn init_bsp() {
         outb(0xa1, 0xff);
     }
     if let Some(i) = info
-        && let Some(&(_, addr, base)) = i.ioapics.first() {
-            apic::init_ioapic(addr, base);
-        }
+        && let Some(&(_, addr, base)) = i.ioapics.first()
+    {
+        apic::init_ioapic(addr, base);
+    }
     apic::TSC_BASE.store(rdtsc(), Ordering::Relaxed);
     apic::calibrate(info.map(|i| i.hpet_base).unwrap_or(0));
     crate::time::set_ready();
@@ -408,9 +409,10 @@ pub fn hw_random() -> Option<u64> {
         None
     };
     if b7 & (1 << 18) != 0
-        && let Some(v) = try_insn(true) {
-            return Some(v);
-        }
+        && let Some(v) = try_insn(true)
+    {
+        return Some(v);
+    }
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
@@ -562,14 +564,15 @@ pub fn frame_fp(f: &TrapFrame) -> usize {
 pub fn shutdown() -> ! {
     hal::irq_disable();
     if let Some(i) = crate::acpi::info()
-        && let (Some((a, _)), true) = (i.s5, i.pm1a_cnt != 0) {
-            unsafe {
-                outw(i.pm1a_cnt as u16, ((a as u16) << 10) | (1 << 13));
-                if i.pm1b_cnt != 0 {
-                    outw(i.pm1b_cnt as u16, ((a as u16) << 10) | (1 << 13));
-                }
+        && let (Some((a, _)), true) = (i.s5, i.pm1a_cnt != 0)
+    {
+        unsafe {
+            outw(i.pm1a_cnt as u16, ((a as u16) << 10) | (1 << 13));
+            if i.pm1b_cnt != 0 {
+                outw(i.pm1b_cnt as u16, ((a as u16) << 10) | (1 << 13));
             }
         }
+    }
     // QEMU / Bochs fallbacks
     unsafe {
         outw(0x604, 0x2000);
@@ -582,9 +585,10 @@ pub fn reboot() -> ! {
     hal::irq_disable();
     if let Some(i) = crate::acpi::info()
         && let Some(r) = i.reset_reg
-            && r.space == 1 {
-                unsafe { outb(r.address as u16, i.reset_value) };
-            }
+        && r.space == 1
+    {
+        unsafe { outb(r.address as u16, i.reset_value) };
+    }
     unsafe {
         outb(0xcf9, 0x06);
         // keyboard controller pulse

@@ -142,10 +142,11 @@ fn handle(v: &mut Video, e: &Event) {
         ev::KEY_DOWN | ev::KEY_UP => {
             let down = e.kind == ev::KEY_DOWN;
             if let Some(k) = doom_key(e.code)
-                && (down || v.held[k as usize]) {
-                    v.held[k as usize] = down;
-                    v.keys.push_back((down, k));
-                }
+                && (down || v.held[k as usize])
+            {
+                v.held[k as usize] = down;
+                v.keys.push_back((down, k));
+            }
         }
         ev::BLUR => {
             // Release everything so no key sticks while another window has focus.
@@ -289,9 +290,10 @@ pub unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, k: *mut u8) -> c_int {
     // and DOOM would never see it: hold the release back for one tic.
     let now = rt::time::uptime_ms();
     if let Some(&(false, k)) = v.keys.front()
-        && now.saturating_sub(v.down_at[k as usize]) < TAP_MS {
-            return 0;
-        }
+        && now.saturating_sub(v.down_at[k as usize]) < TAP_MS
+    {
+        return 0;
+    }
     match v.keys.pop_front() {
         Some((down, code)) => {
             if down {

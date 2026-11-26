@@ -278,10 +278,11 @@ fn pick_cpu_for(t: &Thread) -> usize {
             continue;
         }
         if let Some(rq) = CPUS[i].rq.try_lock()
-            && rq.len() < best_len {
-                best_len = rq.len();
-                best = i;
-            }
+            && rq.len() < best_len
+        {
+            best_len = rq.len();
+            best = i;
+        }
     }
     best
 }
@@ -331,9 +332,10 @@ fn steal(cpu: usize) -> Option<Arc<Thread>> {
         let victim = (cpu + k) % n;
         if let Some(mut rq) = CPUS[victim].rq.try_lock()
             && rq.len() > 0
-                && let Some(t) = rq.steal(cpu) {
-                    return Some(t);
-                }
+            && let Some(t) = rq.steal(cpu)
+        {
+            return Some(t);
+        }
     }
     None
 }
@@ -598,12 +600,13 @@ fn idle_loop() -> ! {
         }
         // Try to steal work before halting.
         if percpu::count() > 1
-            && let Some(t) = steal(hal::cpu_id()) {
-                cs.rq.lock().normal.push_front(t);
-                schedule();
-                hal::irq_enable();
-                continue;
-            }
+            && let Some(t) = steal(hal::cpu_id())
+        {
+            cs.rq.lock().normal.push_front(t);
+            schedule();
+            hal::irq_enable();
+            continue;
+        }
         cs.idle_since.store(hal::now_ns(), Ordering::Relaxed);
         hal::wait_for_interrupt(); // enables interrupts and halts
     }
@@ -676,9 +679,10 @@ impl WaitQueue {
                     return true;
                 }
                 if let Some(d) = deadline
-                    && hal::now_ns() >= d {
-                        return false;
-                    }
+                    && hal::now_ns() >= d
+                {
+                    return false;
+                }
                 if crate::proc::current_killed() {
                     return false;
                 }

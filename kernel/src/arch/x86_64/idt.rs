@@ -149,8 +149,8 @@ pub fn init_table() {
         for i in 0..256 {
             let addr = (&isr_base as *const u8 as u64) + 16 * i as u64;
             let ist = match i {
-                8 => 1,  // double fault
-                2 => 2,  // NMI
+                8 => 1, // double fault
+                2 => 2, // NMI
                 _ => 0,
             };
             IDT[i] = Entry {

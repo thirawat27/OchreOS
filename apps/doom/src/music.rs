@@ -82,12 +82,7 @@ fn parse_genmidi(d: &[u8]) -> Option<Vec<Instrument>> {
         return None;
     }
     let op = |b: &[u8]| OpPatch { character: b[0], attack: b[1], sustain: b[2], waveform: b[3] & 3, level: b[5] & 0x3f };
-    let voice = |b: &[u8]| VoicePatch {
-        modulator: op(&b[0..6]),
-        feedback: b[6],
-        carrier: op(&b[7..13]),
-        base_note_offset: i16::from_le_bytes([b[14], b[15]]),
-    };
+    let voice = |b: &[u8]| VoicePatch { modulator: op(&b[0..6]), feedback: b[6], carrier: op(&b[7..13]), base_note_offset: i16::from_le_bytes([b[14], b[15]]) };
     Some(
         (0..GENMIDI_INSTRUMENTS)
             .map(|i| {
@@ -154,9 +149,15 @@ impl Tables {
         let s = self.sine[(phase >> 22) as usize];
         match w {
             0 => s,
-            1 => s.max(0.0),                                     // half sine
-            2 => s.abs(),                                        // absolute sine
-            _ => if phase & 0x4000_0000 == 0 { s.abs() } else { 0.0 }, // quarter ("pulse") sine
+            1 => s.max(0.0), // half sine
+            2 => s.abs(),    // absolute sine
+            _ => {
+                if phase & 0x4000_0000 == 0 {
+                    s.abs()
+                } else {
+                    0.0
+                }
+            } // quarter ("pulse") sine
         }
     }
 

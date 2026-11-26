@@ -34,8 +34,7 @@ struct Cache {
     counts: [usize; CLASSES.len()],
 }
 
-static CACHES: [SpinLock<Cache>; MAX_CPUS] =
-    [const { SpinLock::named("slab", Cache { lists: [0; CLASSES.len()], counts: [0; CLASSES.len()] }) }; MAX_CPUS];
+static CACHES: [SpinLock<Cache>; MAX_CPUS] = [const { SpinLock::named("slab", Cache { lists: [0; CLASSES.len()], counts: [0; CLASSES.len()] }) }; MAX_CPUS];
 
 fn class_of(l: &Layout) -> Option<usize> {
     if l.align() > 16 {
@@ -54,9 +53,10 @@ impl KernelAllocator {
                 let n = r.count;
                 for i in 0..n {
                     if let Some((_, _, h)) = r.heaps[i].as_mut()
-                        && let Ok(p) = h.allocate_first_fit(layout) {
-                            return p.as_ptr();
-                        }
+                        && let Ok(p) = h.allocate_first_fit(layout)
+                    {
+                        return p.as_ptr();
+                    }
                 }
             }
             // Grow: at least 16 MiB or twice the request.
@@ -72,10 +72,12 @@ impl KernelAllocator {
         let n = r.count;
         for i in 0..n {
             if let Some((s, e, h)) = r.heaps[i].as_mut()
-                && a >= *s && a < *e {
-                    unsafe { h.deallocate(NonNull::new_unchecked(ptr), layout) };
-                    return;
-                }
+                && a >= *s
+                && a < *e
+            {
+                unsafe { h.deallocate(NonNull::new_unchecked(ptr), layout) };
+                return;
+            }
         }
         panic!("heap: dealloc of foreign pointer {:#x}", a);
     }

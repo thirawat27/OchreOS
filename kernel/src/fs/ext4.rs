@@ -97,7 +97,10 @@ impl Inode for Ext4Inode {
     }
     fn readdir(&self) -> FsResult<Vec<DirEntry>> {
         let v = self.vol.fs.lock().readdir(self.node).map_err(map_err)?;
-        Ok(v.iter().filter(|e| e.name != "lost+found").map(|e| dirent(&e.name, if e.meta.is_dir { 0 } else { e.meta.size }, e.meta.is_dir, e.meta.mtime.max(0) as u64)).collect())
+        Ok(v.iter()
+            .filter(|e| e.name != "lost+found")
+            .map(|e| dirent(&e.name, if e.meta.is_dir { 0 } else { e.meta.size }, e.meta.is_dir, e.meta.mtime.max(0) as u64))
+            .collect())
     }
     fn create(&self, name: &str, dir: bool) -> FsResult<Arc<dyn Inode>> {
         self.dirty();

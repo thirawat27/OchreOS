@@ -163,9 +163,7 @@ pub fn configure(dev: &Arc<Device>, i: &InterfaceDesc) -> Result<(), &'static st
     }
     let ty = if usb3 { DESC_SS_HUB } else { DESC_HUB };
     let mut b = [0u8; 16];
-    let n = dev
-        .control_in(RT_HUB_IN, super::REQ_GET_DESCRIPTOR, (ty as u16) << 8, 0, &mut b)
-        .map_err(|_| "GET_DESCRIPTOR(hub) failed")?;
+    let n = dev.control_in(RT_HUB_IN, super::REQ_GET_DESCRIPTOR, (ty as u16) << 8, 0, &mut b).map_err(|_| "GET_DESCRIPTOR(hub) failed")?;
     if n < 7 || b[1] != ty {
         return Err("bad hub descriptor");
     }
@@ -305,10 +303,9 @@ fn handle_port(hc: &'static Xhci, dev: &Arc<Device>, p: u8, usb3: bool) {
     if port_state(dev, p) != PortState::Empty && (!connected || st.change & CH_CONNECTION != 0) {
         detach_port(hc, dev, p);
     }
-    if connected && port_state(dev, p) == PortState::Empty && !attach_port(hc, dev, p, usb3)
-        && port_state(dev, p) == PortState::Empty {
-            set_port_state(dev, p, PortState::Failed);
-        }
+    if connected && port_state(dev, p) == PortState::Empty && !attach_port(hc, dev, p, usb3) && port_state(dev, p) == PortState::Empty {
+        set_port_state(dev, p, PortState::Failed);
+    }
 }
 
 /// Remove whatever is behind port `p` (a device, or a hub and its subtree).

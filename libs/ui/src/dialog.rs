@@ -187,16 +187,15 @@ pub fn file_dialog(title: &str, start: &str, exts: &[&str], save: bool, default_
             _ => {}
         }
         name.event(e);
-        if (ok.event(e) || name.submitted(e))
-            && !name.text().is_empty() {
-                let n = name.text();
-                let p = if n.starts_with('/') { n.to_string() } else { rt::fs::join(&dir, n) };
-                if rt::fs::stat(&p).map(|s| s.is_dir != 0).unwrap_or(false) {
-                    go = Some(p);
-                } else if save || rt::fs::exists(&p) {
-                    accept = Some(p);
-                }
+        if (ok.event(e) || name.submitted(e)) && !name.text().is_empty() {
+            let n = name.text();
+            let p = if n.starts_with('/') { n.to_string() } else { rt::fs::join(&dir, n) };
+            if rt::fs::stat(&p).map(|s| s.is_dir != 0).unwrap_or(false) {
+                go = Some(p);
+            } else if save || rt::fs::exists(&p) {
+                accept = Some(p);
             }
+        }
         if cancel.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::ESCAPE) {
             return false;
         }

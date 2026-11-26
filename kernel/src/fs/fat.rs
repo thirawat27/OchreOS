@@ -138,9 +138,11 @@ impl Inode for FatInode {
         self.vol.modify(|fs| {
             // Replace an existing target file, like POSIX rename.
             if let Ok(existing) = fs.lookup(to, new)
-                && fs.meta(existing).map(|m| !m.is_dir).unwrap_or(false) && !new.eq_ignore_ascii_case(old) {
-                    fs.remove(to, new)?;
-                }
+                && fs.meta(existing).map(|m| !m.is_dir).unwrap_or(false)
+                && !new.eq_ignore_ascii_case(old)
+            {
+                fs.remove(to, new)?;
+            }
             fs.rename(from, old, to, new)
         })
     }

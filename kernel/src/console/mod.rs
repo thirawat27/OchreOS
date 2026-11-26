@@ -95,12 +95,13 @@ impl Console {
 
 pub fn write_str(s: &str) {
     if let Some(mut g) = CONSOLE.try_lock()
-        && let Some(c) = g.as_mut() {
-            for ch in s.chars() {
-                let b = if (ch as u32) < 128 { ch as u8 } else { b'?' };
-                c.put(b);
-            }
+        && let Some(c) = g.as_mut()
+    {
+        for ch in s.chars() {
+            let b = if (ch as u32) < 128 { ch as u8 } else { b'?' };
+            c.put(b);
         }
+    }
 }
 
 /// Switch to the panic colours and clear the screen.

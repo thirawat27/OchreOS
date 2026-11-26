@@ -21,15 +21,7 @@ use crate::{Error, Image, argb, check_dimensions};
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// Adam7 passes as `(x0, y0, dx, dy)`.
-const ADAM7: [(u32, u32, u32, u32); 7] = [
-    (0, 0, 8, 8),
-    (4, 0, 8, 8),
-    (0, 4, 4, 8),
-    (2, 0, 4, 4),
-    (0, 2, 2, 4),
-    (1, 0, 2, 2),
-    (0, 1, 1, 2),
-];
+const ADAM7: [(u32, u32, u32, u32); 7] = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
 
 /// zlib compression level used by [`encode_png`].
 const COMPRESSION_LEVEL: u8 = 6;
@@ -111,13 +103,7 @@ impl Header {
             return Err(Error::Corrupt);
         }
         check_dimensions(width, height)?;
-        Ok(Header {
-            width,
-            height,
-            depth,
-            color,
-            interlaced,
-        })
+        Ok(Header { width, height, depth, color, interlaced })
     }
 
     /// Bits per pixel.
@@ -138,11 +124,7 @@ impl Header {
     /// The sub-images making up the encoded data as `(x0, y0, dx, dy, w, h)`.
     /// Empty Adam7 passes are omitted.
     fn passes(&self) -> impl Iterator<Item = (u32, u32, u32, u32, u32, u32)> + '_ {
-        let list: &[(u32, u32, u32, u32)] = if self.interlaced {
-            &ADAM7
-        } else {
-            &[(0, 0, 1, 1)]
-        };
+        let list: &[(u32, u32, u32, u32)] = if self.interlaced { &ADAM7 } else { &[(0, 0, 1, 1)] };
         list.iter().filter_map(move |&(x0, y0, dx, dy)| {
             let w = self.width.saturating_sub(x0).div_ceil(dx);
             let h = self.height.saturating_sub(y0).div_ceil(dy);
@@ -152,9 +134,7 @@ impl Header {
 
     /// Total size of the decompressed (still filtered) image data.
     fn data_size(&self) -> usize {
-        self.passes()
-            .map(|(_, _, _, _, w, h)| (1 + self.row_bytes(w)) * h as usize)
-            .sum()
+        self.passes().map(|(_, _, _, _, w, h)| (1 + self.row_bytes(w)) * h as usize).sum()
     }
 }
 
@@ -296,9 +276,7 @@ fn decode_inner(data: &[u8], want64: bool) -> Result<(u32, u32, Vec<u32>, Vec<u6
 
     let key = match (header.color, trns) {
         (ColorType::Gray, Some(t)) if t.len() >= 2 => ColorKey::Gray(be16(t, 0)),
-        (ColorType::Rgb, Some(t)) if t.len() >= 6 => {
-            ColorKey::Rgb(be16(t, 0), be16(t, 2), be16(t, 4))
-        }
+        (ColorType::Rgb, Some(t)) if t.len() >= 6 => ColorKey::Rgb(be16(t, 0), be16(t, 2), be16(t, 4)),
         _ => ColorKey::None,
     };
 
@@ -371,8 +349,7 @@ fn inflate(chunks: &[&[u8]], expected: usize) -> Result<Vec<u8>, Error> {
     let mut out_pos = 0;
 
     for (index, &chunk) in chunks.iter().enumerate() {
-        let mut flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
-            | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+        let mut flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
         if index + 1 < chunks.len() {
             flags |= inflate_flags::TINFL_FLAG_HAS_MORE_INPUT;
         }
@@ -383,11 +360,7 @@ fn inflate(chunks: &[&[u8]], expected: usize) -> Result<Vec<u8>, Error> {
             out_pos += written;
             match status {
                 TINFLStatus::Done => {
-                    return if out_pos == expected {
-                        Ok(out)
-                    } else {
-                        Err(Error::Corrupt)
-                    };
+                    return if out_pos == expected { Ok(out) } else { Err(Error::Corrupt) };
                 }
                 // Output buffer full but the stream continues: ignore extra.
                 TINFLStatus::HasMoreOutput if out_pos == expected => return Ok(out),
@@ -400,11 +373,7 @@ fn inflate(chunks: &[&[u8]], expected: usize) -> Result<Vec<u8>, Error> {
     }
 
     // Ran out of input before the end of the stream.
-    if out_pos == expected {
-        Ok(out)
-    } else {
-        Err(Error::Corrupt)
-    }
+    if out_pos == expected { Ok(out) } else { Err(Error::Corrupt) }
 }
 
 /// Reverses the PNG scanline filter `filter` on `cur` in place, given the
@@ -425,22 +394,14 @@ fn unfilter(filter: u8, cur: &mut [u8], prev: &[u8], stride: usize) -> Result<()
         }
         3 => {
             for i in 0..n {
-                let left = if i >= stride {
-                    u16::from(cur[i - stride])
-                } else {
-                    0
-                };
+                let left = if i >= stride { u16::from(cur[i - stride]) } else { 0 };
                 let avg = ((left + u16::from(prev[i])) / 2) as u8;
                 cur[i] = cur[i].wrapping_add(avg);
             }
         }
         4 => {
             for i in 0..n {
-                let (a, c) = if i >= stride {
-                    (cur[i - stride], prev[i - stride])
-                } else {
-                    (0, 0)
-                };
+                let (a, c) = if i >= stride { (cur[i - stride], prev[i - stride]) } else { (0, 0) };
                 cur[i] = cur[i].wrapping_add(paeth(a, prev[i], c));
             }
         }
@@ -502,10 +463,7 @@ fn convert_row(h: &Header, row: &[u8], lut: &[u32; 256], key: ColorKey, out: &mu
             let scale = 255 / ((1u8 << depth) - 1);
             for (i, o) in out.iter_mut().enumerate() {
                 let v = packed_sample(row, i, depth);
-                *o = gray(
-                    v * scale,
-                    matches!(key, ColorKey::Gray(k) if k == u16::from(v)),
-                );
+                *o = gray(v * scale, matches!(key, ColorKey::Gray(k) if k == u16::from(v)));
             }
         }
         (ColorType::GrayAlpha, 16) => {
@@ -530,9 +488,7 @@ fn convert_row(h: &Header, row: &[u8], lut: &[u32; 256], key: ColorKey, out: &mu
         (ColorType::Rgb, _) => {
             for (o, s) in out.iter_mut().zip(row.as_chunks::<3>().0) {
                 let opaque = match key {
-                    ColorKey::Rgb(r, g, b) => {
-                        (u16::from(s[0]), u16::from(s[1]), u16::from(s[2])) != (r, g, b)
-                    }
+                    ColorKey::Rgb(r, g, b) => (u16::from(s[0]), u16::from(s[1]), u16::from(s[2])) != (r, g, b),
                     _ => true,
                 };
                 *o = argb(if opaque { 0xFF } else { 0 }, s[0], s[1], s[2]);
@@ -598,10 +554,7 @@ pub fn encode_png(width: u32, height: u32, pixels_xrgb: &[u32]) -> Vec<u8> {
         for filter in 0..5u8 {
             apply_filter(filter, &cur, &prev, 3, &mut trial);
             // Treat residuals as signed: small magnitudes compress well.
-            let cost: u64 = trial
-                .iter()
-                .map(|&b| u64::from((b as i8).unsigned_abs()))
-                .sum();
+            let cost: u64 = trial.iter().map(|&b| u64::from((b as i8).unsigned_abs())).sum();
             if cost < best_cost {
                 best_cost = cost;
                 best_filter = filter;

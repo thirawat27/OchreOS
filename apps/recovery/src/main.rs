@@ -94,7 +94,13 @@ struct App {
 impl App {
     fn new(w: i32, h: i32, boot: bool) -> App {
         let c = Rect::new(NAV_W + PAD, 92, w - NAV_W - PAD * 2, h - 92 - PAD);
-        let items = PAGES.iter().map(|p| { let (i, s) = page_info(*p); (i, tr(s)) }).collect();
+        let items = PAGES
+            .iter()
+            .map(|p| {
+                let (i, s) = page_info(*p);
+                (i, tr(s))
+            })
+            .collect();
         let volumes = ops::disk_volumes();
         let labels: Vec<String> = volumes.iter().map(|v| v.mount.clone()).collect();
         let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
@@ -277,7 +283,9 @@ impl App {
                 }
             }
             Page::Reset => {
-                if self.reset.event(e) && dialog::confirm(&tr("Reset settings"), &tr("Reset the theme, wallpaper, time zone, sound and mouse settings to their defaults?")) {
+                if self.reset.event(e)
+                    && dialog::confirm(&tr("Reset settings"), &tr("Reset the theme, wallpaper, time zone, sound and mouse settings to their defaults?"))
+                {
                     self.reset_status = Some(match ops::reset_settings() {
                         Ok(b) if b.is_empty() => (tr("Settings reset to their defaults."), false),
                         Ok(b) => (format!("{} {} {}", tr("Settings reset to their defaults."), tr("Backup:"), b), false),
@@ -306,9 +314,10 @@ impl App {
                 }
                 self.crash_view.event(e);
                 if self.open_crash.event(e)
-                    && let Some(r) = self.crash_list.selected.and_then(|i| self.crashes.get(i)) {
-                        let _ = rt::proc::spawn("notepad", &[&r.path]);
-                    }
+                    && let Some(r) = self.crash_list.selected.and_then(|i| self.crashes.get(i))
+                {
+                    let _ = rt::proc::spawn("notepad", &[&r.path]);
+                }
                 if self.delete_crashes.event(e) && dialog::confirm(&tr("Crash reports"), &tr("Delete all crash reports?")) {
                     ops::delete_crash_reports();
                     self.load_crashes();
@@ -381,7 +390,11 @@ impl App {
                     self.repair.enabled = false;
                 } else {
                     let v = &self.volumes[self.vol_pick.selected.min(self.volumes.len() - 1)];
-                    let sub = if v.checkable() { format!("{} · {}", v.source, v.kind) } else { format!("{} · {} · {}", v.source, v.kind, tr("checking is available for FAT disks only")) };
+                    let sub = if v.checkable() {
+                        format!("{} · {}", v.source, v.kind)
+                    } else {
+                        format!("{} · {} · {}", v.source, v.kind, tr("checking is available for FAT disks only"))
+                    };
                     row_label(&mut c, &t, r1, &tr("Disk"), &sub);
                     self.check.enabled = v.checkable();
                     self.repair.enabled = v.checkable();
@@ -437,10 +450,23 @@ impl App {
                     }
                     Some(s) => {
                         let bad = s.problems.iter().any(|p| p.0 != FileState::Unexpected);
-                        let msg = if bad { format!("{} {}", s.problems.iter().filter(|p| p.0 != FileState::Unexpected).count(), tr("system files are damaged or missing")) } else { tr("All system files are intact") };
+                        let msg = if bad {
+                            format!("{} {}", s.problems.iter().filter(|p| p.0 != FileState::Unexpected).count(), tr("system files are damaged or missing"))
+                        } else {
+                            tr("All system files are intact")
+                        };
                         c.circle(r2.x + 22, r2.y + 52, 6, if bad { color::hex(0xd13a3a) } else { color::hex(0x2f9e44) });
                         ui::text_styled(&mut c, r2.x + 36, r2.y + 43, &msg, 14.0, Style::Bold, t.text);
-                        let stats = format!("{} {} ({}) · {} {} · {} ms · {}", s.checked, tr("files checked"), dialog::human_size(s.bytes), s.ok, tr("intact"), s.ms, s.system);
+                        let stats = format!(
+                            "{} {} ({}) · {} {} · {} ms · {}",
+                            s.checked,
+                            tr("files checked"),
+                            dialog::human_size(s.bytes),
+                            s.ok,
+                            tr("intact"),
+                            s.ms,
+                            s.system
+                        );
                         ui::text(&mut c, r2.x + 36, r2.y + 66, &stats, t.text2);
                     }
                 }
@@ -449,7 +475,9 @@ impl App {
                 self.sys_list.draw(&mut c, &t);
                 let r3 = Rect::new(cr.x, r2.bottom() + 12, cr.w, cr.bottom() - r2.bottom() - 12);
                 ui::card(&mut c, &t, r3, Some(&tr("How to fix damaged system files")));
-                let help = tr("System files live in the read-only boot image, so they cannot be repaired here. Rebuild the image (cargo gom build) or write it to the boot disk again. Your files in /home are not affected. If only your settings cause problems, use Reset & clean up.");
+                let help = tr(
+                    "System files live in the read-only boot image, so they cannot be repaired here. Rebuild the image (cargo gom build) or write it to the boot disk again. Your files in /home are not affected. If only your settings cause problems, use Reset & clean up.",
+                );
                 let mut y = r3.y + 38;
                 for line in wrap(&help, r3.w - 32) {
                     if y + ui::line_height() > r3.bottom() {
@@ -461,7 +489,11 @@ impl App {
             }
             Page::Reset => {
                 let rows = [
-                    (&self.reset, tr("Reset settings"), tr("Theme, wallpaper, time zone, sound and mouse go back to their defaults. A backup is saved as /home/settings.ini.bak.")),
+                    (
+                        &self.reset,
+                        tr("Reset settings"),
+                        tr("Theme, wallpaper, time zone, sound and mouse go back to their defaults. A backup is saved as /home/settings.ini.bak."),
+                    ),
                     (&self.folders, tr("Restore the standard folders"), tr("Creates Documents, Pictures, Music and apps in /home if they are missing.")),
                     (&self.clean, tr("Clear temporary files"), {
                         let (n, bytes) = ops::temp_usage();
@@ -493,7 +525,11 @@ impl App {
             Page::Crashes => {
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 290);
                 ui::card(&mut c, &t, r1, None);
-                let head = if self.crashes.is_empty() { tr("No app has crashed.") } else { format!("{}: {} ({})", tr("Crash reports"), self.crashes.len(), tr("the newest 20 are kept")) };
+                let head = if self.crashes.is_empty() {
+                    tr("No app has crashed.")
+                } else {
+                    format!("{}: {} ({})", tr("Crash reports"), self.crashes.len(), tr("the newest 20 are kept"))
+                };
                 ui::text(&mut c, r1.x + 16, r1.y + 20, &head, t.text);
                 self.open_crash.draw(&mut c, &t);
                 self.delete_crashes.draw(&mut c, &t);
@@ -547,7 +583,11 @@ fn disk_verdict(r: &VolumeReport) -> (String, bool) {
         (tr("No problems found"), false)
     } else if r.repaired() {
         let left = n - r.fixed();
-        if left == 0 { (format!("{} {}", n, tr("problems found and repaired")), false) } else { (format!("{} {}, {} {}", n, tr("problems"), left, tr("could not be repaired")), true) }
+        if left == 0 {
+            (format!("{} {}", n, tr("problems found and repaired")), false)
+        } else {
+            (format!("{} {}, {} {}", n, tr("problems"), left, tr("could not be repaired")), true)
+        }
     } else {
         (format!("{} {} — {}", n, tr("problems found"), tr("press Repair to fix them")), true)
     }

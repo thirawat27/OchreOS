@@ -48,20 +48,9 @@ impl Drop for TempDir {
 }
 
 fn mt(tool: &str, img: &Path, args: &[&str]) {
-    let out = Command::new(tool)
-        .env("MTOOLS_SKIP_CHECK", "1")
-        .env("LC_ALL", "C.UTF-8")
-        .env("MTOOLSRC", "/dev/null")
-        .arg("-i")
-        .arg(img)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{tool} {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out =
+        Command::new(tool).env("MTOOLS_SKIP_CHECK", "1").env("LC_ALL", "C.UTF-8").env("MTOOLSRC", "/dev/null").arg("-i").arg(img).args(args).output().unwrap();
+    assert!(out.status.success(), "{tool} {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 fn mput(img: &Path, tmp: &TempDir, path: &str, data: &[u8]) {
@@ -73,16 +62,9 @@ fn mput(img: &Path, tmp: &TempDir, path: &str, data: &[u8]) {
 /// `fsck.fat -n` output and whether it found nothing to complain about.
 fn fsck(img: &Path) -> Option<(bool, String)> {
     let out = Command::new("fsck.fat").arg("-n").arg(img).output().ok()?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     // Apart from the banner and the summary line, any output is a finding.
-    let findings = text
-        .lines()
-        .filter(|l| !l.starts_with("fsck.fat ") && !l.contains(" files, ") && !l.trim().is_empty())
-        .count();
+    let findings = text.lines().filter(|l| !l.starts_with("fsck.fat ") && !l.contains(" files, ") && !l.trim().is_empty()).count();
     Some((out.status.success() && findings == 0, text))
 }
 
@@ -138,16 +120,7 @@ impl Img {
             16
         };
         let root_cluster = if bits == 32 { rd32(44) as u32 } else { 0 };
-        Img {
-            d,
-            spc,
-            rsvd,
-            nfats,
-            fat_secs,
-            root_entries,
-            bits,
-            root_cluster,
-        }
+        Img { d, spc, rsvd, nfats, fat_secs, root_entries, bits, root_cluster }
     }
     fn save(&self, p: &Path) {
         std::fs::write(p, &self.d).unwrap();
@@ -238,20 +211,13 @@ impl Img {
         }
         let key = if key == 0 { self.root_cluster } else { key };
         let per = self.cluster_bytes() / 32;
-        self.chain(key)
-            .iter()
-            .flat_map(|&c| (0..per).map(move |i| (c, i)))
-            .map(|(c, i)| self.cluster_off(c) + i * 32)
-            .collect()
+        self.chain(key).iter().flat_map(|&c| (0..per).map(move |i| (c, i))).map(|(c, i)| self.cluster_off(c) + i * 32).collect()
     }
     /// Offset of the short entry named `name11` in directory `key`.
     fn find(&self, key: u32, name11: &str) -> usize {
         let n = name11.as_bytes();
         assert_eq!(n.len(), 11);
-        self.dir_entries(key)
-            .into_iter()
-            .find(|&o| &self.d[o..o + 11] == n && self.d[o + 11] != 0x0F)
-            .unwrap_or_else(|| panic!("{name11} not found"))
+        self.dir_entries(key).into_iter().find(|&o| &self.d[o..o + 11] == n && self.d[o + 11] != 0x0F).unwrap_or_else(|| panic!("{name11} not found"))
     }
     fn first_cluster(&self, ent: usize) -> u32 {
         let lo = u16::from_le_bytes([self.d[ent + 26], self.d[ent + 27]]) as u32;
@@ -338,13 +304,7 @@ fn repair(img: &Path) -> Report {
 }
 
 fn repair_free(img: &Path) -> Report {
-    run_check(
-        img,
-        &CheckOptions {
-            repair: true,
-            lost: LostAction::Free,
-        },
-    )
+    run_check(img, &CheckOptions { repair: true, lost: LostAction::Free })
 }
 
 fn kinds(r: &Report) -> Vec<IssueKind> {

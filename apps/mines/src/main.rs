@@ -39,7 +39,18 @@ struct Game {
 
 impl Game {
     fn new(seed: u64) -> Game {
-        Game { mine: [[false; 9]; 9], open: [[false; 9]; 9], flag: [[false; 9]; 9], state: State::Ready, start_ms: 0, end_ms: 0, seed, hover: None, boom: None, pressed: false }
+        Game {
+            mine: [[false; 9]; 9],
+            open: [[false; 9]; 9],
+            flag: [[false; 9]; 9],
+            state: State::Ready,
+            start_ms: 0,
+            end_ms: 0,
+            seed,
+            hover: None,
+            boom: None,
+            pressed: false,
+        }
     }
     fn rand(&mut self) -> u64 {
         self.seed ^= self.seed << 13;
@@ -183,18 +194,18 @@ fn main() -> i32 {
                             let f = &mut game.flag[y as usize][x as usize];
                             *f = !*f;
                         }
-                    } else if e.code == abi::button::MIDDLE
-                        && game.open[y as usize][x as usize] {
-                            game.click(x, y);
-                        }
+                    } else if e.code == abi::button::MIDDLE && game.open[y as usize][x as usize] {
+                        game.click(x, y);
+                    }
                 }
             }
             ev::MOUSE_UP => {
                 game.pressed = false;
                 if e.code == abi::button::LEFT
-                    && let Some((x, y)) = cell_at(e.x, e.y) {
-                        game.click(x, y);
-                    }
+                    && let Some((x, y)) = cell_at(e.x, e.y)
+                {
+                    game.click(x, y);
+                }
             }
             _ => {}
         }

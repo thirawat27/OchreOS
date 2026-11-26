@@ -71,7 +71,13 @@ pub fn render(kind: i64, w: i32, h: i32) -> Vec<Px> {
                 let dy = (y - sun_y) as i64;
                 let d = crate::isqrt((dx * dx + dy * dy) as u64) as i64;
                 let r = sun_r as i64;
-                let a = if d <= r { 60000 } else if d < r * 4 { (60000 * (r * 4 - d) / (r * 3)) * (r * 4 - d) / (r * 3) / 3 } else { 0 };
+                let a = if d <= r {
+                    60000
+                } else if d < r * 4 {
+                    (60000 * (r * 4 - d) / (r * 3)) * (r * 4 - d) / (r * 3) / 3
+                } else {
+                    0
+                };
                 if a > 0 {
                     let p = &mut buf[(y * w + x) as usize];
                     let edge = if d <= r && d > r - 2 { 65535 - ((d - (r - 2)) as u32 * 20000) } else { 65535 };
@@ -145,7 +151,6 @@ pub fn blurred(src: &[Px], w: i32, h: i32) -> Vec<Px> {
     c.blit_scaled(&small, sw as i32, sh as i32, crate::Rect::new(0, 0, w, h), false);
     out
 }
-
 
 /// Abstract "mesh gradient" wallpapers: large soft colour fields blended
 /// over a base, plus (for Bloom) translucent petal shapes with light edges.

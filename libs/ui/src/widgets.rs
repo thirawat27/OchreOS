@@ -42,7 +42,16 @@ pub struct Button {
 
 impl Button {
     pub fn new(x: i32, y: i32, w: i32, h: i32, label: &str) -> Button {
-        Button { rect: Rect::new(x, y, w, h), label: label.to_string(), kind: ButtonKind::Secondary, icon: None, enabled: true, hover: false, pressed: false, toggled: false }
+        Button {
+            rect: Rect::new(x, y, w, h),
+            label: label.to_string(),
+            kind: ButtonKind::Secondary,
+            icon: None,
+            enabled: true,
+            hover: false,
+            pressed: false,
+            toggled: false,
+        }
     }
     pub fn primary(mut self) -> Button {
         self.kind = ButtonKind::Primary;
@@ -356,12 +365,14 @@ impl EditBuf {
             }
             _ => {
                 let ch = e.ch;
-                if ch >= 0x20 && ch != 0x7f
-                    && let Some(c) = char::from_u32(ch) {
-                        let mut b = [0u8; 4];
-                        self.insert(c.encode_utf8(&mut b));
-                        return Some(true);
-                    }
+                if ch >= 0x20
+                    && ch != 0x7f
+                    && let Some(c) = char::from_u32(ch)
+                {
+                    let mut b = [0u8; 4];
+                    self.insert(c.encode_utf8(&mut b));
+                    return Some(true);
+                }
                 return None;
             }
         }
@@ -387,7 +398,17 @@ pub struct TextBox {
 
 impl TextBox {
     pub fn new(x: i32, y: i32, w: i32, h: i32) -> TextBox {
-        TextBox { rect: Rect::new(x, y, w, h), buf: EditBuf::default(), focused: false, placeholder: String::new(), scroll: 0, hover: false, password: false, flat: false, dragging: false }
+        TextBox {
+            rect: Rect::new(x, y, w, h),
+            buf: EditBuf::default(),
+            focused: false,
+            placeholder: String::new(),
+            scroll: 0,
+            hover: false,
+            password: false,
+            flat: false,
+            dragging: false,
+        }
     }
     pub fn with_placeholder(mut self, p: &str) -> TextBox {
         self.placeholder = p.to_string();
@@ -465,7 +486,11 @@ impl TextBox {
         let old = c.clip();
         c.set_clip(inner.intersect(&old));
         let s = self.shown();
-        let cursor_disp = if self.password { s.char_indices().nth(self.buf.text[..self.buf.cursor].chars().count()).map(|p| p.0).unwrap_or(s.len()) } else { self.buf.cursor };
+        let cursor_disp = if self.password {
+            s.char_indices().nth(self.buf.text[..self.buf.cursor].chars().count()).map(|p| p.0).unwrap_or(s.len())
+        } else {
+            self.buf.cursor
+        };
         let cx = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, cursor_disp);
         if cx - self.scroll > inner.w - 4 {
             self.scroll = cx - inner.w + 4;
@@ -478,11 +503,12 @@ impl TextBox {
             text(c, r.x + 10, ty, &self.placeholder, t.text2);
         }
         if let Some((a, b)) = self.buf.selection()
-            && !self.password {
-                let xa = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, a);
-                let xb = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, b);
-                c.fill_rect(Rect::new(x0 + xa, ty, xb - xa, lh), t.selection);
-            }
+            && !self.password
+        {
+            let xa = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, a);
+            let xb = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, b);
+            c.fill_rect(Rect::new(x0 + xa, ty, xb - xa, lh), t.selection);
+        }
         text(c, x0, ty, &s, t.text);
         if self.focused {
             c.fill_rect(Rect::new(x0 + cx, ty + 1, 1, lh - 2), t.text);
@@ -1315,7 +1341,13 @@ pub const MENUBAR_H: i32 = 32;
 
 impl MenuBar {
     pub fn new(spec: &[(&str, &[&str])]) -> MenuBar {
-        MenuBar { titles: spec.iter().map(|s| s.0.to_string()).collect(), menus: spec.iter().map(|s| Menu::new(s.1)).collect(), active: None, y: 0, hover: None }
+        MenuBar {
+            titles: spec.iter().map(|s| s.0.to_string()).collect(),
+            menus: spec.iter().map(|s| Menu::new(s.1)).collect(),
+            active: None,
+            y: 0,
+            hover: None,
+        }
     }
     fn title_rect(&self, i: usize) -> Rect {
         let x = 6 + self.titles[..i].iter().map(|t| measure(t) + 24).sum::<i32>();
@@ -1325,18 +1357,19 @@ impl MenuBar {
     pub fn event(&mut self, e: &Event, win_w: i32, win_h: i32) -> (bool, Option<(usize, usize)>) {
         if let Some(a) = self.active {
             if (e.kind == ev::MOUSE_MOVE || e.kind == ev::MOUSE_DOWN)
-                && let Some(i) = (0..self.titles.len()).find(|&i| self.title_rect(i).contains(e.x, e.y)) {
-                    if e.kind == ev::MOUSE_DOWN && i == a {
-                        self.menus[a].open = false;
-                        self.active = None;
-                        return (true, None);
-                    }
-                    if i != a {
-                        self.menus[a].open = false;
-                        self.open(i, win_w, win_h);
-                        return (true, None);
-                    }
+                && let Some(i) = (0..self.titles.len()).find(|&i| self.title_rect(i).contains(e.x, e.y))
+            {
+                if e.kind == ev::MOUSE_DOWN && i == a {
+                    self.menus[a].open = false;
+                    self.active = None;
+                    return (true, None);
                 }
+                if i != a {
+                    self.menus[a].open = false;
+                    self.open(i, win_w, win_h);
+                    return (true, None);
+                }
+            }
             let (consumed, chosen) = self.menus[a].event(e);
             if !self.menus[a].open {
                 self.active = None;

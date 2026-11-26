@@ -108,7 +108,14 @@ pub mod ease {
         t * t * t
     }
     pub fn in_out_cubic(t: f32) -> f32 {
-        if t < 0.5 { 4.0 * t * t * t } else { 1.0 - { let u = -2.0 * t + 2.0; u * u * u } / 2.0 }
+        if t < 0.5 {
+            4.0 * t * t * t
+        } else {
+            1.0 - {
+                let u = -2.0 * t + 2.0;
+                u * u * u
+            } / 2.0
+        }
     }
     /// Overshoots a little before settling (springy).
     pub fn out_back(t: f32) -> f32 {
@@ -291,11 +298,7 @@ fn square_to_quad(q: &[(f32, f32); 4]) -> [f32; 9] {
         (0.0, 0.0)
     } else {
         let den = dx1 * dy2 - dx2 * dy1;
-        if abs(den) < 1e-9 {
-            (0.0, 0.0)
-        } else {
-            ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)
-        }
+        if abs(den) < 1e-9 { (0.0, 0.0) } else { ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den) }
     };
     // maps (u, v) -> (x, y): x = (a u + b v + c) / (g u + h v + 1)
     let a = x1 - x0 + g * x1;
@@ -613,7 +616,10 @@ impl Renderer {
             zbuf: vec![f32::MAX; (w * h) as usize],
             view: Mat4::IDENTITY,
             proj: Mat4::perspective(PI / 4.0, w as f32 / h as f32, 0.1, 100.0),
-            lights: alloc::vec![Light { dir: v3(-0.4, 0.7, 0.6).norm(), color: (1.0, 0.97, 0.92) }, Light { dir: v3(0.6, -0.2, 0.4).norm(), color: (0.35, 0.45, 0.7) }],
+            lights: alloc::vec![
+                Light { dir: v3(-0.4, 0.7, 0.6).norm(), color: (1.0, 0.97, 0.92) },
+                Light { dir: v3(0.6, -0.2, 0.4).norm(), color: (0.35, 0.45, 0.7) }
+            ],
             triangles: 0,
         }
     }
@@ -643,7 +649,14 @@ impl Renderer {
                 let vp = mv.apply(*p);
                 let clip = self.proj.apply4(vp);
                 let iw = if clip[3].abs_nonzero() { 1.0 / clip[3] } else { 0.0 };
-                Vtx { sx: (clip[0] * iw * 0.5 + 0.5) * w, sy: (1.0 - (clip[1] * iw * 0.5 + 0.5)) * h, z: clip[2] * iw, inv_w: iw, n: mv.apply_dir(*n).norm(), p: vp }
+                Vtx {
+                    sx: (clip[0] * iw * 0.5 + 0.5) * w,
+                    sy: (1.0 - (clip[1] * iw * 0.5 + 0.5)) * h,
+                    z: clip[2] * iw,
+                    inv_w: iw,
+                    n: mv.apply_dir(*n).norm(),
+                    p: vp,
+                }
             })
             .collect();
         for t in &mesh.tris {

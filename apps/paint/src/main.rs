@@ -162,7 +162,13 @@ impl Paint {
         let path = match (&self.path, ask) {
             (Some(p), false) => p.clone(),
             _ => match dialog::save_file(&tr("Save as…"), "/home/Pictures", "Untitled.png") {
-                Some(p) => if p.to_ascii_lowercase().ends_with(".png") { p } else { format!("{}.png", p) },
+                Some(p) => {
+                    if p.to_ascii_lowercase().ends_with(".png") {
+                        p
+                    } else {
+                        format!("{}.png", p)
+                    }
+                }
                 None => return false,
             },
         };
@@ -298,26 +304,26 @@ fn main() -> i32 {
             p.path = None;
             p.modified = false;
         }
-        if btn_open.event(e) && p.confirm_discard()
-            && let Some(path) = dialog::open_file(&tr("Open"), "/home/Pictures", &["png", "bmp"]) {
-                p.open(&path);
-            }
+        if btn_open.event(e)
+            && p.confirm_discard()
+            && let Some(path) = dialog::open_file(&tr("Open"), "/home/Pictures", &["png", "bmp"])
+        {
+            p.open(&path);
+        }
         if btn_save.event(e) {
             p.save(false);
         }
         let ctrl = e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0;
         let do_undo = btn_undo.event(e) || (ctrl && e.code == key::letter(b'z') && !shift);
         let do_redo = btn_redo.event(e) || (ctrl && (e.code == key::letter(b'y') || (e.code == key::letter(b'z') && shift)));
-        if do_undo
-            && let Some(prev) = p.undo.pop() {
-                let cur = core::mem::replace(&mut p.img.px, prev);
-                p.redo.push(cur);
-            }
-        if do_redo
-            && let Some(next) = p.redo.pop() {
-                let cur = core::mem::replace(&mut p.img.px, next);
-                p.undo.push(cur);
-            }
+        if do_undo && let Some(prev) = p.undo.pop() {
+            let cur = core::mem::replace(&mut p.img.px, prev);
+            p.redo.push(cur);
+        }
+        if do_redo && let Some(next) = p.redo.pop() {
+            let cur = core::mem::replace(&mut p.img.px, next);
+            p.undo.push(cur);
+        }
         if ctrl && e.code == key::letter(b's') {
             p.save(shift);
         }
@@ -414,7 +420,11 @@ fn main() -> i32 {
                                 // constrain: square / circle / 45° lines
                                 let d = (ex - sx).abs().max((ey - sy).abs());
                                 if p.tool == Tool::Line {
-                                    if (ex - sx).abs() < (ey - sy).abs() / 2 { ex = sx } else if (ey - sy).abs() < (ex - sx).abs() / 2 { ey = sy } else {
+                                    if (ex - sx).abs() < (ey - sy).abs() / 2 {
+                                        ex = sx
+                                    } else if (ey - sy).abs() < (ex - sx).abs() / 2 {
+                                        ey = sy
+                                    } else {
                                         ex = sx + d * (ex - sx).signum();
                                         ey = sy + d * (ey - sy).signum();
                                     }
@@ -456,7 +466,11 @@ fn main() -> i32 {
         if p.cursor.0 >= 0 && matches!(p.tool, Tool::Brush | Tool::Eraser) {
             let (cx, cy) = (ox + p.cursor.0, oy + p.cursor.1);
             let s = if p.tool == Tool::Eraser { p.size * 2 } else { p.size };
-            c.round_rect_outline(Rect::new(cx - s / 2, cy - s / 2, s.max(2), s.max(2)), if p.tool == Tool::Brush { s / 2 } else { 0 }, color::alpha(color::hex(0x808080), 200));
+            c.round_rect_outline(
+                Rect::new(cx - s / 2, cy - s / 2, s.max(2), s.max(2)),
+                if p.tool == Tool::Brush { s / 2 } else { 0 },
+                color::alpha(color::hex(0x808080), 200),
+            );
         }
         c.set_clip(old);
         // toolbar (frosted)
@@ -499,7 +513,11 @@ fn main() -> i32 {
         c.fill_rect(Rect::new(0, sy, w, STATUS_H), t.bg);
         c.hline(0, sy, w, t.border);
         let tool_name = tr(TOOLS.iter().find(|x| x.0 == p.tool).map(|x| x.1).unwrap_or(""));
-        let pos = if p.cursor.0 >= 0 && p.cursor.0 < p.img.w && p.cursor.1 >= 0 && p.cursor.1 < p.img.h { format!("{}, {} px", p.cursor.0, p.cursor.1) } else { String::new() };
+        let pos = if p.cursor.0 >= 0 && p.cursor.0 < p.img.w && p.cursor.1 >= 0 && p.cursor.1 < p.img.h {
+            format!("{}, {} px", p.cursor.0, p.cursor.1)
+        } else {
+            String::new()
+        };
         ui::text_styled(&mut c, 14, sy + 7, &tool_name, 13.0, Style::Bold, t.text);
         ui::text(&mut c, 140, sy + 7, &format!("{} {} px", tr("Size"), p.size), t.text2);
         ui::text(&mut c, 260, sy + 7, &pos, t.text2);

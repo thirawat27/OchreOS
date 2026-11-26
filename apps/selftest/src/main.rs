@@ -290,7 +290,17 @@ fn stress(seconds: u64) -> i32 {
     let shared = *SHARED.lock();
     let expect = EXPECT.load(Ordering::SeqCst) as u64;
     let errors = ERRORS.load(Ordering::SeqCst);
-    println!("stress: {} worker rounds, {} children started ({} killed), mutex {}/{}, errors {}, workers done {}/{}", OPS.load(Ordering::Relaxed), spawned, killed, shared, expect, errors, done, WORKERS);
+    println!(
+        "stress: {} worker rounds, {} children started ({} killed), mutex {}/{}, errors {}, workers done {}/{}",
+        OPS.load(Ordering::Relaxed),
+        spawned,
+        killed,
+        shared,
+        expect,
+        errors,
+        done,
+        WORKERS
+    );
     if errors == 0 && done == WORKERS && shared == expect {
         println!("stress: PASS");
         0

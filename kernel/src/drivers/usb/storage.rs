@@ -26,11 +26,7 @@ const IO_TIMEOUT_MS: u64 = 20_000;
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn matches(i: &InterfaceDesc) -> bool {
-    i.class == 8
-        && i.subclass == 6
-        && i.protocol == 0x50
-        && i.find_ep(KIND_BULK, true).is_some()
-        && i.find_ep(KIND_BULK, false).is_some()
+    i.class == 8 && i.subclass == 6 && i.protocol == 0x50 && i.find_ep(KIND_BULK, true).is_some() && i.find_ep(KIND_BULK, false).is_some()
 }
 
 #[derive(Debug)]
@@ -363,11 +359,12 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
         cdb[1] = 0x10;
         cdb[13] = 32;
         if let Ok(n) = s.command(&mut inner, &cdb, 32, true)
-            && n >= 12 {
-                let d = inner.data.as_slice();
-                last = u64::from_be_bytes(d[0..8].try_into().unwrap());
-                bs = u32::from_be_bytes(d[8..12].try_into().unwrap());
-            }
+            && n >= 12
+        {
+            let d = inner.data.as_slice();
+            last = u64::from_be_bytes(d[0..8].try_into().unwrap());
+            bs = u32::from_be_bytes(d[8..12].try_into().unwrap());
+        }
     }
     if !(512..=65536).contains(&bs) || bs % 512 != 0 {
         klog!("usb-storage: slot {}: unsupported block size {}", dev.slot, bs);

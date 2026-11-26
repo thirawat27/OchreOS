@@ -129,18 +129,21 @@ pub fn breaks(text: &str, dict: Option<&Dict>) -> Vec<usize> {
                 }
             }
             if let Some(p) = prev
-                && (p == ' ' || p == '-' || p == '\t' || p == '/') && c != ' ' {
-                    out.push(i);
-                }
+                && (p == ' ' || p == '-' || p == '\t' || p == '/')
+                && c != ' '
+            {
+                out.push(i);
+            }
         }
         prev = Some(c);
     }
     if let Some(s) = run_start
-        && let Some(d) = dict {
-            for b in segment_thai(&text[s..], d) {
-                out.push(s + b);
-            }
+        && let Some(d) = dict
+    {
+        for b in segment_thai(&text[s..], d) {
+            out.push(s + b);
         }
+    }
     out.sort_unstable();
     out.dedup();
     out

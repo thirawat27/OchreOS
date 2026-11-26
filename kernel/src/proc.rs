@@ -63,12 +63,14 @@ impl Process {
             // Coalesce consecutive mouse moves for the same window.
             if e.kind == abi::ev::MOUSE_MOVE
                 && let Some(last) = q.back_mut()
-                    && last.kind == abi::ev::MOUSE_MOVE && last.window == e.window {
-                        *last = e;
-                        drop(q);
-                        self.event_wq.wake_all();
-                        return;
-                    }
+                && last.kind == abi::ev::MOUSE_MOVE
+                && last.window == e.window
+            {
+                *last = e;
+                drop(q);
+                self.event_wq.wake_all();
+                return;
+            }
             if q.len() >= MAX_EVENTS {
                 q.pop_front();
             }
@@ -354,12 +356,13 @@ pub fn wait(pid: u32, timeout_ms: Option<u64>) -> Result<i32, isize> {
 pub fn on_return_to_user() {
     if let Some(t) = sched::current()
         && let Some(p) = &t.process
-            && p.killed.load(Ordering::Relaxed) {
-                let code = p.exit_code.load(Ordering::Relaxed);
-                drop(t);
-                crate::hal::irq_enable();
-                exit_current(code);
-            }
+        && p.killed.load(Ordering::Relaxed)
+    {
+        let code = p.exit_code.load(Ordering::Relaxed);
+        drop(t);
+        crate::hal::irq_enable();
+        exit_current(code);
+    }
 }
 
 pub fn handle_page_fault(addr: usize, write: bool, exec: bool) -> bool {
@@ -373,14 +376,7 @@ pub fn handle_page_fault(addr: usize, write: bool, exec: bool) -> bool {
 pub fn user_fault(kind: i32, addr: usize, pc: usize) -> ! {
     crate::hal::irq_enable();
     if let Some(p) = current_process() {
-        klog!(
-            "proc: pid {} ({}) killed: {} at {:#x} (pc {:#x})",
-            p.pid,
-            p.name,
-            abi::fault::name(kind),
-            addr,
-            pc
-        );
+        klog!("proc: pid {} ({}) killed: {} at {:#x} (pc {:#x})", p.pid, p.name, abi::fault::name(kind), addr, pc);
         p.crashed.store(kind, Ordering::Relaxed);
         exit_current(-(100 + kind));
     }

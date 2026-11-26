@@ -311,7 +311,8 @@ fn tree_size(path: &str) -> u64 {
 
 /// Items in /tmp that can be removed (everything except the startup report).
 pub fn temp_usage() -> (usize, u64) {
-    let items: Vec<String> = rt::fs::read_dir("/tmp").unwrap_or_default().iter().map(|e| rt::fs::join("/tmp", e.name())).filter(|p| p != STARTUP_REPORT).collect();
+    let items: Vec<String> =
+        rt::fs::read_dir("/tmp").unwrap_or_default().iter().map(|e| rt::fs::join("/tmp", e.name())).filter(|p| p != STARTUP_REPORT).collect();
     (items.len(), items.iter().map(|p| tree_size(p)).sum())
 }
 

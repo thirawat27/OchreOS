@@ -91,11 +91,7 @@ impl RawEnt {
     /// First cluster; the high word is only meaningful on FAT32.
     pub fn first_cluster(&self, fat32: bool) -> u32 {
         let lo = rd16(&self.0, 26) as u32;
-        if fat32 {
-            lo | (rd16(&self.0, 20) as u32) << 16
-        } else {
-            lo
-        }
+        if fat32 { lo | (rd16(&self.0, 20) as u32) << 16 } else { lo }
     }
     pub fn set_first_cluster(&mut self, c: u32) {
         wr16(&mut self.0, 26, c as u16);

@@ -177,9 +177,10 @@ impl<T: Transport> TlsStream<T> {
     pub fn close(&mut self) {
         let UnbufferedStatus { discard, state } = self.conn.process_tls_records(&mut self.incoming[..self.in_len]);
         if let Ok(ConnectionState::WriteTraffic(mut w)) = state
-            && let Ok(n) = w.queue_close_notify(&mut self.outgoing) {
-                let _ = send_all(&mut self.io, &self.outgoing[..n]);
-            }
+            && let Ok(n) = w.queue_close_notify(&mut self.outgoing)
+        {
+            let _ = send_all(&mut self.io, &self.outgoing[..n]);
+        }
         discard_front(&mut self.incoming, &mut self.in_len, discard);
     }
 

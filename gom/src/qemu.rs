@@ -14,8 +14,18 @@ fn firmware(arch: Arch) -> (PathBuf, PathBuf) {
     let b = build_dir();
     match arch {
         Arch::X86_64 => {
-            let code = find_first(&["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/qemu/edk2-x86_64-code.fd"]);
-            let vars_src = find_first(&["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd", "/usr/share/qemu/edk2-i386-vars.fd"]);
+            let code = find_first(&[
+                "/usr/share/OVMF/OVMF_CODE_4M.fd",
+                "/usr/share/OVMF/OVMF_CODE.fd",
+                "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+                "/usr/share/qemu/edk2-x86_64-code.fd",
+            ]);
+            let vars_src = find_first(&[
+                "/usr/share/OVMF/OVMF_VARS_4M.fd",
+                "/usr/share/OVMF/OVMF_VARS.fd",
+                "/usr/share/edk2/ovmf/OVMF_VARS.fd",
+                "/usr/share/qemu/edk2-i386-vars.fd",
+            ]);
             let vars = b.join("ovmf-vars.fd");
             if !vars.exists() {
                 fs::copy(&vars_src, &vars).unwrap();
@@ -23,10 +33,16 @@ fn firmware(arch: Arch) -> (PathBuf, PathBuf) {
             (code, vars)
         }
         Arch::Aarch64 => {
-            let code = find_first(&["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw", "/usr/share/qemu/edk2-aarch64-code.fd"]);
+            let code = find_first(&[
+                "/usr/share/AAVMF/AAVMF_CODE.fd",
+                "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd",
+                "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw",
+                "/usr/share/qemu/edk2-aarch64-code.fd",
+            ]);
             let vars = b.join("aavmf-vars.fd");
             if !vars.exists() {
-                let src = find_first(&["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw", "/usr/share/qemu/edk2-arm-vars.fd"]);
+                let src =
+                    find_first(&["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw", "/usr/share/qemu/edk2-arm-vars.fd"]);
                 fs::copy(&src, &vars).unwrap();
             }
             // pflash images must be exactly 64 MiB.
@@ -246,7 +262,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
     // port 1 with the keyboard (1.1) and tablet (1.2), and a second hub on
     // its port 3 with the flash drive (1.3.1).
     if hub {
-        for d in ["usb-hub,bus=xhci.0,port=1,id=hub1", "usb-kbd,bus=xhci.0,port=1.1,id=hubkbd", "usb-tablet,bus=xhci.0,port=1.2,id=hubtablet", "usb-hub,bus=xhci.0,port=1.3,id=hub2"] {
+        for d in [
+            "usb-hub,bus=xhci.0,port=1,id=hub1",
+            "usb-kbd,bus=xhci.0,port=1.1,id=hubkbd",
+            "usb-tablet,bus=xhci.0,port=1.2,id=hubtablet",
+            "usb-hub,bus=xhci.0,port=1.3,id=hub2",
+        ] {
             push("-device");
             push(d);
         }
@@ -570,9 +591,10 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
                     }
                     std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
                 } else if let Ok(t) = item.parse::<u64>()
-                    && let Some(wait) = Duration::from_millis(t).checked_sub(t0.elapsed()) {
-                        std::thread::sleep(wait);
-                    }
+                    && let Some(wait) = Duration::from_millis(t).checked_sub(t0.elapsed())
+                {
+                    std::thread::sleep(wait);
+                }
                 q.screendump(&build_dir().join(format!("boot-{i}.ppm")));
             }
         })
@@ -582,7 +604,8 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
         let _ = h.join();
     }
     // Markers that must appear only after the UI script ran (e.g. "stress: PASS").
-    let after: Vec<String> = std::env::var("OCHRE_TEST_MARKERS_AFTER").map(|s| s.split(',').filter(|m| !m.is_empty()).map(String::from).collect()).unwrap_or_default();
+    let after: Vec<String> =
+        std::env::var("OCHRE_TEST_MARKERS_AFTER").map(|s| s.split(',').filter(|m| !m.is_empty()).map(String::from).collect()).unwrap_or_default();
     let mut qmp = Qmp::connect(&sock);
     let mut pass = ok;
     if let Some(q) = qmp.as_mut() {

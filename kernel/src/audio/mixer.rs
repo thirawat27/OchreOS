@@ -42,16 +42,7 @@ pub struct Stream {
 impl Stream {
     pub fn new(id: u32, pid: u32, rate: u32, channels: u32, dev: Format) -> Stream {
         let cap = (rate * channels * BUFFER_MS / 1000) as usize;
-        Stream {
-            id,
-            pid,
-            rate,
-            channels,
-            buf: VecDeque::with_capacity(cap),
-            cap,
-            pos: 0,
-            step: ((rate as u64) << 32) / dev.rate as u64,
-        }
+        Stream { id, pid, rate, channels, buf: VecDeque::with_capacity(cap), cap, pos: 0, step: ((rate as u64) << 32) / dev.rate as u64 }
     }
 
     /// Free space in samples (always a whole number of frames).

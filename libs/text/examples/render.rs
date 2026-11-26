@@ -4,7 +4,8 @@ use std::fs;
 
 fn main() {
     let a = |f: &str| -> &'static [u8] { Box::leak(fs::read(format!("{}/../../assets/fonts/{}", env!("CARGO_MANIFEST_DIR"), f)).unwrap().into_boxed_slice()) };
-    let (r, b, m, t, tb) = (a("NotoSans-Regular.ttf"), a("NotoSans-Bold.ttf"), a("NotoSansMono-Regular.ttf"), a("NotoSansThai-Regular.ttf"), a("NotoSansThai-Bold.ttf"));
+    let (r, b, m, t, tb) =
+        (a("NotoSans-Regular.ttf"), a("NotoSans-Bold.ttf"), a("NotoSansMono-Regular.ttf"), a("NotoSansThai-Regular.ttf"), a("NotoSansThai-Bold.ttf"));
     let mut fs_ = text::FontSet::new(&text::FontData { regular: r, bold: b, mono: m, thai: t, thai_bold: tb });
     let (w, h) = (900i32, 420i32);
     let mut buf = vec![gfx::color::WHITE; (w * h) as usize];
@@ -33,7 +34,8 @@ fn main() {
     let out = std::env::args().nth(1).unwrap_or("out.ppm".into());
     let mut d = format!("P6\n{} {}\n255\n", w, h).into_bytes();
     for p in buf {
-        let q = gfx::color::to_rgb8(p); d.extend_from_slice(&[(q >> 16) as u8, (q >> 8) as u8, q as u8]);
+        let q = gfx::color::to_rgb8(p);
+        d.extend_from_slice(&[(q >> 16) as u8, (q >> 8) as u8, q as u8]);
     }
     fs::write(out, d).unwrap();
 }

@@ -103,8 +103,22 @@ pub mod color {
 
     /// Paint palette (16 colours).
     pub const PALETTE16: [Px; 16] = [
-        hex(0x000000), hex(0x7f7f7f), hex(0x880015), hex(0xed1c24), hex(0xff7f27), hex(0xfff200), hex(0x22b14c), hex(0x00a2e8),
-        hex(0xffffff), hex(0xc3c3c3), hex(0xb97a57), hex(0xffaec9), hex(0xffc90e), hex(0xefe4b0), hex(0xb5e61d), hex(0x3f48cc),
+        hex(0x000000),
+        hex(0x7f7f7f),
+        hex(0x880015),
+        hex(0xed1c24),
+        hex(0xff7f27),
+        hex(0xfff200),
+        hex(0x22b14c),
+        hex(0x00a2e8),
+        hex(0xffffff),
+        hex(0xc3c3c3),
+        hex(0xb97a57),
+        hex(0xffaec9),
+        hex(0xffc90e),
+        hex(0xefe4b0),
+        hex(0xb5e61d),
+        hex(0x3f48cc),
     ];
 }
 
@@ -519,7 +533,13 @@ impl<'a> Canvas<'a> {
         for y in vis.y..vis.bottom() {
             let ty = y - r.y;
             let by = r.bottom() - 1 - y;
-            let cy = if ty < rad { Some(rad - ty - 1) } else if by < rad { Some(rad - by - 1) } else { None };
+            let cy = if ty < rad {
+                Some(rad - ty - 1)
+            } else if by < rad {
+                Some(rad - by - 1)
+            } else {
+                None
+            };
             match cy {
                 None => {
                     let o = (y * self.stride + vis.x) as usize;
@@ -553,12 +573,24 @@ impl<'a> Canvas<'a> {
         for y in vis.y..vis.bottom() {
             let ty = y - r.y;
             let by = r.bottom() - 1 - y;
-            let cy = if ty < rad { Some(rad - ty - 1) } else if by < rad { Some(rad - by - 1) } else { None };
+            let cy = if ty < rad {
+                Some(rad - ty - 1)
+            } else if by < rad {
+                Some(rad - by - 1)
+            } else {
+                None
+            };
             for x in vis.x..vis.right() {
                 let p = src[(ty * sw + (x - r.x)) as usize];
                 let tx = x - r.x;
                 let bx = r.right() - 1 - x;
-                let cx = if tx < rad { Some(rad - tx - 1) } else if bx < rad { Some(rad - bx - 1) } else { None };
+                let cx = if tx < rad {
+                    Some(rad - tx - 1)
+                } else if bx < rad {
+                    Some(rad - bx - 1)
+                } else {
+                    None
+                };
                 match (cx, cy) {
                     (Some(cx), Some(cy)) => {
                         let cov = Self::corner_cov(cx, cy, rad);
@@ -759,15 +791,33 @@ impl<'a> Canvas<'a> {
         let base_a = ca(c);
         let inner = Rect::new(r.x + rad, r.y + rad + offset_y, (r.w - 2 * rad).max(0), (r.h - 2 * rad).max(0));
         for y in vis.y..vis.bottom() {
-            let dy = if y < inner.y { inner.y - y } else if y >= inner.bottom() { y - inner.bottom() + 1 } else { 0 };
+            let dy = if y < inner.y {
+                inner.y - y
+            } else if y >= inner.bottom() {
+                y - inner.bottom() + 1
+            } else {
+                0
+            };
             let row = (y * self.stride) as usize;
             for x in vis.x..vis.right() {
                 // Skip the area covered by the window itself.
                 if r.contains(x, y) && x >= r.x + rad && x < r.right() - rad {
                     continue;
                 }
-                let dx = if x < inner.x { inner.x - x } else if x >= inner.right() { x - inner.right() + 1 } else { 0 };
-                let d = if dx == 0 { dy } else if dy == 0 { dx } else { isqrt((dx * dx + dy * dy) as u64) as i32 };
+                let dx = if x < inner.x {
+                    inner.x - x
+                } else if x >= inner.right() {
+                    x - inner.right() + 1
+                } else {
+                    0
+                };
+                let d = if dx == 0 {
+                    dy
+                } else if dy == 0 {
+                    dx
+                } else {
+                    isqrt((dx * dx + dy * dy) as u64) as i32
+                };
                 let d = d - rad;
                 if d >= size {
                     continue;
@@ -885,7 +935,13 @@ impl<'a> Canvas<'a> {
         for y in vis.y..vis.bottom() {
             let ty = y - r.y;
             let by = r.bottom() - 1 - y;
-            let corner_dy = if ty < rad { Some(rad - ty - 1) } else if by < rad { Some(rad - by - 1) } else { None };
+            let corner_dy = if ty < rad {
+                Some(rad - ty - 1)
+            } else if by < rad {
+                Some(rad - by - 1)
+            } else {
+                None
+            };
             for x in vis.x..vis.right() {
                 let mut cov = 65535;
                 if let Some(dy) = corner_dy {

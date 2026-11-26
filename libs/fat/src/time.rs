@@ -46,11 +46,7 @@ pub(crate) fn to_fat(unix: u64) -> FatTime {
     let secs = t % 86_400;
     let (y, m, d) = civil_from_days(days);
     if y > 2107 {
-        return FatTime {
-            date: (127 << 9) | (12 << 5) | 31,
-            time: (23 << 11) | (59 << 5) | 29,
-            tenth: 100,
-        };
+        return FatTime { date: (127 << 9) | (12 << 5) | 31, time: (23 << 11) | (59 << 5) | 29, tenth: 100 };
     }
     let (h, mi, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
     FatTime {
@@ -82,13 +78,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for &t in &[
-            FAT_EPOCH,
-            1_000_000_000,
-            1_700_000_000,
-            1_795_000_001,
-            4_000_000_000,
-        ] {
+        for &t in &[FAT_EPOCH, 1_000_000_000, 1_700_000_000, 1_795_000_001, 4_000_000_000] {
             let f = to_fat(t);
             assert_eq!(from_fat(f.date, f.time), t - t % 2);
         }

@@ -123,25 +123,41 @@ global_asm!(
     ".global exception_vectors",
     "exception_vectors:",
     // current EL, SP0
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
     // current EL, SPx
-    ".balign 0x80", "SAVE 1",
-    ".balign 0x80", "SAVE 2",
-    ".balign 0x80", "SAVE 3",
-    ".balign 0x80", "SAVE 4",
+    ".balign 0x80",
+    "SAVE 1",
+    ".balign 0x80",
+    "SAVE 2",
+    ".balign 0x80",
+    "SAVE 3",
+    ".balign 0x80",
+    "SAVE 4",
     // lower EL, AArch64
-    ".balign 0x80", "SAVE 5",
-    ".balign 0x80", "SAVE 6",
-    ".balign 0x80", "SAVE 7",
-    ".balign 0x80", "SAVE 8",
+    ".balign 0x80",
+    "SAVE 5",
+    ".balign 0x80",
+    "SAVE 6",
+    ".balign 0x80",
+    "SAVE 7",
+    ".balign 0x80",
+    "SAVE 8",
     // lower EL, AArch32
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
     "",
     ".global trap_return",
     "trap_return:",
@@ -545,7 +561,13 @@ pub fn init_bsp() {
     if f == 0 {
         // Some firmware forgets CNTFRQ_EL0; the DT timer node may know it
         // (the BCM2711 crystal is 54 MHz).
-        f = if p.timer_freq != 0 { p.timer_freq as u64 } else if p.board == platform::Board::RaspberryPi4 { 54_000_000 } else { 62_500_000 };
+        f = if p.timer_freq != 0 {
+            p.timer_freq as u64
+        } else if p.board == platform::Board::RaspberryPi4 {
+            54_000_000
+        } else {
+            62_500_000
+        };
         klog!("timer: CNTFRQ_EL0 is 0, assuming {} Hz", f);
     }
     TIMER_BASE.store(Arch::timestamp(), Ordering::Relaxed);

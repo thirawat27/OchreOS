@@ -212,9 +212,10 @@ pub fn close(pid: u32, id: u32) {
     {
         let mut m = MIXER.lock();
         if let Some(s) = m.get(id)
-            && s.pid == pid {
-                s.pid = 0;
-            }
+            && s.pid == pid
+        {
+            s.pid = 0;
+        }
         m.streams.retain(|s| !(s.is_draining() && s.queued() == 0));
     }
     SPACE_WQ.wake_all();
