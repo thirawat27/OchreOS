@@ -363,7 +363,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("mem, df, uptime, uname", "system information"),
                 ("dmesg", "kernel log"),
                 ("date, tz <+7>", "date and time zone"),
-                ("ip, ping <host>, http get <url>", "networking"),
+                ("ip, ping|ping6 <host>, http get <url>", "networking"),
                 ("lang en|th, theme light|dark", "appearance"),
                 ("res [WxH]", "show or set the screen resolution"),
                 ("echo, clear, history", ""),
@@ -601,6 +601,38 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 t.out("address:   (waiting for DHCP)");
             }
             t.out(&alloc::format!("packets:   rx {} tx {}", i.rx_packets, i.tx_packets));
+            let i6 = rt::net::info6();
+            for n in 0..(i6.count as usize).min(i6.addrs.len()) {
+                t.out(&alloc::format!("inet6:     {}/{}", rt::net::fmt_ip6(i6.addrs[n]), i6.prefix[n]));
+            }
+            if i6.flags & abi::NET6_ROUTER != 0 {
+                t.out(&alloc::format!("router6:   {}", rt::net::fmt_ip6(i6.router)));
+            }
+        }
+        "ping6" => {
+            // ICMPv6 echo: a host name (AAAA record) or an IPv6 address.
+            let Some(host) = args.get(1) else {
+                t.err("usage: ping6 <host> [count]");
+                return;
+            };
+            let count: u16 = args.get(2).and_then(|c| c.parse().ok()).unwrap_or(4).min(100);
+            let ip = match rt::net::resolve_any(host) {
+                Ok(rt::net::Addr::V6(ip)) => ip,
+                Ok(_) => return t.err(&alloc::format!("ping6: {}: no IPv6 address", host)),
+                Err(e) => return t.err(&alloc::format!("ping6: {}: {}", host, errstr(e))),
+            };
+            t.out(&alloc::format!("PING6 {} ({})", host, rt::net::fmt_ip6(ip)));
+            let mut ok = 0;
+            for seq in 0..count {
+                match rt::net::ping6(ip, seq, 1000) {
+                    Ok(us) => {
+                        ok += 1;
+                        t.out(&alloc::format!("reply from {}: seq={} time={}.{:03} ms", rt::net::fmt_ip6(ip), seq, us / 1000, us % 1000));
+                    }
+                    Err(e) => t.err(&alloc::format!("seq={}: {}", seq, errstr(e))),
+                }
+            }
+            t.print(&alloc::format!("--- {} ping6 statistics: {} sent, {} received ---", host, count, ok), 1);
         }
         "ping" => {
             let Some(host) = args.get(1) else {

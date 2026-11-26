@@ -69,6 +69,10 @@ pub mod sys {
     pub const RESOLVE: usize = 74;
     pub const NET_INFO: usize = 75;
     pub const PING: usize = 76;
+    /// PING6(addr: *const [u8; 16], seq, timeout_ms) -> RTT in µs (ICMPv6 echo).
+    pub const PING6: usize = 77;
+    /// NET_INFO6(out: *mut NetInfo6): the interface's IPv6 addresses and router.
+    pub const NET_INFO6: usize = 78;
     // audio
     pub const AUDIO_OPEN: usize = 80;
     pub const AUDIO_WRITE: usize = 81;
@@ -624,6 +628,15 @@ pub mod config {
 pub mod sock {
     pub const TCP: usize = 1;
     pub const UDP: usize = 2;
+    /// CONNECT's fourth argument: the second argument is a pointer to a
+    /// 16-byte IPv6 address instead of an IPv4 address in a `u32`
+    /// (0 or `AF_INET` keep the IPv4 meaning).
+    pub const AF_INET: usize = 4;
+    pub const AF_INET6: usize = 6;
+    /// RESOLVE's fourth argument: the output buffer is 16 bytes and may
+    /// receive an IPv6 address (AAAA record) when the name has no IPv4
+    /// address. The call then returns 4 (address in the first 4 bytes) or 6.
+    pub const RESOLVE_ANY: usize = 1;
 }
 
 #[repr(C)]
@@ -641,6 +654,26 @@ pub struct NetInfo {
     pub tx_packets: u64,
     pub driver: [u8; 16],
 }
+
+/// IPv6 state of the network interface (NET_INFO6).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetInfo6 {
+    /// Number of valid entries in `addrs` / `prefix`.
+    pub count: u32,
+    /// `NET6_*` flags.
+    pub flags: u32,
+    /// Interface addresses: the link-local one first, then SLAAC ones.
+    pub addrs: [[u8; 16]; 4],
+    pub prefix: [u8; 4],
+    /// Default router learned from router advertisements (if `NET6_ROUTER`).
+    pub router: [u8; 16],
+}
+
+/// `NetInfo6::flags`: a default router is known.
+pub const NET6_ROUTER: u32 = 1;
+/// `NetInfo6::flags`: an address was configured from a router advertisement.
+pub const NET6_SLAAC: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

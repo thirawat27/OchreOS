@@ -262,8 +262,15 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
     }
     // network
     if o.net != "none" {
+        // User networking, dual-stack (IPv6 prefix fec0::/64, host fec0::2).
+        // OCHRE_NETDEV=<backend options> replaces it, e.g.
+        // "dgram,local.type=inet,local.host=127.0.0.1,local.port=5550,remote.type=inet,remote.host=127.0.0.1,remote.port=5551"
+        // to exchange raw frames with a test peer (tests/ipv6peer.py).
         push("-netdev");
-        push("user,id=net0");
+        match std::env::var("OCHRE_NETDEV") {
+            Ok(nd) if !nd.is_empty() => push(&format!("{nd},id=net0")),
+            _ => push("user,id=net0,ipv4=on,ipv6=on"),
+        }
         push("-device");
         push(if arch == Arch::X86_64 && o.net != "virtio" { "e1000,netdev=net0" } else { "virtio-net-pci,netdev=net0" });
     }
