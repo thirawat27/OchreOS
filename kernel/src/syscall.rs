@@ -23,12 +23,7 @@ fn fault() -> isize {
     -err::EFAULT
 }
 
-pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
-    if let Some(p) = proc::current_process() {
-        if p.linux.is_some() {
-            return crate::linux::syscall(&p, num, a, f);
-        }
-    }
+pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
     let r = match num {
         // ---- process
         sys::EXIT => proc::exit_current(a[0] as i32),
@@ -143,7 +138,7 @@ pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
 }
 
 /// Program path and arguments of `SPAWN` / `SPAWN_EX`. Bare names are
-/// searched in /sys/apps, /home/apps and /home/linux.
+/// searched in /sys/apps and /home/apps.
 fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
     let p = path_arg(path, plen)?;
     let argv: Vec<String> = if alen > 0 {
@@ -156,7 +151,7 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         p
     } else {
         let name = p.rsplit('/').next().unwrap_or("");
-        ["/sys/apps/", "/home/apps/", "/home/linux/"]
+        ["/sys/apps/", "/home/apps/"]
             .iter()
             .map(|d| alloc::format!("{}{}", d, name))
             .find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0))
@@ -172,9 +167,9 @@ fn sys_spawn(path: usize, plen: usize, args: usize, alen: usize) -> SysResult {
 
 fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) -> SysResult {
     let (resolved, argv) = spawn_args(path, plen, args, alen)?;
-    let mut ex: abi::SpawnEx = user::read_val(exp)?;
+    let ex: abi::SpawnEx = user::read_val(exp)?;
     let p = cur();
-    let mut opts = proc::SpawnOpts { native_stdio: ex.flags & abi::spawn::NATIVE_STDIO != 0, ..Default::default() };
+    let mut opts = proc::SpawnOpts::default();
     for (i, &fd) in ex.stdio.iter().enumerate() {
         if fd >= 0 {
             opts.stdio[i] = Some(p.get_fd(fd as usize)?);
@@ -187,15 +182,12 @@ fn sys_spawn_ex(path: usize, plen: usize, args: usize, alen: usize, exp: usize) 
         }
         opts.cwd = Some(c);
     }
-    let (pid, personality) = proc::spawn_ex(&resolved, &argv, p.pid, opts)?;
-    ex.personality = if personality == proc::Personality::Linux { abi::spawn::LINUX } else { abi::spawn::OCHRE };
-    user::write_val(exp, &ex)?;
-    Ok(pid as isize)
+    proc::spawn_ex(&resolved, &argv, p.pid, opts).map(|pid| pid as isize)
 }
 
 fn sys_pipe(out: usize, flags: usize) -> SysResult {
     use abi::pipe::*;
-    let (r, w) = crate::pipe::new(flags & NONBLOCK_READ != 0, flags & NONBLOCK_WRITE != 0, flags & TTY != 0);
+    let (r, w) = crate::pipe::new(flags & NONBLOCK_READ != 0, flags & NONBLOCK_WRITE != 0);
     let p = cur();
     let rfd = p.alloc_fd(FdObj::Pipe(r))?;
     let wfd = match p.alloc_fd(FdObj::Pipe(w)) {
@@ -313,7 +305,6 @@ fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
         FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
         FdObj::Audio(_) => Err(-err::EINVAL),
         FdObj::Pipe(e) => e.read_user(buf, len),
-        FdObj::Dev(d) => d.read_user(buf, len),
     }
 }
 
@@ -335,7 +326,6 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
         FdObj::Socket(id) => crate::net::send(id, buf, len),
         FdObj::Audio(id) => crate::audio::write(id, buf, len),
         FdObj::Pipe(e) => e.write_user(buf, len),
-        FdObj::Dev(d) => d.write_user(buf, len),
     }
 }
 

@@ -22,7 +22,6 @@ mod futex;
 mod hal;
 mod input;
 mod irq;
-mod linux;
 mod mm;
 mod net;
 mod panic;

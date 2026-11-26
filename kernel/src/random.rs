@@ -3,7 +3,7 @@
 //! Seeded at boot from the CPU's hardware generator when present (RDSEED /
 //! RDRAND on x86, RNDR on ARMv8.5) plus timer jitter, and continuously
 //! stirred with interrupt timestamps. Used by `GETRANDOM` (TLS keys,
-//! Linux `getrandom`, ...).
+//! ...).
 
 use core::sync::atomic::{AtomicU64, Ordering};
 

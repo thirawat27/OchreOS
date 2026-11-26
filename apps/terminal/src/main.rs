@@ -35,8 +35,8 @@ struct Term {
     job: Option<Job>,
 }
 
-/// A Linux program running in the foreground: its output is shown as it
-/// arrives and typed lines go to its standard input.
+/// A program running in the foreground: its output is shown as it arrives
+/// and typed lines go to its standard input.
 struct Job {
     pid: u32,
     name: String,
@@ -395,8 +395,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("mkdir, rm [-r], mv, cp, touch", "manage files"),
                 ("ps", "list processes"),
                 ("kill <pid>", "stop a process"),
-                ("run <app> [args]", "start an app (e.g. run notepad)"),
-                ("<program> [args]", "Linux programs run here (/home/linux)"),
+                ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
+                ("<program> [args]", "run a program here and show its output"),
                 ("  Ctrl+C / Ctrl+D", "stop the program / end its input"),
                 ("open <file>", "open a file with its app"),
                 ("mem, df, uptime, uname", "system information"),
@@ -571,8 +571,9 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 (path, split_args(rest).into_iter().skip(1).collect())
             };
             let av: Vec<&str> = aargs.iter().map(|s| s.as_str()).collect();
-            if let Err(e) = launch(t, &app, &av) {
-                t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e)));
+            match rt::proc::spawn_ex(&app, &av, &t.cwd, [-1; 3]) {
+                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", app, pid), 5),
+                Err(e) => t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e))),
             }
         }
         "mem" => {
@@ -776,7 +777,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         "shutdown" => rt::shutdown(),
         "reboot" => rt::reboot(),
         _ => {
-            // Try to run it as a program.
+            // Run it as a program in the foreground.
             let words = split_args(line);
             let av: Vec<&str> = words.iter().skip(1).map(|s| s.as_str()).collect();
             let path = if cmd.contains('/') { t.abs(cmd) } else { cmd.to_string() };
@@ -829,15 +830,15 @@ fn split_args(line: &str) -> Vec<String> {
     out
 }
 
-/// Start a program. Linux programs run as a foreground job with their
-/// stdio connected to this terminal; native apps just start.
+/// Start a program as the foreground job, with its stdio connected to this
+/// terminal.
 fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
     use abi::pipe::*;
     if t.job.is_some() {
         return Err(-abi::err::EBUSY);
     }
-    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE | TTY)?;
-    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ | TTY) {
+    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE)?;
+    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ) {
         Ok(p) => p,
         Err(e) => {
             rt::fs::close_fd(in_r);
@@ -845,21 +846,15 @@ fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
             return Err(e);
         }
     };
-    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32], 0);
+    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32]);
     // The child holds its own references to its ends.
     rt::fs::close_fd(in_r);
     rt::fs::close_fd(out_w);
     match r {
-        Ok(s) if s.linux => {
+        Ok(pid) => {
             let name = String::from(path.rsplit('/').next().unwrap_or(path));
-            t.job = Some(Job { pid: s.pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
+            t.job = Some(Job { pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
             rt::win::timer_set(JOB_TIMER, 30);
-            Ok(())
-        }
-        Ok(s) => {
-            rt::fs::close_fd(in_w);
-            rt::fs::close_fd(out_r);
-            t.print(&alloc::format!("started {} (pid {})", path, s.pid), 5);
             Ok(())
         }
         Err(e) => {
@@ -978,7 +973,6 @@ fn job_exited(t: &mut Term, code: i32) {
         0 => {}
         c if c <= -100 => t.err(&alloc::format!("{}: crashed ({})", j.name, crash_name(-(c + 100)))),
         -9 => t.print(&alloc::format!("{}: killed", j.name), 3),
-        c if c > 128 && c < 128 + 65 => t.err(&alloc::format!("{}: terminated by signal {}", j.name, c - 128)),
         c => t.err(&alloc::format!("{}: exit status {}", j.name, c)),
     }
 }

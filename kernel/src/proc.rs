@@ -21,75 +21,6 @@ pub enum FdObj {
     Audio(u32),
     /// One end of a pipe (shared by every descriptor that refers to it).
     Pipe(Arc<crate::pipe::PipeEnd>),
-    /// A character device such as `/dev/null`.
-    Dev(Dev),
-}
-
-/// Simple character devices.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Dev {
-    /// Reads give end of file, writes are discarded.
-    Null,
-    /// Reads give zero bytes, writes are discarded.
-    Zero,
-    /// Reads give random bytes.
-    Random,
-    /// The default stdio of a program started without pipes: reads give
-    /// end of file, writes go to the kernel log (`dmesg`).
-    Console,
-}
-
-impl Dev {
-    /// Read up to `max` bytes (an empty result is end of file).
-    pub fn read(self, max: usize) -> Vec<u8> {
-        match self {
-            Dev::Null | Dev::Console => Vec::new(),
-            Dev::Zero => alloc::vec![0; max.min(64 * 1024)],
-            Dev::Random => {
-                let mut v = alloc::vec![0; max.min(64 * 1024)];
-                crate::random::fill(&mut v);
-                v
-            }
-        }
-    }
-
-    /// Write `data`; returns the number of bytes consumed.
-    pub fn write(self, data: &[u8]) -> usize {
-        if self == Dev::Console {
-            if let Some(p) = current_process() {
-                let text = String::from_utf8_lossy(data);
-                for line in text.trim_end_matches('\n').split('\n') {
-                    klog!("[{}:{}] {}", p.name, p.pid, line);
-                }
-            }
-        }
-        data.len()
-    }
-
-    /// `READ` into user memory.
-    pub fn read_user(self, buf: usize, len: usize) -> Result<isize, isize> {
-        let d = self.read(len);
-        crate::mm::user::copy_to_user(buf, &d)?;
-        Ok(d.len() as isize)
-    }
-
-    /// `WRITE` from user memory.
-    pub fn write_user(self, buf: usize, len: usize) -> Result<isize, isize> {
-        if self != Dev::Console {
-            return Ok(len as isize);
-        }
-        let d = crate::mm::user::read_bytes(buf, len.min(64 * 1024))?;
-        Ok(self.write(&d) as isize)
-    }
-}
-
-/// How a program talks to the kernel.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Personality {
-    /// Native Ochre program (the `abi` syscall table).
-    Ochre,
-    /// Static Linux program (Linux syscall table, see `crate::linux`).
-    Linux,
 }
 
 /// Options for [`spawn_image_ex`].
@@ -99,8 +30,6 @@ pub struct SpawnOpts {
     pub stdio: [Option<FdObj>; 3],
     /// Initial working directory (default: `/home` for programs in /home, else `/`).
     pub cwd: Option<String>,
-    /// Give `stdio` to native programs too (see `abi::spawn::NATIVE_STDIO`).
-    pub native_stdio: bool,
 }
 
 pub const MAX_FDS: usize = 64;
@@ -125,8 +54,6 @@ pub struct Process {
     pub events: SpinLock<VecDeque<Event>>,
     pub event_wq: WaitQueue,
     pub created_ns: u64,
-    /// Linux compatibility state; `Some` for processes with the Linux personality.
-    pub linux: Option<alloc::boxed::Box<crate::linux::LinuxProc>>,
 }
 
 impl Process {
@@ -165,26 +92,6 @@ impl Process {
         Ok(f.len() - 1)
     }
 
-    /// Put `obj` at the lowest free descriptor that is at least `min`.
-    pub fn alloc_fd_from(&self, min: usize, obj: FdObj) -> Result<usize, isize> {
-        if min >= MAX_FDS {
-            return Err(-err::EINVAL);
-        }
-        let mut f = self.fds.lock();
-        while f.len() < min {
-            f.push(None);
-        }
-        if let Some(i) = f.iter().skip(min).position(|x| x.is_none()) {
-            f[min + i] = Some(obj);
-            return Ok(min + i);
-        }
-        if f.len() >= MAX_FDS {
-            return Err(-err::EMFILE);
-        }
-        f.push(Some(obj));
-        Ok(f.len() - 1)
-    }
-
     pub fn get_fd(&self, fd: usize) -> Result<FdObj, isize> {
         self.fds.lock().get(fd).cloned().flatten().ok_or(-err::EBADF)
     }
@@ -210,10 +117,6 @@ impl Process {
             close_obj(self.pid, o);
         }
         Ok(())
-    }
-
-    pub fn personality(&self) -> Personality {
-        if self.linux.is_some() { Personality::Linux } else { Personality::Ochre }
     }
 
     pub fn is_alive(&self) -> bool {
@@ -257,43 +160,25 @@ pub fn spawn(path: &str, args: &[String], ppid: u32) -> Result<u32, isize> {
 }
 
 pub fn spawn_image(path: &str, image: &[u8], args: &[String], ppid: u32) -> Result<u32, isize> {
-    spawn_image_ex(path, image, args, ppid, SpawnOpts::default()).map(|(pid, _)| pid)
+    spawn_image_ex(path, image, args, ppid, SpawnOpts::default())
 }
 
 /// Like [`spawn`] with stdio descriptors and a working directory.
-pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<(u32, Personality), isize> {
+pub fn spawn_ex(path: &str, args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
     let image = crate::fs::read_file(path)?;
     spawn_image_ex(path, &image, args, ppid, opts)
 }
 
-/// Start a program from an ELF image. Static Linux executables get the
-/// Linux personality; everything else is loaded as a native Ochre app.
-pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts: SpawnOpts) -> Result<(u32, Personality), isize> {
+/// Start a program from an ELF image.
+pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts: SpawnOpts) -> Result<u32, isize> {
     let mut aspace = AddressSpace::new().ok_or(-err::ENOMEM)?;
     let cwd = opts.cwd.unwrap_or_else(|| if path.starts_with("/home") { String::from("/home") } else { String::from("/") });
-    let mut stdio = opts.stdio;
-    let (frame, linux) = if crate::linux::is_linux_elf(image) {
-        let (entry, sp, lx) = crate::linux::load(image, &mut aspace, path, args, &cwd)?;
-        let mut frame = <Arch as Context>::new_user_frame(entry, sp, 0, 0);
-        frame.set_sp(sp); // exactly where argc is, as the Linux ABI wants
-        // Linux programs expect descriptors 0-2 to exist.
-        for s in stdio.iter_mut() {
-            if s.is_none() {
-                *s = Some(FdObj::Dev(Dev::Console));
-            }
-        }
-        (frame, Some(alloc::boxed::Box::new(lx)))
-    } else {
-        if !opts.native_stdio {
-            stdio = Default::default();
-        }
-        let entry = crate::elf::load(image, &mut aspace)?;
-        // Main thread stack (guard page below is simply left unmapped).
-        let stack_base = layout::STACK_TOP - layout::STACK_SIZE;
-        aspace.add_vma(stack_base, layout::STACK_SIZE, flags::WRITE, VmaKind::Anon).map_err(|_| -err::ENOMEM)?;
-        (<Arch as Context>::new_user_frame(entry, layout::STACK_TOP - 64, 0, 0), None)
-    };
-    let personality = if linux.is_some() { Personality::Linux } else { Personality::Ochre };
+    let entry = crate::elf::load(image, &mut aspace)?;
+    // Main thread stack (guard page below is simply left unmapped).
+    let stack_base = layout::STACK_TOP - layout::STACK_SIZE;
+    aspace.add_vma(stack_base, layout::STACK_SIZE, flags::WRITE, VmaKind::Anon).map_err(|_| -err::ENOMEM)?;
+    let frame = <Arch as Context>::new_user_frame(entry, layout::STACK_TOP - 64, 0, 0);
+    let stdio = opts.stdio;
     let fds: Vec<Option<FdObj>> = if stdio.iter().any(|s| s.is_some()) { stdio.into_iter().collect() } else { Vec::new() };
 
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
@@ -317,40 +202,13 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         events: SpinLock::new(VecDeque::new()),
         event_wq: WaitQueue::new(),
         created_ns: crate::hal::now_ns(),
-        linux,
     });
     let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
     PROCS.lock().insert(pid, p);
-    if personality == Personality::Linux {
-        klog!("proc: started pid {} {} (Linux)", pid, path);
-    } else {
-        klog!("proc: started pid {} {}", pid, path);
-    }
+    klog!("proc: started pid {} {}", pid, path);
     sched::start(t);
-    Ok((pid, personality))
-}
-
-/// Create a thread in the current process that starts with a complete
-/// register frame (Linux `clone`). `tls` is its thread pointer and
-/// `clear_tid` the address cleared (and futex-woken) when it exits.
-pub fn thread_create_frame(frame: crate::hal::TrapFrame, tls: usize, clear_tid: usize) -> Result<Arc<Thread>, isize> {
-    let p = current_process().ok_or(-err::EINVAL)?;
-    if p.killed.load(Ordering::Relaxed) {
-        return Err(-err::ESRCH);
-    }
-    p.live_threads.fetch_add(1, Ordering::AcqRel);
-    let t = match sched::spawn_user(p.clone(), &p.name, frame) {
-        Some(t) => t,
-        None => {
-            p.live_threads.fetch_sub(1, Ordering::AcqRel);
-            return Err(-err::ENOMEM);
-        }
-    };
-    t.tls.store(tls, Ordering::Relaxed);
-    t.clear_child_tid.store(clear_tid, Ordering::Relaxed);
-    p.threads.lock().push(t.clone());
-    Ok(t)
+    Ok(pid)
 }
 
 /// Create an extra thread in the current process.
@@ -433,7 +291,7 @@ pub fn close_obj(pid: u32, f: FdObj) {
         FdObj::Socket(id) => crate::net::close(id),
         FdObj::Audio(id) => crate::audio::close(pid, id),
         // The pipe end closes when its last reference is dropped.
-        FdObj::Pipe(_) | FdObj::Dev(_) => {}
+        FdObj::Pipe(_) => {}
     }
 }
 

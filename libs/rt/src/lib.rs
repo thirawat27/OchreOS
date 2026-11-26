@@ -30,6 +30,7 @@ pub use abi;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Define the program entry point. `main` must be `fn() -> i32`.
 #[macro_export]
@@ -46,9 +47,16 @@ macro_rules! entry {
     };
 }
 
+/// The program was started with a standard output (descriptor 1, e.g. a
+/// pipe to the Terminal): `print!` writes there instead of the kernel log.
+static STDOUT: AtomicBool = AtomicBool::new(false);
+
 #[doc(hidden)]
 pub fn init() {
     heap::init();
+    // Nothing has been opened yet, so descriptor 1 exists only if the parent
+    // passed one; an empty write checks that it is writable.
+    STDOUT.store(fs::write_fd(1, &[]).is_ok(), Ordering::Relaxed);
 }
 
 /// Writer that sends text to the kernel log (visible in `dmesg` and on the serial port).
@@ -77,8 +85,29 @@ pub fn log(s: &str) {
 
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
+    if STDOUT.load(Ordering::Relaxed) {
+        let mut s = String::new();
+        let _ = s.write_fmt(args);
+        if write_stdout(s.as_bytes()) {
+            return;
+        }
+        // The reader went away: use the kernel log from now on.
+        STDOUT.store(false, Ordering::Relaxed);
+        log(&s);
+        return;
+    }
     let mut w = LogWriter { buf: String::new() };
     let _ = w.write_fmt(args);
+}
+
+fn write_stdout(mut b: &[u8]) -> bool {
+    while !b.is_empty() {
+        match fs::write_fd(1, b) {
+            Ok(n) if n > 0 => b = &b[n..],
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[macro_export]

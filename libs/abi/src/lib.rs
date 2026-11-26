@@ -29,7 +29,7 @@ pub mod sys {
     /// Set process flags (bit 0: do not show a crash dialog for this process).
     pub const PROC_FLAGS: usize = 15;
     /// Spawn with stdio descriptors and a working directory:
-    /// (path, path_len, args, args_len, *mut [`SpawnEx`](crate::SpawnEx)) -> pid.
+    /// (path, path_len, args, args_len, *const [`SpawnEx`](crate::SpawnEx)) -> pid.
     pub const SPAWN_EX: usize = 16;
     // memory
     pub const MMAP: usize = 20;
@@ -211,18 +211,6 @@ pub mod pipe {
     pub const NONBLOCK_READ: usize = 1;
     /// Writes to the write end return `EAGAIN` (or a short count) instead of waiting.
     pub const NONBLOCK_WRITE: usize = 2;
-    /// The pipe stands for a terminal: Linux programs see it as a tty.
-    pub const TTY: usize = 4;
-}
-
-/// Flags for [`SpawnEx`].
-pub mod spawn {
-    /// Give the stdio descriptors to native Ochre programs too (by default
-    /// only Linux programs, which expect descriptors 0-2, receive them).
-    pub const NATIVE_STDIO: u32 = 1;
-    /// `SpawnEx::personality` values.
-    pub const OCHRE: u32 = 0;
-    pub const LINUX: u32 = 1;
 }
 
 /// Parameters of `SPAWN_EX`.
@@ -230,17 +218,13 @@ pub mod spawn {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpawnEx {
     /// Descriptors of the caller that become 0, 1 and 2 of the new process
-    /// (-1: none; Linux programs then get a console that is logged).
+    /// (-1: none).
     pub stdio: [i32; 3],
-    /// [`spawn`] flags.
-    pub flags: u32,
+    pub _pad: u32,
     /// Working directory of the new process (UTF-8, not NUL-terminated);
     /// length 0 for the default.
     pub cwd_ptr: u64,
     pub cwd_len: u64,
-    /// Set by the kernel: [`spawn::OCHRE`] or [`spawn::LINUX`].
-    pub personality: u32,
-    pub _pad: u32,
 }
 
 /// `whence` for `seek`.
@@ -259,10 +243,8 @@ pub mod mmap {
 
 /// Memory layout constants of a user address space.
 pub mod layout {
-    /// Lowest user address (like Linux's default `mmap_min_addr`, so that
-    /// Linux binaries linked at 0x200000 by lld load; Ochre apps are linked
-    /// at 0x400000). Everything below stays unmapped to catch NULL pointers.
-    pub const USER_MIN: usize = 0x0000_0000_0001_0000;
+    /// Lowest address an ELF may be linked at.
+    pub const USER_MIN: usize = 0x0000_0000_0040_0000;
     /// Start of the region used by `mmap` and window buffers.
     pub const MMAP_BASE: usize = 0x0000_1000_0000_0000;
     /// Top of the main thread's stack (exclusive).

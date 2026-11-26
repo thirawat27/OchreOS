@@ -47,10 +47,6 @@ pub struct Thread {
     entry: UnsafeCell<Option<Box<dyn FnOnce() + Send>>>,
     user_frame: UnsafeCell<Option<TrapFrame>>,
     pub is_idle: bool,
-    /// User thread pointer (x86 FS base / AArch64 TPIDR_EL0), switched with the thread.
-    pub tls: AtomicUsize,
-    /// Linux `clear_child_tid`: on thread exit 0 is stored here and the futex woken.
-    pub clear_child_tid: AtomicUsize,
 }
 
 unsafe impl Send for Thread {}
@@ -189,8 +185,6 @@ fn new_thread(name: &str, process: Option<Arc<Process>>, pinned: Option<usize>, 
         entry: UnsafeCell::new(None),
         user_frame: UnsafeCell::new(None),
         is_idle: idle,
-        tls: AtomicUsize::new(0),
-        clear_child_tid: AtomicUsize::new(0),
     });
     unsafe { Arch::fpu_init((*t.fpu.get()).0.as_mut_ptr()) };
     let mut all = ALL_THREADS.lock();
@@ -464,15 +458,6 @@ pub fn schedule() {
             Arch::fpu_restore((*next.fpu.get()).0.as_ptr());
         }
     }
-    // User thread pointer (TLS).
-    if prev.is_user() {
-        if let Some(v) = crate::arch::user_tls_save() {
-            prev.tls.store(v, Ordering::Relaxed);
-        }
-    }
-    if next.is_user() {
-        crate::arch::user_tls_load(next.tls.load(Ordering::Relaxed));
-    }
     Arch::set_kernel_stack(next.kstack.top());
     cs.slice.store(SLICE_TICKS, Ordering::Relaxed);
 
@@ -721,11 +706,6 @@ impl WaitQueue {
         for t in ws {
             wake(&t);
         }
-    }
-
-    /// Number of threads currently waiting.
-    pub fn waiters(&self) -> usize {
-        self.waiters.lock().len()
     }
 
     pub fn wake_one(&self) {

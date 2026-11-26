@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Full regression run: prepares every fixture the acceptance scripts need
 # (USB sticks, local HTTP/HTTPS servers and certificates, the IPv6 test peer,
-# the Linux and Windows test programs) and runs every check on both
-# architectures, one QEMU at a time.
+# the Windows test programs) and runs every check on both architectures, one
+# QEMU at a time.
 #
 #   tests/regress.sh [x86_64|aarch64|all] [--only <name>[,<name>...]]
 #
@@ -11,8 +11,7 @@
 # installed). Exit status is the number of failed checks.
 #
 # Host tools: qemu-system-*, mtools, mkfs.fat, fsck.fat, e2fsprogs, openssl,
-# python3; optional: musl-tools / gcc-aarch64-linux-gnu / Rust musl targets
-# (Linux programs), gcc-mingw-w64-x86-64 (Windows programs), a DOOM IWAD.
+# python3; optional: gcc-mingw-w64-x86-64 (Windows programs), a DOOM IWAD.
 # The mouse scripts use absolute pointer coordinates, so they run on AArch64
 # (virtio-tablet); x86_64 runs the keyboard-driven ones.
 set -u
@@ -116,7 +115,6 @@ for arch in $arches; do
     echo "Hello from the USB stick" > "$fx/hello.txt"
     mcopy -i "$usb" "$fx/hello.txt" ::/hello.txt
     cargo gom put --arch "$arch" "$P/ca.pem" /certs/testca.pem > /dev/null 2>&1
-    sh tests/linux/build.sh "$arch" > "$out/linux-build-$arch.log" 2>&1 || log "note  $arch  Linux test programs not built (see linux-build-$arch.log)"
     if [ "$arch" = x86_64 ]; then
         sh tests/win/build.sh --install > "$out/win-build.log" 2>&1 || log "note  x86_64  Windows test programs not built (see win-build.log)"
     else

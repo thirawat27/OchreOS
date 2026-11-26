@@ -416,31 +416,6 @@ pub fn hw_random() -> Option<u64> {
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
-// ---- user thread pointer (TLS) ---------------------------------------------------
-
-const FS_BASE: u32 = 0xc000_0100;
-
-/// The user thread pointer can only change through the kernel on x86
-/// (FSGSBASE is not enabled), so the scheduler's copy is always current.
-#[inline]
-pub fn user_tls_save() -> Option<usize> {
-    None
-}
-
-/// Install the user thread pointer (the FS base) of the thread about to run.
-/// `v` must be a canonical user address (callers check against USER_MAX).
-#[inline]
-pub fn user_tls_load(v: usize) {
-    if v < abi::layout::USER_MAX {
-        unsafe { wrmsr(FS_BASE, v as u64) };
-    }
-}
-
-/// `AT_HWCAP` for Linux programs: CPUID leaf 1 EDX, as Linux reports it.
-pub fn linux_hwcap() -> usize {
-    port::cpuid(1, 0).3 as usize
-}
-
 /// x86 keeps instruction and data caches coherent.
 pub fn sync_icache(_kva: usize, _len: usize) {}
 
