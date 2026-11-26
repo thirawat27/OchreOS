@@ -121,16 +121,35 @@ pub fn kind_label(kind: &str) -> &'static str {
     }
 }
 
-/// FAT volumes that can be checked: (mount path, source description).
-pub fn fat_volumes() -> Vec<(String, String)> {
+/// A mounted disk volume.
+#[derive(Clone)]
+pub struct Volume {
+    pub mount: String,
+    /// Device and label, e.g. `vdbp1 'OCHRE HOME'`.
+    pub source: String,
+    /// File system name as the kernel reports it (fat32, ext4, ...).
+    pub kind: String,
+}
+
+impl Volume {
+    /// Whether DISK_CHECK can check it (the kernel checks FAT volumes only).
+    pub fn checkable(&self) -> bool {
+        self.kind.starts_with("fat")
+    }
+}
+
+/// The mounted disk volumes (everything except the boot image and RAM
+/// file systems), whatever their file system.
+pub fn disk_volumes() -> Vec<Volume> {
     let mut v = Vec::new();
     for l in rt::fs::mounts().lines() {
         // "<path> <source...> <kind>"
         let Some((path, rest)) = l.split_once(' ') else { continue };
         let Some((src, kind)) = rest.rsplit_once(' ') else { continue };
-        if kind.starts_with("fat") {
-            v.push((path.to_string(), src.to_string()));
+        if matches!(kind, "initrd" | "ramfs" | "tmpfs" | "proc" | "devfs") {
+            continue;
         }
+        v.push(Volume { mount: path.to_string(), source: src.to_string(), kind: kind.to_string() });
     }
     v
 }

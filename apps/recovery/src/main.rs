@@ -6,7 +6,8 @@
 //! Started by init instead of the desktop when the system boots with the
 //! "recovery" menu entry (`recovery --boot`); then it can restart normally
 //! or continue to the desktop (exit code 0). `recovery <page>` opens a page
-//! directly (startup, disk, system, reset, crashes).
+//! directly (startup, disk, system, reset, crashes). `recovery --crash-test`
+//! crashes on purpose (to test crash reports).
 #![no_std]
 #![no_main]
 
@@ -64,7 +65,7 @@ struct App {
     restart: Button,
     desktop: Button,
     // disk
-    volumes: Vec<(String, String)>,
+    volumes: Vec<ops::Volume>,
     vol_pick: Segmented,
     check: Button,
     repair: Button,
@@ -94,8 +95,8 @@ impl App {
     fn new(w: i32, h: i32, boot: bool) -> App {
         let c = Rect::new(NAV_W + PAD, 92, w - NAV_W - PAD * 2, h - 92 - PAD);
         let items = PAGES.iter().map(|p| { let (i, s) = page_info(*p); (i, tr(s)) }).collect();
-        let volumes = ops::fat_volumes();
-        let labels: Vec<String> = volumes.iter().map(|v| v.0.clone()).collect();
+        let volumes = ops::disk_volumes();
+        let labels: Vec<String> = volumes.iter().map(|v| v.mount.clone()).collect();
         let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
         let seg_w = (label_refs.len() as i32 * 110).max(110);
         let mut crash_view = TextArea::new(Rect::new(c.x, c.y + 300, c.w, c.h - 300));
@@ -111,8 +112,8 @@ impl App {
             nav: NavList::new(Rect::new(12, 92, NAV_W - 24, h - 100), items),
             startup: Vec::new(),
             startup_list: ListView::new(Rect::new(c.x + 8, c.y + 150, c.w - 16, c.h - 158)),
-            restart: Button::new(c.right() - 16 - 190, c.y + 18, 190, 34, &tr("Restart normally")).with_icon(Icon::Restart).primary(),
-            desktop: Button::new(c.right() - 16 - 190 - 12 - 190, c.y + 18, 190, 34, &tr("Continue to desktop")),
+            restart: Button::new(c.right() - 16 - 190, c.y + 64, 190, 34, &tr("Restart normally")).with_icon(Icon::Restart).primary(),
+            desktop: Button::new(c.right() - 16 - 190 - 12 - 190, c.y + 64, 190, 34, &tr("Continue to desktop")),
             vol_pick: Segmented::new(Rect::new(c.right() - 16 - seg_w, c.y + 16, seg_w, 34), &label_refs, 0),
             volumes,
             check: Button::new(c.x + 16, c.y + 84, 150, 34, &tr("Check")).with_icon(Icon::Search),
@@ -200,7 +201,7 @@ impl App {
     }
 
     fn run_disk(&mut self, win: &mut Window, repair: bool) {
-        let Some((mount, _)) = self.volumes.get(self.vol_pick.selected).cloned() else { return };
+        let Some(mount) = self.volumes.get(self.vol_pick.selected).filter(|v| v.checkable()).map(|v| v.mount.clone()) else { return };
         if repair && !dialog::confirm(&tr("Repair"), &format!("{} {}?\n{}", tr("Repair the disk"), mount, tr("Close open files on it first."))) {
             return;
         }
@@ -341,7 +342,8 @@ impl App {
         let cr = self.content();
         match self.page {
             Page::Startup => {
-                let r1 = Rect::new(cr.x, cr.y, cr.w, 70);
+                // In recovery mode the card also holds the restart buttons.
+                let r1 = Rect::new(cr.x, cr.y, cr.w, if self.boot { 114 } else { 70 });
                 ui::card(&mut c, &t, r1, None);
                 let (head, sub) = if self.boot {
                     (tr("Ochre started in recovery mode"), tr("The desktop was not started. Repair what you need, then restart."))
@@ -353,7 +355,7 @@ impl App {
                     self.desktop.draw(&mut c, &t);
                     self.restart.draw(&mut c, &t);
                 }
-                let r2 = Rect::new(cr.x, cr.y + 82, cr.w, cr.h - 82);
+                let r2 = Rect::new(cr.x, r1.bottom() + 12, cr.w, cr.bottom() - r1.bottom() - 12);
                 ui::card(&mut c, &t, r2, Some(&tr("Automatic disk check at startup")));
                 let any_unclean = self.startup.iter().any(|v| v.reason == "unclean");
                 let note = if self.startup.is_empty() {
@@ -372,12 +374,15 @@ impl App {
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 140);
                 ui::card(&mut c, &t, r1, None);
                 if self.volumes.is_empty() {
-                    row_label(&mut c, &t, r1, &tr("No disk to check"), &tr("Connect a disk with a FAT file system (/home or a USB drive)."));
+                    row_label(&mut c, &t, r1, &tr("No disk to check"), &tr("Connect a disk (/home or a USB drive)."));
                     self.check.enabled = false;
                     self.repair.enabled = false;
                 } else {
-                    let src = self.volumes.get(self.vol_pick.selected).map(|v| v.1.clone()).unwrap_or_default();
-                    row_label(&mut c, &t, r1, &tr("Disk"), &src);
+                    let v = &self.volumes[self.vol_pick.selected.min(self.volumes.len() - 1)];
+                    let sub = if v.checkable() { format!("{} · {}", v.source, v.kind) } else { format!("{} · {} · {}", v.source, v.kind, tr("checking is available for FAT disks only")) };
+                    row_label(&mut c, &t, r1, &tr("Disk"), &sub);
+                    self.check.enabled = v.checkable();
+                    self.repair.enabled = v.checkable();
                     self.vol_pick.draw(&mut c, &t);
                 }
                 self.check.draw(&mut c, &t);
@@ -486,7 +491,7 @@ impl App {
             Page::Crashes => {
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 290);
                 ui::card(&mut c, &t, r1, None);
-                let head = if self.crashes.is_empty() { tr("No app has crashed.") } else { format!("{} {}", self.crashes.len(), tr("crash reports (the newest 20 are kept)")) };
+                let head = if self.crashes.is_empty() { tr("No app has crashed.") } else { format!("{}: {} ({})", tr("Crash reports"), self.crashes.len(), tr("the newest 20 are kept")) };
                 ui::text(&mut c, r1.x + 16, r1.y + 20, &head, t.text);
                 self.open_crash.draw(&mut c, &t);
                 self.delete_crashes.draw(&mut c, &t);
@@ -590,6 +595,12 @@ fn wrap(s: &str, w: i32) -> Vec<String> {
 
 fn main() -> i32 {
     let args = rt::args();
+    if args.iter().any(|a| a == "--crash-test") {
+        rt::log("recovery: crashing on purpose (--crash-test)");
+        // SAFETY: not safe at all, on purpose: the kernel stops the app
+        // with a page fault and writes a crash report.
+        unsafe { core::ptr::write_volatile(8 as *mut u32, 1) };
+    }
     let boot = args.iter().any(|a| a == "--boot") && rt::recovery_mode();
     if boot {
         // No desktop runs in recovery mode: apply the language and theme here.
@@ -598,7 +609,8 @@ fn main() -> i32 {
     }
     let si = rt::win::screen_info();
     let (w, h) = if boot {
-        ((si.width as i32 - 48).clamp(640, 1180), (si.height as i32 - abi::win::TASKBAR_H - 32).clamp(480, 720))
+        // Nearly full screen, clear of the dock.
+        ((si.width as i32 - 80).clamp(640, 1100), (si.height as i32 - abi::win::TASKBAR_H - 80).clamp(480, 720))
     } else {
         (980, 660)
     };

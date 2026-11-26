@@ -55,7 +55,7 @@ impl Tar {
     }
 
     pub fn add_file(&mut self, name: &str, data: &[u8]) {
-        self.files.push((name.to_string(), data.len(), sha256::digest(data)));
+        self.files.push((name.trim_start_matches('/').to_string(), data.len(), sha256::digest(data)));
         self.header(name, data.len(), b'0', 0o644);
         self.data.extend_from_slice(data);
         let pad = (512 - data.len() % 512) % 512;

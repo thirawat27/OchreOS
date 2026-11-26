@@ -491,7 +491,11 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
     let timeout = Duration::from_secs(o.timeout);
     let mut markers: Vec<&str> = vec!["Ochre boot OK"];
     let have_desktop = crate::image::app_names().iter().any(|a| a == "desktop");
-    if have_desktop {
+    // The recovery boot entry starts the Repair & Recovery app instead of the desktop.
+    let recovery_boot = std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery");
+    if recovery_boot {
+        markers.push("recovery: ready");
+    } else if have_desktop {
         markers.push("desktop: ready");
     }
     let extra: Vec<String> = std::env::var("OCHRE_TEST_MARKERS").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
