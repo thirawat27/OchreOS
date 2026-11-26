@@ -106,6 +106,8 @@ pub struct Placed {
 
 pub struct FontSet {
     faces: Vec<Option<Face>>, // 0 regular, 1 bold, 2 mono, 3 thai, 4 thai bold
+    data: [&'static [u8]; 5],
+    tried: [bool; 5],
     cache: BTreeMap<(u8, u16, u16), Glyph>,
     cache_bytes: usize,
     shaped: Vec<thai::Shaped>,
@@ -114,18 +116,28 @@ pub struct FontSet {
 pub const MAX_CACHE: usize = 4 << 20;
 
 impl FontSet {
-    pub fn new(d: &FontData) -> FontSet {
-        let faces = alloc::vec![
-            Face::load(d.regular, false),
-            Face::load(d.bold, false),
-            Face::load(d.mono, false),
-            Face::load(d.thai, true),
-            Face::load(d.thai_bold, true),
-        ];
-        FontSet { faces, cache: BTreeMap::new(), cache_bytes: 0, shaped: Vec::new() }
+    /// Fonts are parsed lazily on first use.
+    pub fn new(d: &FontData<'static>) -> FontSet {
+        FontSet {
+            faces: alloc::vec![None, None, None, None, None],
+            data: [d.regular, d.bold, d.mono, d.thai, d.thai_bold],
+            tried: [false; 5],
+            cache: BTreeMap::new(),
+            cache_bytes: 0,
+            shaped: Vec::new(),
+        }
     }
 
-    fn face_for(&self, c: char, style: Style) -> u8 {
+    fn ensure(&mut self, i: usize) {
+        if !self.tried[i] {
+            self.tried[i] = true;
+            if !self.data[i].is_empty() {
+                self.faces[i] = Face::load(self.data[i], i >= 3);
+            }
+        }
+    }
+
+    fn face_for(&mut self, c: char, style: Style) -> u8 {
         let thai = thai::is_thai(c);
         let primary = match (style, thai) {
             (Style::Regular, false) => 0,
@@ -134,12 +146,14 @@ impl FontSet {
             (Style::Bold, true) => 4,
             (_, true) => 3,
         };
-        let has = |i: u8| self.faces[i as usize].as_ref().is_some_and(|f| f.font.lookup_glyph_index(c) != 0);
-        if has(primary) {
+        self.ensure(primary as usize);
+        let has = |s: &Self, i: u8| s.faces[i as usize].as_ref().is_some_and(|f| f.font.lookup_glyph_index(c) != 0);
+        if has(self, primary) {
             return primary;
         }
         for i in [0u8, 3, 1, 2, 4] {
-            if has(i) {
+            self.ensure(i as usize);
+            if has(self, i) {
                 return i;
             }
         }
@@ -214,7 +228,8 @@ impl FontSet {
     }
 
     /// (ascent, descent, line height) in pixels for a size.
-    pub fn line_metrics(&self, px: f32) -> (i32, i32, i32) {
+    pub fn line_metrics(&mut self, px: f32) -> (i32, i32, i32) {
+        self.ensure(0);
         let mut asc = px * 0.95;
         let mut desc = px * 0.3;
         for f in self.faces.iter().take(1).flatten() {
@@ -228,17 +243,17 @@ impl FontSet {
         (ceil(asc), ceil(desc), ceil(asc + desc) + 1)
     }
 
-    pub fn line_height(&self, px: f32) -> i32 {
+    pub fn line_height(&mut self, px: f32) -> i32 {
         self.line_metrics(px).2
     }
 
     /// Draw `text` with its top-left at (x, y). Returns the advance.
-    pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, px: f32, style: Style, color: u32) -> i32 {
+    pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, px: f32, style: Style, color: gfx::Px) -> i32 {
         let (asc, _, _) = self.line_metrics(px);
         self.draw_baseline(c, x, y + asc, text, px, style, color)
     }
 
-    pub fn draw_baseline(&mut self, c: &mut Canvas, x: i32, baseline: i32, text: &str, px: f32, style: Style, color: u32) -> i32 {
+    pub fn draw_baseline(&mut self, c: &mut Canvas, x: i32, baseline: i32, text: &str, px: f32, style: Style, color: gfx::Px) -> i32 {
         let (placed, w) = self.layout(text, px, style);
         for p in &placed {
             let gx = x + (p.x >> 6);

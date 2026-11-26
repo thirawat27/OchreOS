@@ -220,13 +220,18 @@ pub mod win {
     pub const NO_FOCUS: u32 = 128;
     /// Minimize button hidden; dialog-style frame.
     pub const DIALOG: u32 = 256;
+    /// Frosted glass: the server draws the blurred wallpaper behind the
+    /// window and blends the client's (translucent) pixels on top.
+    pub const GLASS: u32 = 512;
 
     /// Height of the title bar drawn by the window server.
-    pub const TITLE_H: i32 = 20;
+    pub const TITLE_H: i32 = 32;
     /// Width of the window frame border.
-    pub const BORDER: i32 = 4;
-    /// Height of the taskbar at the bottom of the screen.
-    pub const TASKBAR_H: i32 = 30;
+    pub const BORDER: i32 = 1;
+    /// Screen space reserved at the bottom for the floating dock.
+    pub const TASKBAR_H: i32 = 64;
+    /// Corner radius of normal windows.
+    pub const RADIUS: i32 = 10;
 }
 
 /// Argument block for `win_create`.
@@ -245,7 +250,8 @@ pub struct WinCreate {
     pub out_id: u32,
     /// out: pixels per row of the buffer
     pub out_stride: u32,
-    /// out: address of the shared pixel buffer (0x00RRGGBB, u32 per pixel)
+    /// out: address of the shared pixel buffer: one `u64` per pixel,
+    /// 0xAAAA_RRRR_GGGG_BBBB (16 bits per channel, straight alpha).
     pub out_buf: usize,
     /// out: capacity of the buffer in bytes (allows resizing up to that)
     pub out_cap: usize,
@@ -581,12 +587,14 @@ impl Default for WinInfo {
 pub mod config {
     /// 0 = English, 1 = Thai
     pub const LANGUAGE: usize = 1;
-    /// Theme index (0 = Classic, 1 = Ochre, 2 = Lilac, 3 = Slate, 4 = High contrast)
+    /// Theme: bit 0 = dark mode, bits 4..8 = accent colour index.
     pub const THEME: usize = 2;
     /// Timezone offset in minutes east of UTC.
     pub const TZ_OFFSET: usize = 3;
-    /// Wallpaper: 0 = teal, others = desktop app defined
+    /// Wallpaper: 0 = Dunes, 1 = Night, 2 = Aurora, 3 = Plain, 100 = /home/wallpaper.png
     pub const WALLPAPER: usize = 4;
+    /// Animations / transparency effects (1 = on).
+    pub const EFFECTS: usize = 9;
     /// Display mode: (w << 16) | h
     pub const RESOLUTION: usize = 5;
     /// Keyboard layout currently active (0 = US, 1 = Kedmanee)

@@ -1,15 +1,19 @@
 //! Display backends: the firmware framebuffer (GOP) and virtio-gpu.
+//!
+//! The compositor works in 64-bit colour; backends convert to the 32-bit
+//! scan-out format with ordered dithering.
 
 use abi::Rect;
+use gfx::Px;
 
 pub trait Display: Send {
     fn size(&self) -> (u32, u32);
-    /// Copy `r` from the back buffer (stride = screen width) to the screen.
-    fn present(&mut self, back: &[u32], stride: usize, r: Rect);
+    /// Copy `r` from the 64-bit back buffer (stride = screen width) to the screen.
+    fn present(&mut self, back: &[Px], stride: usize, r: Rect);
     /// Called once per frame after all `present` calls.
     fn flush(&mut self) {}
-    /// Hardware cursor support: returns true if the cursor is drawn by hardware.
-    fn set_cursor(&mut self, _img: &[u32], _w: u32, _h: u32, _hot: (u32, u32)) -> bool {
+    /// Hardware cursor (32x32 ARGB8). Returns true if supported.
+    fn set_cursor(&mut self, _img: &[u32], _hot: (u32, u32)) -> bool {
         false
     }
     fn move_cursor(&mut self, _x: i32, _y: i32) {}
@@ -17,7 +21,7 @@ pub trait Display: Send {
         false
     }
     fn name(&self) -> &'static str;
-    /// Raw framebuffer for the panic console (if linear).
+    /// Raw 32-bit framebuffer for the panic console (if linear).
     fn linear_fb(&self) -> Option<(*mut u32, usize)> {
         None
     }
@@ -35,28 +39,30 @@ pub struct LinearFb {
 
 unsafe impl Send for LinearFb {}
 
+/// Convert a row of 64-bit pixels to 32-bit with dithering.
+pub fn convert_row(src: &[Px], dst: *mut u32, x0: usize, y: usize, shifts: (u8, u8, u8)) {
+    let std = shifts == (16, 8, 0);
+    for (i, &p) in src.iter().enumerate() {
+        let v = gfx::dither(p, x0 + i, y);
+        let v = if std { v } else { ((v >> 16) & 0xff) << shifts.0 | ((v >> 8) & 0xff) << shifts.1 | (v & 0xff) << shifts.2 };
+        unsafe { dst.add(i).write_volatile(v) };
+    }
+}
+
 impl Display for LinearFb {
     fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
-    fn present(&mut self, back: &[u32], stride: usize, r: Rect) {
+    fn present(&mut self, back: &[Px], stride: usize, r: Rect) {
         let r = r.intersect(&Rect::new(0, 0, self.width as i32, self.height as i32));
         if r.is_empty() {
             return;
         }
-        let std = self.shifts == (16, 8, 0);
         for y in r.y..r.bottom() {
-            let src = &back[y as usize * stride + r.x as usize..y as usize * stride + r.right() as usize];
-            let dst = unsafe { self.base.add(y as usize * self.stride + r.x as usize) };
-            if std {
-                unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len()) };
-            } else {
-                let (rs, gs, bs) = self.shifts;
-                for (i, &p) in src.iter().enumerate() {
-                    let v = ((p >> 16) & 0xff) << rs | ((p >> 8) & 0xff) << gs | (p & 0xff) << bs;
-                    unsafe { dst.add(i).write_volatile(v) };
-                }
-            }
+            let y = y as usize;
+            let src = &back[y * stride + r.x as usize..y * stride + r.right() as usize];
+            let dst = unsafe { self.base.add(y * self.stride + r.x as usize) };
+            convert_row(src, dst, r.x as usize, y, self.shifts);
         }
     }
     fn name(&self) -> &'static str {

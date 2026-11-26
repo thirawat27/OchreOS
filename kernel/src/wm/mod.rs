@@ -1,12 +1,15 @@
 //! Window server (in the kernel).
 //!
-//! Applications draw into a buffer shared with the kernel and call
-//! `win_present` with the damaged rectangle. The compositor redraws only
-//! damaged regions into a back buffer (window frames, taskbar and cursor are
-//! drawn here) and copies them to the screen at up to 60 frames per second.
+//! Applications draw into a 64-bit-per-pixel buffer shared with the kernel
+//! and call `win_present` with the damaged rectangle. The compositor redraws
+//! only damaged regions into a 64-bit back buffer — wallpaper, soft shadows,
+//! frosted-glass surfaces, rounded window frames, the floating dock and the
+//! cursor — and converts them to the screen format with dithering, at up to
+//! 60 frames per second.
 
 pub mod display;
 mod draw;
+mod wallpaper;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -18,9 +21,10 @@ use crate::mm::paging::flags;
 use crate::mm::{PAGE_SIZE, frame, kvm, user};
 use crate::proc;
 use crate::sched::{self, Mutex, WaitQueue};
-use abi::win::{BORDER, TASKBAR_H, TITLE_H};
+use abi::win::{BORDER, RADIUS, TASKBAR_H, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
+use gfx::{Px, color};
 
 static WQ: WaitQueue = WaitQueue::new();
 static PENDING: AtomicBool = AtomicBool::new(false);
@@ -29,15 +33,20 @@ static WM: Mutex<Option<Wm>> = Mutex::new(None);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static SCREEN_W: AtomicU32 = AtomicU32::new(0);
 static SCREEN_H: AtomicU32 = AtomicU32::new(0);
-/// Raw framebuffer pointer for the panic console.
 static PANIC_FB: crate::sync::SpinLock<Option<(usize, usize)>> = crate::sync::SpinLock::new(None);
 
 const FRAME_NS: u64 = 16_666_666;
 const DOUBLE_CLICK_NS: u64 = 400_000_000;
+/// Margin around windows reserved for the drop shadow.
+const SHADOW: i32 = 24;
+
+/// Applications pinned to the dock.
+const PINNED: [&str; 6] = ["files", "terminal", "notepad", "browser", "calc", "settings"];
 
 pub struct Window {
     pub id: u32,
     pub pid: u32,
+    pub app: String,
     pub title: String,
     /// Outer rectangle (frame included) in screen coordinates.
     pub rect: Rect,
@@ -50,7 +59,6 @@ pub struct Window {
     pub minimized: bool,
     pub maximized: Option<Rect>,
     pub user_va: usize,
-    /// Kernel-owned message box: (message, button rect pressed?)
     msgbox: Option<String>,
 }
 
@@ -60,19 +68,19 @@ impl Window {
     }
     pub fn client(&self) -> Rect {
         if self.framed() {
-            Rect::new(self.rect.x + BORDER, self.rect.y + BORDER + TITLE_H, self.cw, self.ch)
+            Rect::new(self.rect.x + BORDER, self.rect.y + TITLE_H, self.cw, self.ch)
         } else {
             Rect::new(self.rect.x, self.rect.y, self.cw, self.ch)
         }
     }
-    fn pixels(&self) -> &[u32] {
-        unsafe { core::slice::from_raw_parts(self.kva as *const u32, self.frames.len() * PAGE_SIZE / 4) }
+    fn pixels(&self) -> &[Px] {
+        unsafe { core::slice::from_raw_parts(self.kva as *const Px, self.frames.len() * PAGE_SIZE / 8) }
     }
     #[allow(clippy::mut_from_ref)]
-    fn pixels_mut(&self) -> &mut [u32] {
-        unsafe { core::slice::from_raw_parts_mut(self.kva as *mut u32, self.frames.len() * PAGE_SIZE / 4) }
+    fn pixels_mut(&self) -> &mut [Px] {
+        unsafe { core::slice::from_raw_parts_mut(self.kva as *mut Px, self.frames.len() * PAGE_SIZE / 8) }
     }
-    fn on_taskbar(&self) -> bool {
+    fn on_dock(&self) -> bool {
         self.flags & (win::NO_TASKBAR | win::DESKTOP | win::POPUP) == 0 && self.framed()
     }
     fn layer(&self) -> u8 {
@@ -83,6 +91,24 @@ impl Window {
         } else {
             1
         }
+    }
+    fn has_shadow(&self) -> bool {
+        (self.framed() && self.maximized.is_none()) || (self.flags & win::GLASS != 0 && !self.framed() && self.flags & win::DESKTOP == 0)
+    }
+    fn radius(&self) -> i32 {
+        if self.maximized.is_some() {
+            0
+        } else if self.framed() {
+            RADIUS
+        } else if self.flags & win::GLASS != 0 {
+            RADIUS + 4
+        } else {
+            0
+        }
+    }
+    /// Area affected by drawing this window (shadow included).
+    fn paint_rect(&self) -> Rect {
+        if self.has_shadow() { Rect::new(self.rect.x - SHADOW, self.rect.y - SHADOW, self.rect.w + 2 * SHADOW, self.rect.h + 2 * SHADOW + 8) } else { self.rect }
     }
 }
 
@@ -108,18 +134,40 @@ struct Timer {
     next: u64,
 }
 
+/// What the pointer is over (for hover effects).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hover {
+    None,
+    Caption(u32, u8),
+    Dock(usize),
+    Tray(u8),
+    MsgButton(u32),
+}
+
+pub struct DockItem {
+    pub app: String,
+    pub pinned: bool,
+    pub running: bool,
+    pub focused: bool,
+    pub rect: Rect,
+}
+
 pub struct Wm {
     display: Box<dyn Display>,
     pub w: i32,
     pub h: i32,
-    back: Vec<u32>,
-    pub windows: Vec<Window>, // z-order, bottom first
+    back: Vec<Px>,
+    wallpaper: Vec<Px>,
+    backdrop: Vec<Px>,
+    pub windows: Vec<Window>,
     focus: Option<u32>,
     cx: i32,
     cy: i32,
     buttons: u32,
     capture: Option<u32>,
-    hover: Option<u32>,
+    hover_win: Option<u32>,
+    hover: Hover,
+    pressed: Hover,
     drag: Option<Drag>,
     damage: Vec<Rect>,
     hw_cursor: bool,
@@ -129,12 +177,12 @@ pub struct Wm {
     clipboard: String,
     timers: Vec<Timer>,
     last_click: (u64, i32, i32, u32),
-    taskbar_pressed: Option<u32>,
-    start_pressed: bool,
     clock: String,
     frames: u64,
     last_frame: u64,
     mouse_speed: i32,
+    wallpaper_kind: i64,
+    dark: bool,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -144,7 +192,6 @@ static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansTha
 
 // ---- public kernel API ----------------------------------------------------------
 
-/// Start the window server on `display`.
 pub fn init(display: Box<dyn Display>) {
     let (w, h) = display.size();
     if let Some((p, s)) = display.linear_fb() {
@@ -175,9 +222,8 @@ pub fn screen_size() -> (u32, u32) {
 
 pub fn panic_takeover() {
     PANICKED.store(true, Ordering::SeqCst);
-    if let Some((p, s)) = unsafe { PANIC_FB.get_unchecked().clone() } {
+    if let Some((p, _)) = unsafe { *PANIC_FB.get_unchecked() } {
         crate::console::set_fb(p as *mut u32);
-        let _ = s;
     }
 }
 
@@ -189,6 +235,7 @@ pub fn process_exited(pid: u32) {
         wm.destroy(id);
     }
     wm.timers.retain(|t| t.pid != pid);
+    wm.damage_dock();
     drop(g);
     kick();
 }
@@ -198,13 +245,12 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
     let Some(wm) = g.as_mut() else { return };
     let th = wm.lang == 1;
     let msg = if th {
-        alloc::format!("โปรแกรม \"{}\" (pid {}) ทำงานผิดพลาด\nและถูกปิดโดยระบบ\n\nสาเหตุ: {}", name, pid, fault_th(kind))
+        alloc::format!("\"{}\" หยุดทำงานและถูกปิดโดยระบบ\nระบบส่วนอื่นยังทำงานตามปกติ\n\nสาเหตุ: {}  (pid {})", name, fault_th(kind), pid)
     } else {
-        alloc::format!("\"{}\" (pid {}) has performed an illegal\noperation and will be shut down.\n\nReason: {}", name, pid, abi::fault::name(kind))
+        alloc::format!("\"{}\" stopped working and was closed.\nThe rest of the system is not affected.\n\nReason: {}  (pid {})", name, abi::fault::name(kind), pid)
     };
-    let title = if th { "ข้อผิดพลาดของโปรแกรม" } else { "Application Error" };
+    let title = if th { "แอปหยุดทำงาน" } else { "App stopped working" };
     wm.message_box(title, &msg);
-    // Also tell the desktop (it may log or play a sound).
     if let Some(d) = wm.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
         if let Some(p) = proc::get(d.pid) {
             p.push_event(Event { kind: ev::APP_CRASH, code: pid, x: kind, window: d.id, ..Default::default() });
@@ -216,7 +262,7 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
 
 fn fault_th(k: i32) -> &'static str {
     match k {
-        abi::fault::PAGE_FAULT => "เข้าถึงหน่วยความจำที่ไม่ได้รับอนุญาต (page fault)",
+        abi::fault::PAGE_FAULT => "เข้าถึงหน่วยความจำที่ไม่ได้รับอนุญาต",
         abi::fault::PROTECTION => "ละเมิดการป้องกันหน่วยความจำ",
         abi::fault::ILLEGAL_INSTRUCTION => "คำสั่งที่ไม่ถูกต้อง",
         abi::fault::DIVIDE => "หารด้วยศูนย์",
@@ -234,11 +280,8 @@ pub fn settings_changed(key: u32) {
     let mut g = WM.lock();
     if let Some(wm) = g.as_mut() {
         wm.apply_settings();
-        let pids: Vec<u32> = proc::all().iter().map(|p| p.pid).collect();
-        for pid in pids {
-            if let Some(p) = proc::get(pid) {
-                p.push_event(Event { kind: ev::SETTINGS_CHANGED, code: key, ..Default::default() });
-            }
+        for p in proc::all() {
+            p.push_event(Event { kind: ev::SETTINGS_CHANGED, code: key, ..Default::default() });
         }
         wm.damage_all();
     }
@@ -252,7 +295,7 @@ pub fn set_resolution(w: u32, h: u32) -> Result<(), isize> {
     if (w, h) == (wm.w as u32, wm.h as u32) {
         return Ok(());
     }
-    if w < 640 || h < 480 || w > 2560 || h > 1600 || !wm.display.set_mode(w, h) {
+    if !(640..=2560).contains(&w) || !(480..=1600).contains(&h) || !wm.display.set_mode(w, h) {
         return Err(-err::ENOSYS);
     }
     wm.resize_screen(w as i32, h as i32);
@@ -261,7 +304,6 @@ pub fn set_resolution(w: u32, h: u32) -> Result<(), isize> {
     Ok(())
 }
 
-/// Replace the display backend (e.g. when virtio-gpu is found).
 pub fn replace_display(d: Box<dyn Display>) {
     let mut g = WM.lock();
     if let Some(wm) = g.as_mut() {
@@ -270,6 +312,22 @@ pub fn replace_display(d: Box<dyn Display>) {
         wm.resize_screen(w as i32, h as i32);
         wm.setup_cursor();
     }
+    drop(g);
+    kick();
+}
+
+/// Block until the window server is running (or 10 s passed).
+pub fn wait_ready() {
+    for _ in 0..1000 {
+        if WM.lock().is_some() {
+            return;
+        }
+        sched::sleep_ms(10);
+    }
+}
+
+pub fn frames() -> u64 {
+    WM.lock().as_ref().map(|w| w.frames).unwrap_or(0)
 }
 
 // ---- the WM thread ------------------------------------------------------------------
@@ -278,38 +336,42 @@ fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
     let fonts = text::FontSet::new(&text::FontData { regular: FONT_REGULAR, bold: FONT_BOLD, mono: &[], thai: FONT_THAI, thai_bold: FONT_THAI_BOLD });
-    klog!("wm: {}x{} on {}, fonts loaded in {} ms", w, h, display.name(), (crate::hal::now_ns() - t0) / 1_000_000);
     let mut wm = Wm {
         display,
         w: w as i32,
         h: h as i32,
         back: alloc::vec![0; (w * h) as usize],
+        wallpaper: Vec::new(),
+        backdrop: Vec::new(),
         windows: Vec::new(),
         focus: None,
         cx: w as i32 / 2,
         cy: h as i32 / 2,
         buttons: 0,
         capture: None,
-        hover: None,
+        hover_win: None,
+        hover: Hover::None,
+        pressed: Hover::None,
         drag: None,
         damage: Vec::new(),
         hw_cursor: false,
-        theme: gfx::theme(0),
+        theme: gfx::theme(false, 0),
         fonts,
         lang: 0,
         clipboard: String::new(),
         timers: Vec::new(),
         last_click: (0, 0, 0, 0),
-        taskbar_pressed: None,
-        start_pressed: false,
         clock: String::new(),
         frames: 0,
         last_frame: 0,
         mouse_speed: 5,
+        wallpaper_kind: -1,
+        dark: false,
     };
     wm.apply_settings();
     wm.setup_cursor();
     wm.damage_all();
+    klog!("wm: {}x{} on {} (64-bit colour), ready in {} ms", w, h, wm.display.name(), (crate::hal::now_ns() - t0) / 1_000_000);
     *WM.lock() = Some(wm);
     crate::log::CONSOLE_ECHO.store(false, Ordering::Relaxed);
 
@@ -335,8 +397,7 @@ fn wm_main(display: Box<dyn Display>) {
             }
             let next_frame = if wm.damage.is_empty() { u64::MAX } else { wm.last_frame + FRAME_NS };
             let next_timer = wm.timers.iter().map(|t| t.next).min().unwrap_or(u64::MAX);
-            let clock_tick = now + 1_000_000_000;
-            deadline = next_frame.min(next_timer).min(clock_tick);
+            deadline = next_frame.min(next_timer).min(now + 1_000_000_000);
         }
         WQ.wait_until_timeout(Some(deadline), || PENDING.load(Ordering::Acquire));
     }
@@ -351,8 +412,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::EVENT_WAIT => return event_wait(&p, a[0], a[1]),
         sys::CLIP_GET => {
             let s = WM.lock().as_ref().map(|w| w.clipboard.clone()).unwrap_or_default();
-            let n = s.len().min(a[1]);
-            let n = text::floor_char(&s, n);
+            let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             return Ok(n as isize);
         }
@@ -364,6 +424,18 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_val(a[0], &i)?;
             return Ok(0);
         }
+        sys::SCREEN_CAPTURE => {
+            let g = WM.lock();
+            let wm = g.as_ref().ok_or(-err::ENODEV)?;
+            let n = (wm.w * wm.h) as usize;
+            if a[1] < n {
+                return Err(-err::EINVAL);
+            }
+            let copy = wm.back.clone();
+            drop(g);
+            user::write_slice(a[0], &copy)?;
+            return Ok(n as isize);
+        }
         _ => {}
     }
     let mut g = WM.lock();
@@ -372,7 +444,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         sys::WIN_CREATE => {
             let mut wc: WinCreate = user::read_val(a[0])?;
             let title = user::read_str(wc.title_ptr, wc.title_len.min(256)).unwrap_or_default();
-            let (id, va, stride, cap) = wm.create(p.pid, &title, &wc, Some(&p))?;
+            let (id, va, stride, cap) = wm.create(p.pid, &p.name, &title, &wc, Some(&p))?;
             wc.out_id = id;
             wc.out_buf = va;
             wc.out_stride = stride as u32;
@@ -400,9 +472,8 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let t = user::read_str(a[1], a[2].min(256))?;
             let w = wm.get_owned_mut(a[0] as u32, p.pid)?;
             w.title = t;
-            let r = w.rect;
+            let r = Rect::new(w.rect.x, w.rect.y, w.rect.w, TITLE_H);
             wm.add_damage(r);
-            wm.damage_taskbar();
             Ok(0)
         }
         sys::WIN_MOVE => {
@@ -417,20 +488,9 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             wm.resize_client(id, a[1] as i32, a[2] as i32).map(|_| 0)
         }
         sys::CLIP_SET => {
-            let s = user::read_str(a[0], a[1].min(64 * 1024)).or_else(|_| user::read_bytes(a[0], a[1].min(64 * 1024)).map(|b| String::from_utf8_lossy(&b).into_owned()))?;
-            wm.clipboard = s;
+            let b = user::read_bytes(a[0], a[1].min(256 * 1024))?;
+            wm.clipboard = String::from_utf8_lossy(&b).into_owned();
             Ok(0)
-        }
-        sys::SCREEN_CAPTURE => {
-            let n = (wm.w * wm.h) as usize;
-            if a[1] < n {
-                return Err(-err::EINVAL);
-            }
-            let bytes = unsafe { core::slice::from_raw_parts(wm.back.as_ptr() as *const u8, n * 4) };
-            let copy = bytes.to_vec();
-            drop(g);
-            user::copy_to_user(a[0], &copy)?;
-            return Ok(n as isize);
         }
         sys::WIN_INFO => {
             let infos: Vec<abi::WinInfo> = wm
@@ -458,7 +518,20 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             }
             Ok(0)
         }
-        sys::WM_CONFIG => Ok(0),
+        sys::WM_CONFIG => {
+            // op 1: activate window a[1]; op 2: minimize a[1]; op 3: reload wallpaper
+            match a[0] {
+                1 => wm.activate(a[1] as u32),
+                2 => wm.minimize(a[1] as u32),
+                3 => {
+                    wm.wallpaper_kind = -1;
+                    wm.apply_settings();
+                    wm.damage_all();
+                }
+                _ => return Err(-err::EINVAL),
+            }
+            Ok(0)
+        }
         _ => Err(-err::ENOSYS),
     };
     drop(g);
@@ -507,7 +580,6 @@ impl Wm {
         if r.is_empty() {
             return;
         }
-        // Merge with an overlapping rect if the union is not much bigger.
         for d in self.damage.iter_mut() {
             let u = d.union(&r);
             if (u.w as i64 * u.h as i64) <= (d.w as i64 * d.h as i64 + r.w as i64 * r.h as i64) * 5 / 4 {
@@ -525,19 +597,48 @@ impl Wm {
         }
     }
 
+    fn damage_window(&mut self, id: u32) {
+        if let Some(w) = self.get(id) {
+            let r = w.paint_rect();
+            self.add_damage(r);
+        }
+    }
+
     pub fn damage_all(&mut self) {
         self.damage.clear();
         self.damage.push(Rect::new(0, 0, self.w, self.h));
     }
 
-    fn damage_taskbar(&mut self) {
-        self.add_damage(Rect::new(0, self.h - TASKBAR_H, self.w, TASKBAR_H));
+    fn damage_dock(&mut self) {
+        self.add_damage(Rect::new(0, self.h - TASKBAR_H - 40, self.w, TASKBAR_H + 40));
     }
 
     fn apply_settings(&mut self) {
-        self.theme = gfx::theme(crate::config::get(abi::config::THEME) as usize);
+        let tv = crate::config::get(abi::config::THEME);
+        self.theme = gfx::theme_from_config(tv);
+        self.dark = tv & 1 != 0;
         self.lang = crate::config::get(abi::config::LANGUAGE) as u32;
         self.mouse_speed = crate::config::get(abi::config::MOUSE_SPEED).clamp(1, 10) as i32;
+        let wk = crate::config::get(abi::config::WALLPAPER);
+        if wk != self.wallpaper_kind || self.wallpaper.len() != (self.w * self.h) as usize {
+            self.wallpaper_kind = wk;
+            self.load_wallpaper(wk);
+        }
+    }
+
+    fn load_wallpaper(&mut self, kind: i64) {
+        let t0 = crate::hal::now_ns();
+        let mut wp = None;
+        if kind >= 100 {
+            if let Ok(data) = crate::fs::read_file("/home/wallpaper.png").or_else(|_| crate::fs::read_file("/home/wallpaper.bmp")) {
+                if let Ok(img) = image::decode(&data) {
+                    wp = Some(wallpaper::from_image(&img, self.w, self.h));
+                }
+            }
+        }
+        self.wallpaper = wp.unwrap_or_else(|| wallpaper::render(if kind >= 100 { 0 } else { kind }, self.w, self.h));
+        self.backdrop = wallpaper::blurred(&self.wallpaper, self.w, self.h);
+        klog!("wm: wallpaper {} rendered in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
     }
 
     fn resize_screen(&mut self, w: i32, h: i32) {
@@ -548,35 +649,31 @@ impl Wm {
         SCREEN_H.store(h as u32, Ordering::Relaxed);
         self.cx = self.cx.min(w - 1);
         self.cy = self.cy.min(h - 1);
+        self.load_wallpaper(self.wallpaper_kind);
         let wa = self.work_area();
         let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         for id in ids {
-            let (flags, pid) = {
-                let win = self.get(id).unwrap();
-                (win.flags, win.pid)
-            };
+            let flags = self.get(id).unwrap().flags;
             if flags & win::DESKTOP != 0 {
                 let _ = self.resize_client(id, wa.w, wa.h);
             } else {
                 let r = self.get(id).unwrap().rect;
-                let nx = r.x.min(w - 60).max(0);
-                let ny = r.y.min(h - TASKBAR_H - 20).max(0);
+                let nx = r.x.min(w - 80).max(0);
+                let ny = r.y.min(h - TASKBAR_H - 40).max(0);
                 self.get_mut(id).unwrap().rect = Rect::new(nx, ny, r.w, r.h);
             }
-            let _ = pid;
         }
         self.damage_all();
     }
 
     fn setup_cursor(&mut self) {
         let img = draw::cursor_image();
-        self.hw_cursor = self.display.set_cursor(&img, 32, 32, (0, 0));
+        self.hw_cursor = self.display.set_cursor(&img, (1, 1));
         if self.hw_cursor {
             self.display.move_cursor(self.cx, self.cy);
         }
     }
 
-    /// Allocate frames for a window buffer of `bytes` and map them in the kernel.
     fn alloc_buffer(bytes: usize) -> Option<(Vec<usize>, usize)> {
         let pages = bytes.div_ceil(PAGE_SIZE).max(1);
         let mut frames = Vec::with_capacity(pages);
@@ -595,7 +692,8 @@ impl Wm {
         Some((frames, kva))
     }
 
-    fn create(&mut self, pid: u32, title: &str, wc: &WinCreate, p: Option<&alloc::sync::Arc<proc::Process>>) -> Result<(u32, usize, i32, usize), isize> {
+    #[allow(clippy::type_complexity)]
+    fn create(&mut self, pid: u32, app: &str, title: &str, wc: &WinCreate, p: Option<&alloc::sync::Arc<proc::Process>>) -> Result<(u32, usize, i32, usize), isize> {
         let wa = self.work_area();
         let mut flags = wc.flags;
         let (cw, ch) = if flags & win::DESKTOP != 0 {
@@ -610,7 +708,7 @@ impl Wm {
         };
         let resizable = flags & win::RESIZABLE != 0;
         let (stride, rows) = if resizable { (cw.max(self.w), ch.max(self.h)) } else { (cw, ch) };
-        let bytes = (stride * rows) as usize * 4;
+        let bytes = (stride * rows) as usize * 8;
         let (frames, kva) = Self::alloc_buffer(bytes).ok_or(-err::ENOMEM)?;
         let user_va = match p {
             Some(p) => match p.aspace.lock().map_shared(&frames, flags::WRITE) {
@@ -626,20 +724,20 @@ impl Wm {
             None => 0,
         };
         let framed = flags & (win::BORDERLESS | win::DESKTOP) == 0;
-        let (ow, oh) = if framed { (cw + 2 * BORDER, ch + 2 * BORDER + TITLE_H) } else { (cw, ch) };
+        let (ow, oh) = if framed { (cw + 2 * BORDER, ch + TITLE_H + BORDER) } else { (cw, ch) };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (x, y) = if flags & win::DESKTOP != 0 {
             (0, 0)
         } else if flags & win::CENTER != 0 || (wc.x < 0 && wc.y < 0) {
-            // cascade from the centre
             let n = self.windows.iter().filter(|w| w.framed()).count() as i32 % 8;
-            (((wa.w - ow) / 2 + n * 24 - 84).max(0), ((wa.h - oh) / 2 + n * 24 - 84).max(0))
+            (((wa.w - ow) / 2 + n * 28 - 98).max(8), ((wa.h - oh) / 2 + n * 28 - 98).max(8))
         } else {
             (wc.x, wc.y)
         };
         let w = Window {
             id,
             pid,
+            app: String::from(app),
             title: String::from(title),
             rect: Rect::new(x, y, ow, oh),
             flags,
@@ -654,17 +752,15 @@ impl Wm {
             msgbox: None,
         };
         let cap = w.frames.len() * PAGE_SIZE;
-        // Fill with the window colour so the first frame is not black.
-        let fill = if flags & win::DESKTOP != 0 { self.theme.desktop } else { self.theme.face };
+        let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
         w.pixels_mut().fill(fill);
-        let r = w.rect;
         self.windows.push(w);
         self.sort_layers();
-        self.add_damage(r);
+        self.damage_window(id);
         if flags & (win::NO_FOCUS | win::DESKTOP) == 0 {
             self.set_focus(Some(id));
         }
-        self.damage_taskbar();
+        self.damage_dock();
         Ok((id, user_va, stride, cap))
     }
 
@@ -684,7 +780,7 @@ impl Wm {
         for &f in &w.frames {
             frame::free(f);
         }
-        self.add_damage(w.rect);
+        self.add_damage(w.paint_rect());
         if self.capture == Some(id) {
             self.capture = None;
         }
@@ -696,7 +792,7 @@ impl Wm {
             let next = self.windows.iter().rev().find(|w| !w.minimized && w.flags & (win::DESKTOP | win::NO_FOCUS) == 0).map(|w| w.id);
             self.set_focus(next);
         }
-        self.damage_taskbar();
+        self.damage_dock();
     }
 
     fn send(&self, id: u32, mut e: Event) {
@@ -716,37 +812,27 @@ impl Wm {
         }
         if let Some(old) = self.focus {
             self.send(old, Event { kind: ev::BLUR, ..Default::default() });
-            if let Some(w) = self.get(old) {
-                let r = w.rect;
-                self.add_damage(r);
-            }
-            // Popups close when they lose focus.
-            if let Some(w) = self.get(old) {
-                if w.flags & win::POPUP != 0 {
-                    self.send(old, Event { kind: ev::CLOSE, ..Default::default() });
-                }
+            self.damage_window(old);
+            if self.get(old).is_some_and(|w| w.flags & win::POPUP != 0) {
+                self.send(old, Event { kind: ev::CLOSE, ..Default::default() });
             }
         }
         self.focus = id;
         if let Some(new) = id {
             self.send(new, Event { kind: ev::FOCUS, ..Default::default() });
-            let (r, pid) = {
-                let w = self.get(new).unwrap();
-                (w.rect, w.pid)
-            };
-            self.add_damage(r);
+            self.damage_window(new);
+            let pid = self.get(new).map(|w| w.pid).unwrap_or(0);
             sched::FOCUS_PID.store(pid, Ordering::Relaxed);
         }
-        self.damage_taskbar();
+        self.damage_dock();
     }
 
     fn raise(&mut self, id: u32) {
         if let Some(i) = self.windows.iter().position(|w| w.id == id) {
             let w = self.windows.remove(i);
-            let r = w.rect;
             self.windows.push(w);
             self.sort_layers();
-            self.add_damage(r);
+            self.damage_window(id);
         }
     }
 
@@ -754,10 +840,10 @@ impl Wm {
         if let Some(w) = self.get_mut(id) {
             if w.minimized {
                 w.minimized = false;
-                let r = w.rect;
-                self.add_damage(r);
                 self.send(id, Event { kind: ev::MINIMIZE, x: 0, ..Default::default() });
             }
+        } else {
+            return;
         }
         self.raise(id);
         self.set_focus(Some(id));
@@ -766,50 +852,52 @@ impl Wm {
     fn minimize(&mut self, id: u32) {
         if let Some(w) = self.get_mut(id) {
             w.minimized = true;
-            let r = w.rect;
-            self.add_damage(r);
-            self.send(id, Event { kind: ev::MINIMIZE, x: 1, ..Default::default() });
+        } else {
+            return;
         }
+        self.damage_window(id);
+        self.send(id, Event { kind: ev::MINIMIZE, x: 1, ..Default::default() });
         if self.focus == Some(id) {
             let next = self.windows.iter().rev().find(|w| !w.minimized && w.id != id && w.flags & (win::DESKTOP | win::NO_FOCUS) == 0).map(|w| w.id);
             self.set_focus(next);
         }
-        self.damage_taskbar();
+        self.damage_dock();
     }
 
     fn move_window(&mut self, id: u32, x: i32, y: i32) {
         let (w, h) = (self.w, self.h);
-        if let Some(win) = self.get_mut(id) {
-            let old = win.rect;
-            let ny = y.clamp(-(win.rect.h - 20).max(0), h - TASKBAR_H - 8);
-            let nx = x.clamp(-win.rect.w + 40, w - 40);
-            win.rect.x = nx;
-            win.rect.y = ny;
-            let new = win.rect;
-            self.add_damage(old);
-            self.add_damage(new);
-        }
+        let Some(win) = self.get(id) else { return };
+        let old = win.paint_rect();
+        let nx = x.clamp(-win.rect.w + 60, w - 60);
+        let ny = y.clamp(0, h - TASKBAR_H - 12);
+        let win = self.get_mut(id).unwrap();
+        win.rect.x = nx;
+        win.rect.y = ny;
+        let new = win.paint_rect();
+        self.add_damage(old);
+        self.add_damage(new);
     }
 
     fn resize_client(&mut self, id: u32, cw: i32, ch: i32) -> Result<(), isize> {
-        let win = self.get_mut(id).ok_or(-err::EBADF)?;
-        let cap_px = win.frames.len() * PAGE_SIZE / 4;
+        let win = self.get(id).ok_or(-err::EBADF)?;
+        let old = win.paint_rect();
+        let win = self.get_mut(id).unwrap();
+        let cap_px = win.frames.len() * PAGE_SIZE / 8;
         let cw = cw.clamp(32, win.stride);
         let ch = ch.clamp(16, 4096);
         if (win.stride * ch) as usize > cap_px {
             return Err(-err::ENOMEM);
         }
-        let old = win.rect;
         win.cw = cw;
         win.ch = ch;
         if win.framed() {
             win.rect.w = cw + 2 * BORDER;
-            win.rect.h = ch + 2 * BORDER + TITLE_H;
+            win.rect.h = ch + TITLE_H + BORDER;
         } else {
             win.rect.w = cw;
             win.rect.h = ch;
         }
-        let new = win.rect;
+        let new = win.paint_rect();
         self.add_damage(old);
         self.add_damage(new);
         self.send(id, Event { kind: ev::RESIZE, x: cw, y: ch, ..Default::default() });
@@ -823,59 +911,123 @@ impl Wm {
             return;
         }
         let (restore, cur) = (w.maximized, w.rect);
+        let old = w.paint_rect();
         match restore {
             Some(r) => {
-                let _ = self.resize_client(id, r.w - 2 * BORDER, r.h - 2 * BORDER - TITLE_H);
-                let w = self.get_mut(id).unwrap();
-                w.maximized = None;
+                self.get_mut(id).unwrap().maximized = None;
+                let _ = self.resize_client(id, r.w - 2 * BORDER, r.h - TITLE_H - BORDER);
                 self.move_window(id, r.x, r.y);
             }
             None => {
                 self.get_mut(id).unwrap().maximized = Some(cur);
-                let _ = self.resize_client(id, wa.w - 2 * BORDER, wa.h - 2 * BORDER - TITLE_H);
+                let _ = self.resize_client(id, wa.w - 2 * BORDER, wa.h - TITLE_H - BORDER);
                 self.move_window(id, 0, 0);
             }
         }
+        self.add_damage(old);
     }
 
-    /// Kernel-owned message box (used for crash reports).
+    /// Kernel-owned dialog (crash reports).
     fn message_box(&mut self, title: &str, msg: &str) {
         let lines = msg.lines().count().max(1) as i32;
-        let lh = self.fonts.line_height(12.0);
-        let tw = msg.lines().map(|l| self.fonts.measure(l, 12.0, text::Style::Regular)).max().unwrap_or(100);
-        let cw = (tw + 90).clamp(260, 600);
-        let ch = lines * lh + 70;
+        let lh = self.fonts.line_height(13.0);
+        let tw = msg.lines().map(|l| self.fonts.measure(l, 13.0, text::Style::Regular)).max().unwrap_or(100);
+        let cw = (tw + 100).clamp(320, 640);
+        let ch = lines * lh + 96;
         let wc = WinCreate { x: -1, y: -1, w: cw as u32, h: ch as u32, flags: win::CENTER | win::DIALOG | win::TOPMOST, ..Default::default() };
-        if let Ok((id, _, _, _)) = self.create(0, title, &wc, None) {
+        if let Ok((id, _, _, _)) = self.create(0, "system", title, &wc, None) {
             if let Some(w) = self.get_mut(id) {
                 w.msgbox = Some(String::from(msg));
             }
-            self.render_msgbox(id, false);
+            self.render_msgbox(id);
         }
     }
 
     fn msgbox_button(w: &Window) -> Rect {
-        Rect::new((w.cw - 80) / 2, w.ch - 36, 80, 26)
+        Rect::new(w.cw - 112, w.ch - 50, 96, 34)
     }
 
-    fn render_msgbox(&mut self, id: u32, pressed: bool) {
+    fn render_msgbox(&mut self, id: u32) {
         let theme = self.theme;
+        let hover = self.hover == Hover::MsgButton(id);
+        let pressed = self.pressed == Hover::MsgButton(id);
         let Some(w) = self.get(id) else { return };
         let Some(msg) = w.msgbox.clone() else { return };
         let (cw, ch, stride) = (w.cw, w.ch, w.stride);
         let btn = Self::msgbox_button(w);
-        let (kva, len) = (w.kva, w.frames.len() * PAGE_SIZE / 4);
-        let buf = unsafe { core::slice::from_raw_parts_mut(kva as *mut u32, len) };
+        let (kva, len) = (w.kva, w.frames.len() * PAGE_SIZE / 8);
+        let buf = unsafe { core::slice::from_raw_parts_mut(kva as *mut Px, len) };
         let mut c = gfx::Canvas::new(buf, cw, ch, stride);
-        c.clear(theme.face);
-        draw::error_icon(&mut c, 18, 16);
-        let lh = self.fonts.line_height(12.0);
+        c.clear(theme.bg);
+        c.set_rect(Rect::new(0, ch - 66, cw, 66), theme.surface_hover);
+        c.hline(0, ch - 66, cw, theme.border);
+        gfx::icons::draw(&mut c, gfx::icons::Icon::Error, 22, 18, 40);
+        let lh = self.fonts.line_height(13.0);
         for (i, l) in msg.lines().enumerate() {
-            self.fonts.draw(&mut c, 64, 16 + i as i32 * lh, l, 12.0, text::Style::Regular, theme.text);
+            self.fonts.draw(&mut c, 80, 20 + i as i32 * lh, l, 13.0, text::Style::Regular, theme.text);
         }
-        draw::button(&mut c, &mut self.fonts, btn, "OK", pressed, true, &theme);
+        draw::accent_button(&mut c, &mut self.fonts, btn, "OK", hover, pressed, &theme);
         let r = self.get(id).unwrap().client();
         self.add_damage(r);
+    }
+
+    // ---- dock ------------------------------------------------------------------------
+
+    fn dock_items(&self) -> Vec<DockItem> {
+        let mut items: Vec<DockItem> = Vec::new();
+        let focus_app = self.focus.and_then(|f| self.get(f)).filter(|w| w.on_dock()).map(|w| w.app.clone());
+        for p in PINNED {
+            items.push(DockItem { app: String::from(p), pinned: true, running: false, focused: false, rect: Rect::default() });
+        }
+        let mut wins: Vec<&Window> = self.windows.iter().filter(|w| w.on_dock()).collect();
+        wins.sort_by_key(|w| w.id);
+        for w in wins {
+            if let Some(it) = items.iter_mut().find(|i| i.app == w.app) {
+                it.running = true;
+            } else {
+                items.push(DockItem { app: w.app.clone(), pinned: false, running: true, focused: false, rect: Rect::default() });
+            }
+        }
+        for it in items.iter_mut() {
+            it.focused = focus_app.as_deref() == Some(it.app.as_str());
+        }
+        let rects = draw::dock_layout(self.w, self.h, items.len());
+        for (it, r) in items.iter_mut().zip(rects.items) {
+            it.rect = r;
+        }
+        items
+    }
+
+    fn dock_click(&mut self, idx: usize) {
+        if idx == 0 {
+            self.send_start_menu();
+            return;
+        }
+        let items = self.dock_items();
+        let Some(it) = items.get(idx - 1) else { return };
+        let app = it.app.clone();
+        let mut wins: Vec<u32> = self.windows.iter().filter(|w| w.on_dock() && w.app == app).map(|w| w.id).collect();
+        if wins.is_empty() {
+            let path = alloc::format!("/sys/apps/{}", app);
+            if let Err(e) = proc::spawn(&path, &[], 0) {
+                klog!("dock: cannot start {}: {}", app, abi::err::name(e));
+            }
+            return;
+        }
+        wins.sort();
+        let focused_here = self.focus.is_some_and(|f| wins.contains(&f));
+        if focused_here {
+            if wins.len() > 1 {
+                let cur = self.focus.unwrap();
+                let i = wins.iter().position(|&w| w == cur).unwrap_or(0);
+                self.activate(wins[(i + 1) % wins.len()]);
+            } else {
+                self.minimize(wins[0]);
+            }
+        } else {
+            let top = self.windows.iter().rev().find(|w| wins.contains(&w.id)).map(|w| w.id).unwrap();
+            self.activate(top);
+        }
     }
 
     // ---- input ----------------------------------------------------------------------
@@ -884,15 +1036,10 @@ impl Wm {
         self.windows.iter().rev().find(|w| !w.minimized && w.rect.contains(x, y)).map(|w| w.id)
     }
 
-    fn taskbar_rect(&self) -> Rect {
-        Rect::new(0, self.h - TASKBAR_H, self.w, TASKBAR_H)
-    }
-
     fn handle_input(&mut self, e: InputEvent) {
         match e {
             InputEvent::MouseRel { dx, dy, wheel } => {
                 let s = self.mouse_speed;
-                // speed 5 = 1:1, with acceleration for fast movements
                 let f = |d: i32| if d.abs() > 6 { d * (s + 3) / 6 } else { d * (s + 5) / 10 };
                 self.move_cursor(self.cx + f(dx), self.cy + f(dy));
                 if wheel != 0 {
@@ -921,7 +1068,59 @@ impl Wm {
     }
 
     fn cursor_rect(&self) -> Rect {
-        Rect::new(self.cx, self.cy, 12, 20)
+        Rect::new(self.cx - 2, self.cy - 2, 20, 26)
+    }
+
+    fn hover_at(&self, x: i32, y: i32) -> Hover {
+        let over = self.window_at(x, y);
+        let over_popup = over.and_then(|id| self.get(id)).is_some_and(|w| w.layer() == 2);
+        if !over_popup {
+            let layout = draw::dock_layout(self.w, self.h, self.dock_items().len());
+            if layout.launcher.contains(x, y) {
+                return Hover::Dock(0);
+            }
+            for (i, r) in layout.items.iter().enumerate() {
+                if r.contains(x, y) {
+                    return Hover::Dock(i + 1);
+                }
+            }
+            let tray = draw::tray_layout(self.w, self.h);
+            for (i, r) in tray.iter().enumerate() {
+                if r.contains(x, y) {
+                    return Hover::Tray(i as u8);
+                }
+            }
+        }
+        if let Some(id) = over {
+            let w = self.get(id).unwrap();
+            if w.msgbox.is_some() && Self::msgbox_button(w).offset(w.client().x, w.client().y).contains(x, y) {
+                return Hover::MsgButton(id);
+            }
+            if w.framed() {
+                for (k, b) in draw::caption_buttons(w.rect, w.flags).iter().enumerate() {
+                    if let Some(b) = b {
+                        if b.contains(x, y) {
+                            return Hover::Caption(id, k as u8);
+                        }
+                    }
+                }
+            }
+        }
+        Hover::None
+    }
+
+    fn damage_hover(&mut self, h: Hover) {
+        match h {
+            Hover::Caption(id, _) => {
+                if let Some(w) = self.get(id) {
+                    let r = Rect::new(w.rect.x, w.rect.y, w.rect.w, TITLE_H);
+                    self.add_damage(r);
+                }
+            }
+            Hover::Dock(_) | Hover::Tray(_) => self.damage_dock(),
+            Hover::MsgButton(id) => self.render_msgbox(id),
+            Hover::None => {}
+        }
     }
 
     fn move_cursor(&mut self, x: i32, y: i32) {
@@ -944,12 +1143,20 @@ impl Wm {
         }
         if let Some(d) = self.drag {
             match d.kind {
-                DragKind::Move => self.move_window(d.id, x - d.ox, y - d.oy),
+                DragKind::Move => {
+                    if self.get(d.id).is_some_and(|w| w.maximized.is_some()) {
+                        self.toggle_maximize(d.id);
+                        let w = self.get(d.id).unwrap().rect.w;
+                        self.drag = Some(Drag { ox: w / 2, ..d });
+                    }
+                    let d = self.drag.unwrap();
+                    self.move_window(d.id, x - d.ox, y - d.oy);
+                }
                 DragKind::Resize => {
-                    let nw = (d.start.w + (x - d.ox)).max(120);
-                    let nh = (d.start.h + (y - d.oy)).max(80);
+                    let nw = (d.start.w + (x - d.ox)).max(160);
+                    let nh = (d.start.h + (y - d.oy)).max(100);
                     if let Some(w) = self.get(d.id) {
-                        let (cw, ch) = (nw - 2 * BORDER, nh - 2 * BORDER - TITLE_H);
+                        let (cw, ch) = (nw - 2 * BORDER, nh - TITLE_H - BORDER);
                         if (cw, ch) != (w.cw, w.ch) {
                             let _ = self.resize_client(d.id, cw, ch);
                         }
@@ -958,12 +1165,19 @@ impl Wm {
             }
             return;
         }
+        let h = self.hover_at(x, y);
+        if h != self.hover {
+            let old = self.hover;
+            self.hover = h;
+            self.damage_hover(old);
+            self.damage_hover(h);
+        }
         let target = self.capture.or_else(|| self.window_at(x, y));
-        if self.hover != target {
-            if let Some(h) = self.hover {
-                self.send(h, Event { kind: ev::MOUSE_LEAVE, ..Default::default() });
+        if self.hover_win != target {
+            if let Some(hw) = self.hover_win {
+                self.send(hw, Event { kind: ev::MOUSE_LEAVE, ..Default::default() });
             }
-            self.hover = target;
+            self.hover_win = target;
         }
         if let Some(id) = target {
             let c = self.get(id).unwrap().client();
@@ -974,8 +1188,7 @@ impl Wm {
     }
 
     fn wheel(&mut self, d: i32) {
-        let target = self.focus.filter(|&f| self.get(f).is_some_and(|w| w.rect.contains(self.cx, self.cy))).or_else(|| self.window_at(self.cx, self.cy));
-        if let Some(id) = target {
+        if let Some(id) = self.window_at(self.cx, self.cy) {
             let c = self.get(id).unwrap().client();
             self.send(id, Event { kind: ev::WHEEL, x: self.cx - c.x, y: self.cy - c.y, code: d as u32, ..Default::default() });
         }
@@ -991,17 +1204,46 @@ impl Wm {
 
     fn mouse_down(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
-        // Taskbar (unless a popup covers the point)
-        let over = self.window_at(x, y);
-        let popup_hit = over.is_some_and(|id| self.get(id).is_some_and(|w| w.flags & win::POPUP != 0 || w.layer() == 2));
-        if self.taskbar_rect().contains(x, y) && !popup_hit {
-            self.close_popups_except(None);
-            if bit == abi::button::LEFT {
-                self.taskbar_click(x, y);
+        let h = self.hover_at(x, y);
+        self.pressed = h;
+        match h {
+            Hover::Dock(i) => {
+                let launcher_open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
+                self.close_popups_except(None);
+                if bit == abi::button::LEFT && !(i == 0 && launcher_open) {
+                    self.dock_click(i);
+                }
+                self.damage_dock();
+                return;
             }
-            return;
+            Hover::Tray(i) => {
+                self.close_popups_except(None);
+                match i {
+                    0 => input::set_layout(input::LAYOUT.load(Ordering::Relaxed) ^ 1),
+                    1 | 2 => {
+                        let _ = proc::spawn("/sys/apps/settings", &[String::from(if i == 1 { "network" } else { "sound" })], 0);
+                    }
+                    _ => {
+                        let _ = proc::spawn("/sys/apps/settings", &[String::from("time")], 0);
+                    }
+                }
+                self.damage_dock();
+                return;
+            }
+            Hover::MsgButton(id) => {
+                self.render_msgbox(id);
+                self.capture = Some(id);
+                return;
+            }
+            Hover::Caption(id, _) => {
+                self.raise(id);
+                self.set_focus(Some(id));
+                self.damage_hover(h);
+                return;
+            }
+            Hover::None => {}
         }
-        let Some(id) = over else {
+        let Some(id) = self.window_at(x, y) else {
             self.close_popups_except(None);
             return;
         };
@@ -1010,51 +1252,24 @@ impl Wm {
             let w = self.get(id).unwrap();
             (w.rect, w.client(), w.flags, w.framed(), w.msgbox.is_some())
         };
-        if flags & win::DESKTOP == 0 && flags & win::NO_FOCUS == 0 {
-            self.raise(id);
-            self.set_focus(Some(id));
-        } else if flags & win::DESKTOP != 0 {
-            self.set_focus(Some(id));
-        }
-        if is_msgbox {
-            let w = self.get(id).unwrap();
-            let b = Self::msgbox_button(w).offset(client.x, client.y);
-            if b.contains(x, y) {
-                self.render_msgbox(id, true);
-                self.capture = Some(id);
-            } else if framed && draw::close_button(rect).contains(x, y) {
-                self.destroy(id);
-            } else if framed && y < client.y {
-                self.drag = Some(Drag { id, kind: DragKind::Move, ox: x - rect.x, oy: y - rect.y, start: rect });
+        if flags & win::NO_FOCUS == 0 {
+            if flags & win::DESKTOP == 0 {
+                self.raise(id);
             }
-            return;
+            self.set_focus(Some(id));
         }
         if framed && !client.contains(x, y) {
             if bit != abi::button::LEFT {
                 return;
             }
-            // Frame hit testing
-            if draw::close_button(rect).contains(x, y) {
-                self.send(id, Event { kind: ev::CLOSE, ..Default::default() });
-                return;
-            }
-            if flags & win::DIALOG == 0 && draw::min_button(rect, flags).contains(x, y) {
-                self.minimize(id);
-                return;
-            }
-            if flags & win::RESIZABLE != 0 && draw::max_button(rect).contains(x, y) {
-                self.toggle_maximize(id);
-                return;
-            }
-            let resize_zone = flags & win::RESIZABLE != 0 && x >= rect.right() - 12 && y >= rect.bottom() - 12;
+            let resize_zone = flags & win::RESIZABLE != 0 && x >= rect.right() - 14 && y >= rect.bottom() - 14;
             if resize_zone {
                 self.drag = Some(Drag { id, kind: DragKind::Resize, ox: x, oy: y, start: rect });
                 return;
             }
             if y < client.y {
-                // double click on title maximizes
                 let now = crate::hal::now_ns();
-                if now - self.last_click.0 < DOUBLE_CLICK_NS && self.last_click.3 == id && (x - self.last_click.1).abs() < 4 {
+                if now - self.last_click.0 < DOUBLE_CLICK_NS && self.last_click.3 == id && (x - self.last_click.1).abs() < 5 {
                     self.toggle_maximize(id);
                     self.last_click = (0, 0, 0, 0);
                     return;
@@ -1064,12 +1279,20 @@ impl Wm {
             }
             return;
         }
+        if is_msgbox {
+            return;
+        }
+        if flags & win::RESIZABLE != 0 && x >= rect.right() - 10 && y >= rect.bottom() - 10 && bit == abi::button::LEFT {
+            self.drag = Some(Drag { id, kind: DragKind::Resize, ox: x, oy: y, start: rect });
+            return;
+        }
         self.capture = Some(id);
         self.send(id, Event { kind: ev::MOUSE_DOWN, x: x - client.x, y: y - client.y, code: bit, mods: input::modifiers(), ..Default::default() });
     }
 
     fn mouse_up(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
+        let pressed = core::mem::replace(&mut self.pressed, Hover::None);
         if let Some(d) = self.drag.take() {
             if d.kind == DragKind::Resize {
                 if let Some(w) = self.get(d.id) {
@@ -1079,13 +1302,31 @@ impl Wm {
             }
             return;
         }
-        if self.start_pressed {
-            self.start_pressed = false;
-            self.damage_taskbar();
+        if let Hover::Caption(id, k) = pressed {
+            if self.hover_at(x, y) == pressed {
+                match k {
+                    0 => {
+                        if self.get(id).is_some_and(|w| w.msgbox.is_some()) {
+                            self.destroy(id);
+                        } else {
+                            self.send(id, Event { kind: ev::CLOSE, ..Default::default() });
+                        }
+                    }
+                    1 => self.toggle_maximize(id),
+                    _ => self.minimize(id),
+                }
+            }
+            self.damage_hover(pressed);
+            return;
         }
-        if let Some(tb) = self.taskbar_pressed.take() {
-            let _ = tb;
-            self.damage_taskbar();
+        if let Hover::MsgButton(id) = pressed {
+            self.capture = None;
+            if self.hover_at(x, y) == pressed {
+                self.destroy(id);
+            } else {
+                self.render_msgbox(id);
+            }
+            return;
         }
         if let Some(id) = self.capture {
             if self.buttons == 0 {
@@ -1093,62 +1334,20 @@ impl Wm {
             }
             let Some(w) = self.get(id) else { return };
             let c = w.client();
-            if w.msgbox.is_some() {
-                let b = Self::msgbox_button(w).offset(c.x, c.y);
-                if b.contains(x, y) {
-                    self.destroy(id);
-                } else {
-                    self.render_msgbox(id, false);
-                }
-                return;
-            }
             self.send(id, Event { kind: ev::MOUSE_UP, x: x - c.x, y: y - c.y, code: bit, mods: input::modifiers(), ..Default::default() });
         }
     }
 
-    fn taskbar_windows(&self) -> Vec<(u32, Rect)> {
-        let ids: Vec<u32> = {
-            let mut v: Vec<&Window> = self.windows.iter().filter(|w| w.on_taskbar()).collect();
-            v.sort_by_key(|w| w.id);
-            v.iter().map(|w| w.id).collect()
-        };
-        draw::taskbar_layout(self.w, self.h, ids.len()).into_iter().zip(ids).map(|(r, id)| (id, r)).collect()
-    }
-
-    fn taskbar_click(&mut self, x: i32, y: i32) {
-        if draw::start_button(self.h).contains(x, y) {
-            self.start_pressed = true;
-            self.damage_taskbar();
-            if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
-                let (id, pid) = (d.id, d.pid);
-                if let Some(p) = proc::get(pid) {
-                    p.push_event(Event { kind: ev::START_MENU, window: id, x: 2, y: self.h - TASKBAR_H, ..Default::default() });
-                }
-            }
-            return;
-        }
-        if draw::lang_rect(self.w, self.h).contains(x, y) {
-            input::set_layout(input::LAYOUT.load(Ordering::Relaxed) ^ 1);
-            self.damage_taskbar();
-            return;
-        }
-        for (id, r) in self.taskbar_windows() {
-            if r.contains(x, y) {
-                self.taskbar_pressed = Some(id);
-                let minimized = self.get(id).is_some_and(|w| w.minimized);
-                if self.focus == Some(id) && !minimized {
-                    self.minimize(id);
-                } else {
-                    self.activate(id);
-                }
-                return;
+    fn send_start_menu(&self) {
+        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
+            if let Some(p) = proc::get(d.pid) {
+                p.push_event(Event { kind: ev::START_MENU, window: d.id, x: self.w / 2, y: self.h - TASKBAR_H, ..Default::default() });
             }
         }
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
         if pressed {
-            // Global shortcuts
             if code == key::PRINTSCREEN {
                 let _ = proc::spawn("/sys/apps/shot", &[], 0);
                 return;
@@ -1164,18 +1363,18 @@ impl Wm {
                 return;
             }
             if code == key::TAB && m & mods::ALT != 0 {
-                let list: Vec<u32> = self.windows.iter().filter(|w| w.on_taskbar()).map(|w| w.id).collect();
+                let list: Vec<u32> = self.windows.iter().filter(|w| w.on_dock()).map(|w| w.id).collect();
                 if !list.is_empty() {
-                    // The bottom-most normal window becomes the top one.
                     self.activate(list[0]);
                 }
                 return;
             }
-            if (code == key::LGUI || code == key::RGUI) || (code == key::ESCAPE && m & mods::CTRL != 0) {
-                if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
-                    if let Some(p) = proc::get(d.pid) {
-                        p.push_event(Event { kind: ev::START_MENU, window: d.id, x: 2, y: self.h - TASKBAR_H, ..Default::default() });
-                    }
+            if code == key::LGUI || code == key::RGUI || (code == key::ESCAPE && m & mods::CTRL != 0) {
+                let open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
+                if open {
+                    self.close_popups_except(None);
+                } else {
+                    self.send_start_menu();
                 }
                 return;
             }
@@ -1183,15 +1382,19 @@ impl Wm {
                 let _ = proc::spawn("/sys/apps/taskmgr", &[], 0);
                 return;
             }
-        }
-        let Some(f) = self.focus else { return };
-        if let Some(w) = self.get(f) {
-            if w.msgbox.is_some() {
-                if pressed && (code == key::ENTER || code == key::ESCAPE || code == key::SPACE) {
-                    self.destroy(f);
+            if code == key::UP && m & mods::GUI != 0 {
+                if let Some(f) = self.focus {
+                    self.toggle_maximize(f);
                 }
                 return;
             }
+        }
+        let Some(f) = self.focus else { return };
+        if self.get(f).is_some_and(|w| w.msgbox.is_some()) {
+            if pressed && (code == key::ENTER || code == key::ESCAPE || code == key::SPACE) {
+                self.destroy(f);
+            }
+            return;
         }
         let kind = if pressed { ev::KEY_DOWN } else { ev::KEY_UP };
         self.send(f, Event { kind, code, ch, mods: m, ..Default::default() });
@@ -1202,7 +1405,7 @@ impl Wm {
         for t in self.timers.iter_mut() {
             if now >= t.next {
                 fire.push((t.pid, t.id));
-                t.next = now.max(t.next + t.interval);
+                t.next += t.interval;
                 if t.next <= now {
                     t.next = now + t.interval;
                 }
@@ -1210,7 +1413,6 @@ impl Wm {
         }
         for (pid, id) in fire {
             if let Some(p) = proc::get(pid) {
-                // Do not pile up timer events if the app is slow.
                 let has = p.events.lock().iter().any(|e| e.kind == ev::TIMER && e.code == id);
                 if !has {
                     p.push_event(Event { kind: ev::TIMER, code: id, ..Default::default() });
@@ -1222,74 +1424,149 @@ impl Wm {
     fn update_clock(&mut self) {
         let t = crate::time::local_time();
         let (h, m, _) = crate::time::hms(t);
-        let s = alloc::format!("{:02}:{:02}", h, m);
+        let (y, mo, d) = crate::time::ymd(t);
+        let s = alloc::format!("{:02}:{:02}|{:02}/{:02}/{}", h, m, d, mo, if self.lang == 1 { y + 543 } else { y });
         if s != self.clock {
             self.clock = s;
-            self.damage_taskbar();
+            self.damage_dock();
         }
-        // Keyboard layout indicator
         static LAST_LAYOUT: AtomicU32 = AtomicU32::new(0);
         let l = input::LAYOUT.load(Ordering::Relaxed);
         if LAST_LAYOUT.swap(l, Ordering::Relaxed) != l {
-            self.damage_taskbar();
+            self.damage_dock();
         }
     }
 
     // ---- composition ------------------------------------------------------------------
 
+    fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect) {
+        let theme = self.theme;
+        let Some(win) = self.get(id) else { return };
+        if win.minimized || win.paint_rect().intersect(r).is_empty() {
+            return;
+        }
+        let focused = self.focus == Some(win.id);
+        let rad = win.radius();
+        let rect = win.rect;
+        if win.flags & win::DESKTOP != 0 {
+            let cl = win.client();
+            c.blit_blend(win.pixels(), cl.w, cl.h, win.stride, cl.x, cl.y);
+            return;
+        }
+        if win.has_shadow() {
+            let (size, alpha) = if focused { (SHADOW, if theme.dark { 170 } else { 70 }) } else { (SHADOW - 8, if theme.dark { 120 } else { 40 }) };
+            c.shadow(rect, rad, size, if focused { 8 } else { 4 }, color::alpha(color::BLACK, alpha));
+        }
+        let glass = win.flags & win::GLASS != 0;
+        if win.framed() {
+            if glass {
+                c.glass(rect, rad, &self.backdrop, self.w, color::alpha(theme.bg, 180));
+            } else {
+                c.round_rect(rect, rad, theme.bg | color::OPAQUE);
+            }
+            let tb = Rect::new(rect.x, rect.y, rect.w, TITLE_H);
+            if focused {
+                let old = c.clip();
+                c.set_clip(tb.intersect(&old));
+                c.glass(rect, rad, &self.backdrop, self.w, color::alpha(theme.bg, if theme.dark { 200 } else { 185 }));
+                c.set_clip(old);
+            }
+        } else if glass {
+            c.glass(rect, rad, &self.backdrop, self.w, 0);
+        }
+        let cl = win.client();
+        let vis = cl.intersect(r).intersect(&c.clip());
+        if !vis.is_empty() {
+            let px = win.pixels();
+            let blend = glass || !win.framed();
+            let crad = if win.framed() || glass { rad } else { 0 };
+            for y in vis.y..vis.bottom() {
+                let sy = y - cl.y;
+                let so = (sy * win.stride + (vis.x - cl.x)) as usize;
+                let d = (y * c.stride + vis.x) as usize;
+                let src = &px[so..so + vis.w as usize];
+                let from_bottom = cl.bottom() - 1 - y;
+                let from_top = y - cl.y;
+                let corner_dy = if crad > 0 && from_bottom < crad {
+                    Some(crad - from_bottom - 1)
+                } else if crad > 0 && !win.framed() && from_top < crad {
+                    Some(crad - from_top - 1)
+                } else {
+                    None
+                };
+                // Keep what is under the corner pixels to anti-alias them.
+                let mut under = [0u64; 2 * (RADIUS as usize + 4)];
+                if let Some(_) = corner_dy {
+                    for i in 0..crad as usize {
+                        for (j, xx) in [cl.x + i as i32, cl.right() - 1 - i as i32].into_iter().enumerate() {
+                            if xx >= vis.x && xx < vis.right() {
+                                under[i * 2 + j] = c.buf[(y * c.stride + xx) as usize];
+                            }
+                        }
+                    }
+                }
+                let dst = &mut c.buf[d..d + vis.w as usize];
+                if blend { gfx::blend_row(dst, src) } else { dst.copy_from_slice(src) }
+                if let Some(dy) = corner_dy {
+                    for i in 0..crad {
+                        let cov = gfx::Canvas::corner_cov(crad - i - 1, dy, crad);
+                        if cov == 65535 {
+                            continue;
+                        }
+                        for (j, xx) in [cl.x + i, cl.right() - 1 - i].into_iter().enumerate() {
+                            if xx < vis.x || xx >= vis.right() {
+                                continue;
+                            }
+                            let k = (xx - vis.x) as usize;
+                            dst[k] = color::mix(under[i as usize * 2 + j], dst[k], cov);
+                        }
+                    }
+                }
+            }
+        }
+        if win.framed() {
+            let w = self.get(id).unwrap();
+            let hover = match self.hover {
+                Hover::Caption(hid, k) if hid == id => Some(k),
+                _ => None,
+            };
+            let pressed = match self.pressed {
+                Hover::Caption(hid, k) if hid == id => Some(k),
+                _ => None,
+            };
+            let title = w.title.clone();
+            let app = w.app.clone();
+            let flags = w.flags;
+            draw::frame(c, &mut self.fonts, rect, rad, &title, &app, flags, focused, hover, pressed, &theme);
+        } else if glass {
+            c.round_rect_outline(rect, rad, theme.glass_edge);
+        }
+    }
+
     fn compose(&mut self) {
         let damage = core::mem::take(&mut self.damage);
         let (w, h) = (self.w, self.h);
+        let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2).map(|x| x.id).collect();
+        let ids_high: Vec<u32> = self.windows.iter().filter(|x| x.layer() == 2).map(|x| x.id).collect();
+        let items = self.dock_items();
         let theme = self.theme;
         for r in &damage {
             let mut back = core::mem::take(&mut self.back);
             {
                 let mut c = gfx::Canvas::new(&mut back, w, h, w);
                 c.set_clip(*r);
-                // background if no desktop window covers it
-                c.fill_rect(*r, theme.desktop);
-                for win in self.windows.iter() {
-                    if win.minimized || win.rect.intersect(r).is_empty() {
-                        continue;
-                    }
-                    let focused = self.focus == Some(win.id);
-                    if win.framed() {
-                        draw::frame(&mut c, &mut self.fonts, win, focused, &theme);
-                    }
-                    let cl = win.client();
-                    let vis = cl.intersect(r);
-                    if !vis.is_empty() {
-                        let px = win.pixels();
-                        for y in vis.y..vis.bottom() {
-                            let sy = y - cl.y;
-                            let so = (sy * win.stride + (vis.x - cl.x)) as usize;
-                            let d = (y * w + vis.x) as usize;
-                            c.buf[d..d + vis.w as usize].copy_from_slice(&px[so..so + vis.w as usize]);
-                        }
-                    }
+                c.blit(&self.wallpaper, w, h, w, 0, 0);
+                for &id in &ids_low {
+                    self.draw_window(&mut c, id, r);
                 }
-                // Taskbar above normal windows, below popups.
-                let tb = Rect::new(0, h - TASKBAR_H, w, TASKBAR_H);
-                if !tb.intersect(r).is_empty() {
-                    let buttons: Vec<(Rect, String, bool)> = self
-                        .taskbar_windows()
-                        .into_iter()
-                        .map(|(id, br)| {
-                            let wn = self.get(id).unwrap();
-                            (br, wn.title.clone(), self.focus == Some(id) && !wn.minimized)
-                        })
-                        .collect();
+                let dock_area = Rect::new(0, h - TASKBAR_H - 44, w, TASKBAR_H + 44);
+                if !dock_area.intersect(r).is_empty() {
                     let lang = input::LAYOUT.load(Ordering::Relaxed);
-                    draw::taskbar(&mut c, &mut self.fonts, &theme, w, h, self.start_pressed, &buttons, &self.clock, lang, self.lang);
-                    // Re-draw popups that overlap the taskbar.
-                    for win in self.windows.iter().filter(|x| x.layer() == 2 && !x.minimized && !x.rect.intersect(&tb).is_empty()) {
-                        let focused = self.focus == Some(win.id);
-                        if win.framed() {
-                            draw::frame(&mut c, &mut self.fonts, win, focused, &theme);
-                        }
-                        let cl = win.client();
-                        c.blit(win.pixels(), cl.w, cl.h, win.stride, cl.x, cl.y);
-                    }
+                    draw::dock(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &items, self.hover, self.pressed, self.lang);
+                    draw::tray(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &self.clock, lang, self.hover);
+                }
+                for &id in &ids_high {
+                    self.draw_window(&mut c, id, r);
                 }
                 if !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
                     draw::cursor(&mut c, self.cx, self.cy);
@@ -1301,8 +1578,4 @@ impl Wm {
         self.display.flush();
         self.frames += 1;
     }
-}
-
-pub fn frames() -> u64 {
-    WM.lock().as_ref().map(|w| w.frames).unwrap_or(0)
 }

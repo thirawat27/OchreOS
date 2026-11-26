@@ -91,9 +91,19 @@ fn init_main() {
             let _ = proc::wait(pid, Some(60_000));
         }
     }
-    if fs::stat("/sys/apps/desktop").is_ok() {
-        if let Err(e) = proc::spawn("/sys/apps/desktop", &[], 0) {
-            klog!("init: cannot start desktop: {}", abi::err::name(e));
+    wm::wait_ready();
+    // The desktop is restarted if it ever exits or crashes.
+    while fs::stat("/sys/apps/desktop").is_ok() {
+        match proc::spawn("/sys/apps/desktop", &[], 0) {
+            Ok(pid) => {
+                let code = proc::wait(pid, None);
+                klog!("init: desktop exited ({:?}), restarting", code);
+                sched::sleep_ms(500);
+            }
+            Err(e) => {
+                klog!("init: cannot start desktop: {}", abi::err::name(e));
+                break;
+            }
         }
     }
 }

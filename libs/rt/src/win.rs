@@ -6,7 +6,7 @@ use crate::sys::{self, call1, call2, call3, check};
 
 pub struct RawWindow {
     pub id: u32,
-    pub buf: *mut u32,
+    pub buf: *mut u64,
     pub stride: u32,
     pub width: u32,
     pub height: u32,
@@ -16,7 +16,7 @@ pub struct RawWindow {
 pub fn create(title: &str, x: i32, y: i32, w: u32, h: u32, flags: u32) -> Result<RawWindow, isize> {
     let mut a = WinCreate { x, y, w, h, flags, title_ptr: title.as_ptr() as usize, title_len: title.len(), ..Default::default() };
     check(call1(sys::WIN_CREATE, &mut a as *mut WinCreate as usize))?;
-    Ok(RawWindow { id: a.out_id, buf: a.out_buf as *mut u32, stride: a.out_stride, width: w, height: h, cap: a.out_cap })
+    Ok(RawWindow { id: a.out_id, buf: a.out_buf as *mut u64, stride: a.out_stride, width: w, height: h, cap: a.out_cap })
 }
 
 pub fn present(id: u32, r: Rect) {
@@ -69,8 +69,8 @@ pub fn screen_info() -> ScreenInfo {
     s
 }
 
-/// Copy the composed screen into `buf` (width*height pixels, 0x00RRGGBB).
-pub fn screen_capture(buf: &mut [u32]) -> Result<usize, isize> {
+/// Copy the composed screen into `buf` (width*height 64-bit pixels).
+pub fn screen_capture(buf: &mut [u64]) -> Result<usize, isize> {
     check(call2(sys::SCREEN_CAPTURE, buf.as_mut_ptr() as usize, buf.len()))
 }
 

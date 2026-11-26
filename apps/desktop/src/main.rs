@@ -1,0 +1,354 @@
+//! The desktop shell: desktop icons, the launcher (start menu) and power
+//! options. Also applies the saved settings at boot.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use abi::{Event, Rect, ev, key, win};
+use ui::{Icon, Style, TextBox, Window, color, icons, tr};
+
+rt::entry!(main);
+
+/// Built-in apps shown in the launcher, in order.
+const BUILTIN: [&str; 13] = ["files", "terminal", "notepad", "browser", "calc", "settings", "paint", "imageview", "wavplay", "taskmgr", "mines", "snake", "doom"];
+
+#[derive(Clone)]
+struct AppEntry {
+    name: String,
+    path: String,
+    title: String,
+    icon: Icon,
+}
+
+struct DeskIcon {
+    entry: AppEntry,
+    rect: Rect,
+}
+
+struct Launcher {
+    win: Option<Window>,
+    search: TextBox,
+    hover: Option<usize>,
+    power_hover: bool,
+    power_menu: ui::Menu,
+    filtered: Vec<usize>,
+}
+
+const LW: i32 = 640;
+const LH: i32 = 560;
+
+fn scan_apps() -> Vec<AppEntry> {
+    let lang = ui::lang();
+    let mut v = Vec::new();
+    for n in BUILTIN {
+        let p = alloc::format!("/sys/apps/{}", n);
+        if rt::fs::exists(&p) {
+            v.push(AppEntry { name: n.to_string(), path: p, title: icons::app_name(n, lang).to_string(), icon: icons::for_app(n) });
+        }
+    }
+    // Installed apps (SDK) in /home/apps
+    for d in rt::fs::read_dir("/home/apps").unwrap_or_default() {
+        if d.is_dir != 0 {
+            continue;
+        }
+        let n = d.name().to_string();
+        v.push(AppEntry { path: alloc::format!("/home/apps/{}", n), title: n.clone(), icon: Icon::App, name: n });
+    }
+    v
+}
+
+fn apply_settings() {
+    let Ok(s) = rt::fs::read_to_string("/home/settings.ini") else { return };
+    for line in s.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v: i64 = v.trim().parse().unwrap_or(0);
+        let key = match k.trim() {
+            "language" => abi::config::LANGUAGE,
+            "theme" => abi::config::THEME,
+            "timezone" => abi::config::TZ_OFFSET,
+            "wallpaper" => abi::config::WALLPAPER,
+            "resolution" => abi::config::RESOLUTION,
+            "volume" => abi::config::VOLUME,
+            "mouse_speed" => abi::config::MOUSE_SPEED,
+            "effects" => abi::config::EFFECTS,
+            _ => continue,
+        };
+        let _ = rt::config_set(key, v);
+    }
+}
+
+fn launch(e: &AppEntry) {
+    if let Err(err) = rt::proc::spawn(&e.path, &[]) {
+        ui::dialog::error(&tr("Cannot start app"), &alloc::format!("{}: {}", e.title, abi::err::name(err)));
+    }
+}
+
+fn main() -> i32 {
+    apply_settings();
+    let mut desk = Window::with_flags("Desktop", 0, 0, 0, 0, win::DESKTOP | win::BORDERLESS);
+    let mut apps = scan_apps();
+    let mut icons_on_desk = build_desktop_icons(&apps);
+    let mut selected: Option<usize> = None;
+    let mut launcher = Launcher { win: None, search: TextBox::new(24, 24, LW - 48, 38), hover: None, power_hover: false, power_menu: ui::Menu::new(&[]), filtered: Vec::new() };
+    let mut last_apps_sig = apps_signature();
+    rt::win::timer_set(1, 2000);
+    draw_desktop(&mut desk, &icons_on_desk, selected);
+    desk.present_all();
+    rt::println!("desktop: ready");
+
+    loop {
+        let Some(e) = rt::win::event_wait(None) else { continue };
+        let lid = launcher.win.as_ref().map(|w| w.id());
+        if e.kind == ev::TIMER {
+            let sig = apps_signature();
+            if sig != last_apps_sig {
+                last_apps_sig = sig;
+                apps = scan_apps();
+                icons_on_desk = build_desktop_icons(&apps);
+                draw_desktop(&mut desk, &icons_on_desk, selected);
+                desk.present_all();
+                if launcher.win.is_some() {
+                    render_launcher(&mut launcher, &apps);
+                }
+            }
+            continue;
+        }
+        if e.kind == ev::SETTINGS_CHANGED {
+            desk.track(&e);
+            apps = scan_apps();
+            icons_on_desk = build_desktop_icons(&apps);
+            draw_desktop(&mut desk, &icons_on_desk, selected);
+            desk.present_all();
+            if launcher.win.is_some() {
+                launcher.win = None;
+            }
+            continue;
+        }
+        if e.kind == ev::START_MENU {
+            if launcher.win.is_some() {
+                launcher.win = None;
+            } else {
+                open_launcher(&mut launcher, &apps);
+            }
+            continue;
+        }
+        if e.kind == ev::APP_CRASH {
+            continue;
+        }
+        if Some(e.window) == lid && lid.is_some() {
+            if !launcher_event(&mut launcher, &apps, &e) {
+                launcher.win = None;
+            }
+            continue;
+        }
+        if e.window == desk.id() {
+            desk.track(&e);
+            match e.kind {
+                ev::MOUSE_DOWN => {
+                    let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));
+                    if desk.is_double_click(&e) {
+                        if let Some(i) = hit {
+                            launch(&icons_on_desk[i].entry);
+                        }
+                    }
+                    if hit != selected {
+                        selected = hit;
+                        draw_desktop(&mut desk, &icons_on_desk, selected);
+                        desk.present_all();
+                    }
+                }
+                ev::KEY_DOWN if e.code == key::ENTER => {
+                    if let Some(i) = selected {
+                        launch(&icons_on_desk[i].entry);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn apps_signature() -> u64 {
+    let mut h = 0u64;
+    for d in rt::fs::read_dir("/home/apps").unwrap_or_default() {
+        for b in d.name().bytes() {
+            h = h.wrapping_mul(31).wrapping_add(b as u64);
+        }
+        h = h.wrapping_add(d.size);
+    }
+    h
+}
+
+fn build_desktop_icons(apps: &[AppEntry]) -> Vec<DeskIcon> {
+    let wanted = ["files", "terminal", "browser", "notepad", "settings"];
+    let mut v = Vec::new();
+    let mut y = 18;
+    for w in wanted {
+        if let Some(a) = apps.iter().find(|a| a.name == w) {
+            v.push(DeskIcon { entry: a.clone(), rect: Rect::new(14, y, 84, 84) });
+            y += 92;
+        }
+    }
+    v
+}
+
+fn draw_desktop(desk: &mut Window, icons_v: &[DeskIcon], selected: Option<usize>) {
+    let t = desk.theme;
+    let mut c = desk.canvas();
+    c.clear(0);
+    for (i, d) in icons_v.iter().enumerate() {
+        let r = d.rect;
+        if selected == Some(i) {
+            c.round_rect(r, 8, color::alpha(color::WHITE, 70));
+            c.round_rect_outline(r, 8, color::alpha(color::WHITE, 140));
+        }
+        icons::draw(&mut c, d.entry.icon, r.x + 20, r.y + 8, 44);
+        let tw = ui::measure(&d.entry.title);
+        let tx = r.x + (r.w - tw) / 2;
+        // text with a soft shadow for legibility on any wallpaper
+        ui::text(&mut c, tx + 1, r.y + 58, &d.entry.title, color::alpha(color::BLACK, 160));
+        ui::text(&mut c, tx, r.y + 57, &d.entry.title, color::WHITE);
+    }
+    let _ = t;
+}
+
+// ---- launcher -------------------------------------------------------------------------
+
+fn grid_rect(i: usize) -> Rect {
+    let cols = 6;
+    let cw = (LW - 48) / cols;
+    Rect::new(24 + (i as i32 % cols) * cw, 110 + (i as i32 / cols) * 96, cw, 90)
+}
+
+fn power_rect() -> Rect {
+    Rect::new(LW - 64, LH - 56, 40, 40)
+}
+
+fn open_launcher(l: &mut Launcher, apps: &[AppEntry]) {
+    let s = rt::win::screen_info();
+    let x = (s.width as i32 - LW) / 2;
+    let y = s.height as i32 - abi::win::TASKBAR_H - LH - 8;
+    let w = Window::with_flags(&tr("Start"), x, y, LW, LH, win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR | win::GLASS);
+    l.win = Some(w);
+    l.search = TextBox::new(24, 24, LW - 48, 38).with_placeholder(&tr("Type to search apps"));
+    l.search.focused = true;
+    l.hover = None;
+    l.power_menu = ui::Menu::new(&[&tr("Restart"), &tr("Shut down")]);
+    render_launcher(l, apps);
+}
+
+fn filter(l: &mut Launcher, apps: &[AppEntry]) {
+    let q = l.search.text().to_lowercase();
+    l.filtered = (0..apps.len()).filter(|&i| q.is_empty() || apps[i].title.to_lowercase().contains(&q) || apps[i].name.contains(&q)).collect();
+}
+
+fn render_launcher(l: &mut Launcher, apps: &[AppEntry]) {
+    filter(l, apps);
+    let Some(w) = l.win.as_mut() else { return };
+    let t = w.theme;
+    let mut c = w.canvas();
+    // translucent tint over the frosted backdrop
+    c.clear(color::alpha(t.bg, if t.dark { 150 } else { 120 }));
+    l.search.draw(&mut c, &t);
+    icons::draw(&mut c, Icon::Search, LW - 60, 32, 22);
+    ui::text_styled(&mut c, 28, 78, &tr("Apps"), 13.0, Style::Bold, t.text);
+    for (k, &i) in l.filtered.iter().enumerate() {
+        let r = grid_rect(k);
+        if r.bottom() > LH - 70 {
+            break;
+        }
+        if l.hover == Some(k) {
+            c.round_rect(r, 8, color::alpha(color::WHITE, if t.dark { 30 } else { 120 }));
+        }
+        let a = &apps[i];
+        icons::draw(&mut c, a.icon, r.x + (r.w - 44) / 2, r.y + 8, 44);
+        let title = &a.title;
+        let tw = ui::measure(title).min(r.w - 4);
+        let old = c.clip();
+        c.set_clip(Rect::new(r.x + 2, r.y, r.w - 4, r.h).intersect(&old));
+        ui::text(&mut c, r.x + (r.w - tw) / 2, r.y + 60, title, t.text);
+        c.set_clip(old);
+    }
+    if l.filtered.is_empty() {
+        ui::text(&mut c, 28, 120, &tr("No apps match your search"), t.text2);
+    }
+    // footer
+    c.fill_rect(Rect::new(0, LH - 72, LW, 72), color::alpha(t.surface, if t.dark { 40 } else { 90 }));
+    c.hline(0, LH - 72, LW, t.border);
+    icons::logo(&mut c, 24, LH - 56, 40);
+    ui::text_styled(&mut c, 74, LH - 54, "Ochre", 14.0, Style::Bold, t.text);
+    let info = rt::sysinfo();
+    let sub = alloc::format!("{} · {} CPU · {} MB", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20);
+    ui::text_styled(&mut c, 74, LH - 34, &sub, 11.0, Style::Regular, t.text2);
+    let pr = power_rect();
+    if l.power_hover {
+        c.round_rect(pr, 8, color::alpha(color::WHITE, if t.dark { 30 } else { 140 }));
+    }
+    icons::draw(&mut c, Icon::Power, pr.x + 8, pr.y + 8, 24);
+    l.power_menu.draw(&mut c, &t);
+    w.invalidate_all();
+    w.present();
+}
+
+/// Returns false to close the launcher.
+fn launcher_event(l: &mut Launcher, apps: &[AppEntry], e: &Event) -> bool {
+    if e.kind == ev::CLOSE {
+        return false;
+    }
+    let (consumed, choice) = l.power_menu.event(e);
+    if let Some(i) = choice {
+        if i == 0 {
+            rt::reboot();
+        } else {
+            rt::shutdown();
+        }
+    }
+    if consumed {
+        render_launcher(l, apps);
+        return true;
+    }
+    if l.search.event(e) {
+        l.hover = None;
+        render_launcher(l, apps);
+        return true;
+    }
+    match e.kind {
+        ev::MOUSE_MOVE => {
+            let h = (0..l.filtered.len()).find(|&k| grid_rect(k).contains(e.x, e.y));
+            let ph = power_rect().contains(e.x, e.y);
+            if h != l.hover || ph != l.power_hover {
+                l.hover = h;
+                l.power_hover = ph;
+                render_launcher(l, apps);
+            }
+        }
+        ev::MOUSE_DOWN => {
+            if power_rect().contains(e.x, e.y) {
+                l.power_menu.open_at(power_rect().x - 120, power_rect().y - 80, LW, LH);
+                render_launcher(l, apps);
+                return true;
+            }
+            if let Some(k) = (0..l.filtered.len()).find(|&k| grid_rect(k).contains(e.x, e.y)) {
+                launch(&apps[l.filtered[k]]);
+                return false;
+            }
+        }
+        ev::KEY_DOWN => {
+            if e.code == key::ESCAPE {
+                return false;
+            }
+            if e.code == key::ENTER {
+                if let Some(&i) = l.filtered.first() {
+                    launch(&apps[i]);
+                    return false;
+                }
+            }
+        }
+        _ => {}
+    }
+    true
+}

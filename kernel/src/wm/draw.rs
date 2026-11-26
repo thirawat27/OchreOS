@@ -1,254 +1,281 @@
-//! Drawing of window frames, the taskbar and the mouse cursor (Win95 style).
+//! Drawing of window frames, the floating dock, the tray and the cursor in
+//! the Ochre glass style.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::Window;
-use abi::win::{BORDER, TASKBAR_H, TITLE_H};
+use super::{DockItem, Hover};
+use abi::win::{BORDER, TITLE_H};
 use abi::{Rect, win};
-use gfx::{Canvas, Theme};
+use gfx::icons::{self, Icon};
+use gfx::{Canvas, Px, Theme, color};
 use text::{FontSet, Style};
 
-const BTN_W: i32 = 16;
-const BTN_H: i32 = 14;
+const CAP_W: i32 = 46;
 
-pub fn close_button(r: Rect) -> Rect {
-    Rect::new(r.right() - BORDER - BTN_W - 2, r.y + BORDER + 2, BTN_W, BTN_H)
+/// Caption buttons: [close, maximize, minimize] (None when not shown).
+pub fn caption_buttons(r: Rect, flags: u32) -> [Option<Rect>; 3] {
+    let close = Rect::new(r.right() - CAP_W - BORDER, r.y + BORDER, CAP_W, TITLE_H - BORDER);
+    let max = if flags & win::RESIZABLE != 0 { Some(close.offset(-CAP_W, 0)) } else { None };
+    let min_x = if max.is_some() { close.x - 2 * CAP_W } else { close.x - CAP_W };
+    let min = if flags & win::DIALOG == 0 { Some(Rect::new(min_x, close.y, CAP_W, close.h)) } else { None };
+    [Some(close), max, min]
 }
 
-pub fn max_button(r: Rect) -> Rect {
-    Rect::new(r.right() - BORDER - 2 * BTN_W - 4, r.y + BORDER + 2, BTN_W, BTN_H)
-}
-
-pub fn min_button(r: Rect, flags: u32) -> Rect {
-    let n = if flags & win::RESIZABLE != 0 { 3 } else { 2 };
-    Rect::new(r.right() - BORDER - n * BTN_W - 4, r.y + BORDER + 2, BTN_W, BTN_H)
-}
-
-fn caption_glyph(c: &mut Canvas, b: Rect, kind: u8, color: u32) {
-    let cx = b.x + 4;
-    let cy = b.y + 3;
-    match kind {
-        0 => {
-            // close: X
-            for i in 0..7 {
-                c.hline(cx + i, cy + i, 2, color);
-                c.hline(cx + 6 - i, cy + i, 2, color);
+/// Window frame: title text, app icon, caption buttons, outline.
+#[allow(clippy::too_many_arguments)]
+pub fn frame(c: &mut Canvas, fonts: &mut FontSet, r: Rect, rad: i32, title: &str, app: &str, flags: u32, focused: bool, hover: Option<u8>, pressed: Option<u8>, t: &Theme) {
+    let fg = if focused { t.text } else { t.text2 };
+    icons::draw(c, icons::for_app(app), r.x + 12, r.y + 8, 16);
+    let btns = caption_buttons(r, flags);
+    let right = btns.iter().flatten().map(|b| b.x).min().unwrap_or(r.right());
+    let old = c.clip();
+    c.set_clip(Rect::new(r.x + 36, r.y, right - r.x - 44, TITLE_H).intersect(&old));
+    let lh = fonts.line_height(12.0);
+    fonts.draw(c, r.x + 38, r.y + (TITLE_H - lh) / 2, title, 12.0, Style::Regular, fg);
+    c.set_clip(old);
+    for (k, b) in btns.iter().enumerate() {
+        let Some(b) = b else { continue };
+        let is_hover = hover == Some(k as u8);
+        let is_pressed = pressed == Some(k as u8);
+        let mut glyph = fg;
+        if is_hover || is_pressed {
+            let bg = if k == 0 {
+                glyph = color::WHITE;
+                if is_pressed { color::darken(t.danger, 8000) } else { t.danger }
+            } else if is_pressed {
+                t.surface_pressed
+            } else {
+                t.surface_hover
+            };
+            // Close button follows the window's top-right corner radius.
+            if k == 0 {
+                let old = c.clip();
+                c.set_clip(b.intersect(&old));
+                c.round_rect(Rect::new(b.x - 20, b.y, b.w + 20, b.h + 20), rad.max(1) - 1, bg);
+                c.set_clip(old);
+            } else {
+                c.fill_rect(*b, bg);
             }
         }
-        1 => {
-            // minimize: underscore
-            c.fill_rect(Rect::new(cx, cy + 6, 6, 2), color);
-        }
-        2 => {
-            // maximize: box
-            c.rect(Rect::new(cx - 1, cy - 1, 9, 8), color);
-            c.hline(cx - 1, cy, 9, color);
-        }
-        _ => {}
+        let kind = match k {
+            0 => 0,
+            1 => 2,
+            _ => 1,
+        };
+        icons::caption(c, kind, b.x + b.w / 2, b.y + b.h / 2, glyph);
+    }
+    // outline + inner top highlight
+    c.round_rect_outline(r, rad, if t.dark { color::alpha(color::WHITE, 30) } else { color::alpha(color::BLACK, 40) });
+    if rad > 0 && focused {
+        c.hline(r.x + rad, r.y + 1, r.w - 2 * rad, t.glass_edge);
     }
 }
 
-fn small_button(c: &mut Canvas, b: Rect, t: &Theme, kind: u8) {
-    c.fill_rect(b, t.face);
-    c.bevel_raised(b, t);
-    caption_glyph(c, b, kind, t.text);
+pub fn accent_button(c: &mut Canvas, fonts: &mut FontSet, r: Rect, label: &str, hover: bool, pressed: bool, t: &Theme) {
+    let bg = if pressed { t.accent_pressed } else if hover { t.accent_hover } else { t.accent };
+    c.round_rect(r, 6, bg);
+    c.round_rect_outline(r, 6, color::alpha(color::WHITE, 40));
+    let tw = fonts.measure(label, 13.0, Style::Bold);
+    let lh = fonts.line_height(13.0);
+    fonts.draw(c, r.x + (r.w - tw) / 2, r.y + (r.h - lh) / 2, label, 13.0, Style::Bold, t.on_accent);
 }
 
-/// Draw the frame (border + title bar) of a window.
-pub fn frame(c: &mut Canvas, fonts: &mut FontSet, w: &Window, focused: bool, t: &Theme) {
-    let r = w.rect;
-    c.fill_rect(Rect::new(r.x, r.y, r.w, BORDER + TITLE_H), t.face);
-    c.fill_rect(Rect::new(r.x, r.y, BORDER, r.h), t.face);
-    c.fill_rect(Rect::new(r.right() - BORDER, r.y, BORDER, r.h), t.face);
-    c.fill_rect(Rect::new(r.x, r.bottom() - BORDER, r.w, BORDER), t.face);
-    c.bevel_raised(r, t);
-    let tb = Rect::new(r.x + BORDER - 1, r.y + BORDER - 1, r.w - 2 * BORDER + 2, TITLE_H - 1);
-    let (a, b) = if focused { t.active_title } else { t.inactive_title };
-    c.gradient_h(tb, a, b);
-    // App icon: a small window glyph
-    let ix = tb.x + 3;
-    let iy = tb.y + 2;
-    c.fill_rect(Rect::new(ix, iy, 14, 12), 0xffffff);
-    c.rect(Rect::new(ix, iy, 14, 12), 0x000000);
-    c.fill_rect(Rect::new(ix + 1, iy + 1, 12, 3), t.active_title.0);
-    // Title text (clipped before the buttons)
-    let old = c.clip();
-    let text_clip = Rect::new(tb.x + 20, tb.y, min_button(r, w.flags).x - tb.x - 24, tb.h).intersect(&old);
-    c.set_clip(text_clip);
-    let fg = if focused { t.title_text } else { gfx::color::mix(t.title_text, b, 80) };
-    fonts.draw(c, tb.x + 21, tb.y - 1, &w.title, 12.0, Style::Bold, fg);
-    c.set_clip(old);
-    small_button(c, close_button(r), t, 0);
-    if w.flags & win::RESIZABLE != 0 {
-        small_button(c, max_button(r), t, 2);
+// ---- dock -------------------------------------------------------------------------------
+
+pub const DOCK_H: i32 = 54;
+const CELL: i32 = 46;
+const GAP: i32 = 4;
+
+pub struct DockLayout {
+    pub bar: Rect,
+    pub launcher: Rect,
+    pub items: Vec<Rect>,
+}
+
+pub fn dock_layout(w: i32, h: i32, n: usize) -> DockLayout {
+    let n = n as i32;
+    let width = 8 + CELL + 14 + n * CELL + (n - 1).max(0) * GAP + 8;
+    let x = (w - width) / 2;
+    let y = h - DOCK_H - 7;
+    let launcher = Rect::new(x + 8, y + 4, CELL, CELL);
+    let mut items = Vec::new();
+    let mut ix = launcher.right() + 14;
+    for _ in 0..n {
+        items.push(Rect::new(ix, y + 4, CELL, CELL));
+        ix += CELL + GAP;
     }
-    if w.flags & win::DIALOG == 0 {
-        small_button(c, min_button(r, w.flags), t, 1);
-    }
-    // Resize grip
-    if w.flags & win::RESIZABLE != 0 {
-        let gx = r.right() - BORDER - 1;
-        let gy = r.bottom() - BORDER - 1;
-        for i in 0..3 {
-            let o = 3 + i * 4;
-            c.line(gx - o, gy, gx, gy - o, t.highlight, 1);
-            c.line(gx - o + 1, gy, gx, gy - o + 1, t.shadow, 1);
-        }
-    }
-}
-
-pub fn button(c: &mut Canvas, fonts: &mut FontSet, r: Rect, label: &str, pressed: bool, default: bool, t: &Theme) {
-    c.fill_rect(r, t.face);
-    let inner = if default {
-        c.rect(r, t.dark);
-        Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2)
-    } else {
-        r
-    };
-    if pressed { c.bevel_sunken(inner, t) } else { c.bevel_raised(inner, t) }
-    let tw = fonts.measure(label, 12.0, Style::Regular);
-    let lh = fonts.line_height(12.0);
-    let off = pressed as i32;
-    fonts.draw(c, r.x + (r.w - tw) / 2 + off, r.y + (r.h - lh) / 2 + off, label, 12.0, Style::Regular, t.text);
-}
-
-pub fn error_icon(c: &mut Canvas, x: i32, y: i32) {
-    c.ellipse(Rect::new(x, y, 32, 32), 0xff0000, true);
-    c.ellipse(Rect::new(x, y, 32, 32), 0x800000, false);
-    for i in 0..14 {
-        c.fill_rect(Rect::new(x + 9 + i, y + 8 + i, 3, 2), 0xffffff);
-        c.fill_rect(Rect::new(x + 20 - i, y + 8 + i, 3, 2), 0xffffff);
-    }
-}
-
-pub fn start_button(h: i32) -> Rect {
-    Rect::new(2, h - TASKBAR_H + 4, 74, TASKBAR_H - 7)
-}
-
-fn tray_rect(w: i32, h: i32) -> Rect {
-    Rect::new(w - 104, h - TASKBAR_H + 4, 102, TASKBAR_H - 7)
-}
-
-pub fn lang_rect(w: i32, h: i32) -> Rect {
-    let t = tray_rect(w, h);
-    Rect::new(t.x + 4, t.y + 3, 26, t.h - 6)
-}
-
-pub fn taskbar_layout(w: i32, h: i32, n: usize) -> Vec<Rect> {
-    let x0 = 82;
-    let avail = w - x0 - 110;
-    if n == 0 {
-        return Vec::new();
-    }
-    let bw = (avail / n as i32).min(160).max(40);
-    (0..n as i32).map(|i| Rect::new(x0 + i * (bw + 3), h - TASKBAR_H + 4, bw, TASKBAR_H - 7)).collect()
-}
-
-fn logo(c: &mut Canvas, x: i32, y: i32) {
-    // Four-colour "Ochre" flag
-    let cols = [0xcc7722, 0x2a8a3a, 0x2050c0, 0xe0b020];
-    for (i, col) in cols.iter().enumerate() {
-        let dx = (i as i32 % 2) * 8;
-        let dy = (i as i32 / 2) * 7;
-        c.fill_rect(Rect::new(x + dx, y + dy, 7, 6), *col);
-    }
+    DockLayout { bar: Rect::new(x, y, width, DOCK_H), launcher, items }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn taskbar(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, start_pressed: bool, buttons: &[(Rect, String, bool)], clock: &str, layout: u32, ui_lang: u32) {
-    let bar = Rect::new(0, h - TASKBAR_H, w, TASKBAR_H);
-    c.fill_rect(bar, t.face);
-    c.hline(0, bar.y, w, t.light);
-    c.hline(0, bar.y + 1, w, t.highlight);
-    // Start button
-    let sb = start_button(h);
-    if start_pressed { c.bevel_sunken(sb, t) } else { c.bevel_raised(sb, t) }
-    let off = start_pressed as i32;
-    logo(c, sb.x + 6 + off, sb.y + 5 + off);
-    let label = if ui_lang == 1 { "เริ่ม" } else { "Start" };
-    fonts.draw(c, sb.x + 26 + off, sb.y + 2 + off, label, 12.0, Style::Bold, t.text);
-    // Window buttons
-    for (r, title, active) in buttons {
-        if *active {
-            c.fill_rect(*r, t.light);
-            c.dither(*r, t.highlight);
-            c.bevel_sunken(*r, t);
-        } else {
-            c.fill_rect(*r, t.face);
-            c.bevel_raised(*r, t);
+pub fn dock(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, backdrop: &[Px], items: &[DockItem], hover: Hover, pressed: Hover, lang: u32) {
+    let l = dock_layout(w, h, items.len());
+    c.shadow(l.bar, 16, 18, 6, color::alpha(color::BLACK, if t.dark { 150 } else { 60 }));
+    c.glass_panel(l.bar, 16, backdrop, w, t);
+    let cell = |c: &mut Canvas, r: Rect, idx: usize| {
+        if hover == Hover::Dock(idx) || pressed == Hover::Dock(idx) {
+            let a = if pressed == Hover::Dock(idx) { 60 } else { 40 };
+            c.round_rect(r, 10, if t.dark { color::alpha(color::WHITE, a / 2) } else { color::alpha(color::WHITE, a * 3) });
+            c.round_rect_outline(r, 10, t.glass_edge);
         }
-        let old = c.clip();
-        c.set_clip(Rect::new(r.x + 4, r.y, r.w - 8, r.h).intersect(&old));
-        let mut ic = Rect::new(r.x + 5, r.y + 6, 12, 10);
-        if *active {
-            ic = ic.offset(1, 1);
+    };
+    cell(c, l.launcher, 0);
+    let press_off = |idx| if pressed == Hover::Dock(idx) { 1 } else { 0 };
+    icons::logo(c, l.launcher.x + 7, l.launcher.y + 7 + press_off(0), 32);
+    // separator
+    let sx = l.launcher.right() + 7;
+    c.vline(sx, l.bar.y + 14, DOCK_H - 28, t.border_strong);
+    for (i, it) in items.iter().enumerate() {
+        let r = it.rect;
+        cell(c, r, i + 1);
+        icons::draw(c, icons::for_app(&it.app), r.x + 8, r.y + 6 + press_off(i + 1), 30);
+        if it.running {
+            let (pw, col) = if it.focused { (16, t.accent) } else { (6, t.text2) };
+            c.round_rect(Rect::new(r.x + (r.w - pw) / 2, r.bottom() - 4, pw, 3), 1, col);
         }
-        c.fill_rect(ic, 0xffffff);
-        c.rect(ic, 0x000000);
-        c.fill_rect(Rect::new(ic.x + 1, ic.y + 1, 10, 2), t.active_title.0);
-        let style = if *active { Style::Bold } else { Style::Regular };
-        fonts.draw(c, r.x + 21 + *active as i32, r.y + 2 + *active as i32, title, 12.0, style, t.text);
-        c.set_clip(old);
     }
-    // Tray: language indicator + clock
-    let tr = tray_rect(w, h);
-    c.bevel_thin(tr, t, true);
-    let lr = lang_rect(w, h);
-    c.fill_rect(lr, if layout == 1 { 0x1f4e9a } else { 0x404040 });
-    let ls = if layout == 1 { "TH" } else { "EN" };
-    let lw = fonts.measure(ls, 11.0, Style::Bold);
-    fonts.draw(c, lr.x + (lr.w - lw) / 2, lr.y, ls, 11.0, Style::Bold, 0xffffff);
-    let cw = fonts.measure(clock, 12.0, Style::Regular);
-    fonts.draw(c, tr.right() - cw - 10, tr.y + 2, clock, 12.0, Style::Regular, t.text);
+    // tooltip
+    if let Hover::Dock(i) = hover {
+        let (r, name) = if i == 0 { (l.launcher, icons::app_name("launcher", lang)) } else if let Some(it) = items.get(i - 1) { (it.rect, icons::app_name(&it.app, lang)) } else { return };
+        let tw = fonts.measure(name, 12.0, Style::Regular) + 20;
+        let tr = Rect::new(r.x + r.w / 2 - tw / 2, l.bar.y - 36, tw, 28);
+        c.shadow(tr, 8, 10, 3, color::alpha(color::BLACK, 60));
+        c.glass_panel(tr, 8, backdrop, w, t);
+        let lh = fonts.line_height(12.0);
+        fonts.draw(c, tr.x + 10, tr.y + (tr.h - lh) / 2, name, 12.0, Style::Regular, t.text);
+    }
 }
 
-/// Classic arrow cursor, 12x19 (1 = black, 2 = white).
-const ARROW: [&str; 19] = [
-    "1           ",
-    "11          ",
-    "121         ",
-    "1221        ",
-    "12221       ",
-    "122221      ",
-    "1222221     ",
-    "12222221    ",
-    "122222221   ",
-    "1222222221  ",
-    "12222222221 ",
-    "122222211111",
-    "12212221    ",
-    "121 12221   ",
-    "11  12221   ",
-    "1    12221  ",
-    "     12221  ",
-    "      1221  ",
-    "       11   ",
+// ---- tray --------------------------------------------------------------------------------
+
+pub fn tray_layout(w: i32, h: i32) -> [Rect; 4] {
+    let bar = tray_bar(w, h);
+    let y = bar.y + 7;
+    let lang = Rect::new(bar.x + 8, y, 40, 40);
+    let net = Rect::new(lang.right() + 2, y, 36, 40);
+    let vol = Rect::new(net.right() + 2, y, 36, 40);
+    let clock = Rect::new(vol.right() + 4, y, bar.right() - vol.right() - 12, 40);
+    [lang, net, vol, clock]
+}
+
+fn tray_bar(w: i32, h: i32) -> Rect {
+    let width = 230;
+    Rect::new(w - width - 10, h - DOCK_H - 7, width, DOCK_H)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn tray(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, backdrop: &[Px], clock: &str, layout: u32, hover: Hover) {
+    let bar = tray_bar(w, h);
+    c.shadow(bar, 16, 18, 6, color::alpha(color::BLACK, if t.dark { 150 } else { 60 }));
+    c.glass_panel(bar, 16, backdrop, w, t);
+    let items = tray_layout(w, h);
+    for (i, r) in items.iter().enumerate() {
+        if hover == Hover::Tray(i as u8) {
+            c.round_rect(*r, 8, if t.dark { color::alpha(color::WHITE, 20) } else { color::alpha(color::WHITE, 120) });
+        }
+    }
+    // language pill
+    let pill = Rect::new(items[0].x + 4, items[0].y + 10, 32, 20);
+    let thai = layout == 1;
+    c.round_rect(pill, 10, if thai { t.accent } else { color::alpha(t.text, 40) });
+    let ls = if thai { "TH" } else { "EN" };
+    let lw = fonts.measure(ls, 11.0, Style::Bold);
+    fonts.draw(c, pill.x + (pill.w - lw) / 2, pill.y + 1, ls, 11.0, Style::Bold, if thai { t.on_accent } else { t.text });
+    // network + volume glyphs (simple line icons tinted with the text colour)
+    let g = t.text;
+    let n = items[1];
+    for (k, hh) in [5, 9, 13, 17].iter().enumerate() {
+        c.round_rect(Rect::new(n.x + 8 + k as i32 * 5, n.y + 29 - hh, 3, *hh), 1, g);
+    }
+    let v = items[2];
+    c.round_rect(Rect::new(v.x + 8, v.y + 16, 5, 8), 1, g);
+    c.line(v.x + 13, v.y + 16, v.x + 18, v.y + 11, g, 1);
+    c.line(v.x + 13, v.y + 24, v.x + 18, v.y + 29, g, 1);
+    c.vline(v.x + 18, v.y + 11, 19, g);
+    c.line(v.x + 22, v.y + 15, v.x + 24, v.y + 20, g, 1);
+    c.line(v.x + 24, v.y + 20, v.x + 22, v.y + 25, g, 1);
+    // clock: time over date
+    let (time, date) = clock.split_once('|').unwrap_or((clock, ""));
+    let cr = items[3];
+    let tw = fonts.measure(time, 13.0, Style::Bold);
+    let dw = fonts.measure(date, 10.5, Style::Regular);
+    fonts.draw(c, cr.right() - tw - 6, cr.y - 1, time, 13.0, Style::Bold, t.text);
+    fonts.draw(c, cr.right() - dw - 6, cr.y + 19, date, 10.5, Style::Regular, t.text2);
+}
+
+// ---- cursor ------------------------------------------------------------------------------
+
+/// Arrow cursor, 13x20: 1 = outline, 2 = fill.
+const ARROW: [&str; 20] = [
+    "1            ",
+    "11           ",
+    "121          ",
+    "1221         ",
+    "12221        ",
+    "122221       ",
+    "1222221      ",
+    "12222221     ",
+    "122222221    ",
+    "1222222221   ",
+    "12222222221  ",
+    "122222222221 ",
+    "1222222111111",
+    "1222122221   ",
+    "122112221    ",
+    "1211 12221   ",
+    "11   12221   ",
+    "1     12221  ",
+    "       1221  ",
+    "        11   ",
 ];
 
 pub fn cursor(c: &mut Canvas, x: i32, y: i32) {
+    // soft shadow
+    for (dy, row) in ARROW.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            if ch != b' ' {
+                c.put(x + dx as i32 + 1, y + dy as i32 + 2, color::alpha(color::BLACK, 60));
+            }
+        }
+    }
     for (dy, row) in ARROW.iter().enumerate() {
         for (dx, ch) in row.bytes().enumerate() {
             match ch {
-                b'1' => c.put(x + dx as i32, y + dy as i32, 0x000000),
-                b'2' => c.put(x + dx as i32, y + dy as i32, 0xffffff),
+                b'1' => c.set(x + dx as i32, y + dy as i32, color::hex(0x1a1a1a)),
+                b'2' => c.set(x + dx as i32, y + dy as i32, color::WHITE),
                 _ => {}
             }
         }
     }
 }
 
-/// 32x32 ARGB cursor image for hardware cursors.
+/// 32x32 ARGB8 cursor for hardware cursors.
 pub fn cursor_image() -> Vec<u32> {
     let mut v = alloc::vec![0u32; 32 * 32];
     for (dy, row) in ARROW.iter().enumerate() {
         for (dx, ch) in row.bytes().enumerate() {
-            v[dy * 32 + dx] = match ch {
-                b'1' => 0xff000000,
-                b'2' => 0xffffffff,
-                _ => 0,
-            };
+            if ch != b' ' {
+                let i = (dy + 2) * 32 + dx + 1;
+                if v[i] == 0 {
+                    v[i] = 0x3c000000;
+                }
+            }
+        }
+    }
+    for (dy, row) in ARROW.iter().enumerate() {
+        for (dx, ch) in row.bytes().enumerate() {
+            let i = dy * 32 + dx;
+            match ch {
+                b'1' => v[i] = 0xff1a1a1a,
+                b'2' => v[i] = 0xffffffff,
+                _ => {}
+            }
         }
     }
     v
+}
+
+#[allow(dead_code)]
+pub fn icon_for(app: &str) -> Icon {
+    icons::for_app(app)
 }
