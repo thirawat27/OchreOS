@@ -97,7 +97,14 @@ impl Ext4Inode {
 impl Inode for Ext4Inode {
     fn stat(&self) -> Stat {
         match self.vol.op(|fs| fs.meta(self.node)) {
-            Ok(m) => Stat { size: m.size, mtime: m.mtime.max(0) as u64, is_dir: m.is_dir as u8, read_only: m.read_only as u8, ..Default::default() },
+            Ok(m) => Stat {
+                size: m.size,
+                mtime: m.mtime.max(0) as u64,
+                is_dir: m.is_dir as u8,
+                read_only: m.read_only as u8,
+                is_link: (m.kind == ext4::FileKind::Symlink) as u8,
+                ..Default::default()
+            },
             Err(_) => Stat::default(),
         }
     }
@@ -136,6 +143,14 @@ impl Inode for Ext4Inode {
     fn create(&self, name: &str, dir: bool) -> FsResult<Arc<dyn Inode>> {
         self.dirty();
         let n = self.vol.op(|fs| fs.create(self.node, name, dir)).map_err(map_err)?;
+        Ok(self.child(n))
+    }
+    fn readlink(&self) -> FsResult<String> {
+        self.vol.op(|fs| fs.read_link(self.node)).map_err(map_err)
+    }
+    fn symlink(&self, name: &str, target: &str) -> FsResult<Arc<dyn Inode>> {
+        self.dirty();
+        let n = self.vol.op(|fs| fs.symlink(self.node, name, target)).map_err(map_err)?;
         Ok(self.child(n))
     }
     fn unlink(&self, name: &str) -> FsResult<()> {

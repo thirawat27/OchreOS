@@ -36,7 +36,8 @@ static WM: Mutex<Option<Wm>> = Mutex::new(None);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static SCREEN_W: AtomicU32 = AtomicU32::new(0);
 static SCREEN_H: AtomicU32 = AtomicU32::new(0);
-static PANIC_FB: crate::sync::SpinLock<Option<(usize, usize)>> = crate::sync::SpinLock::new(None);
+/// Linear framebuffer for the panic console: (address, stride in pixels, width, height).
+static PANIC_FB: crate::sync::SpinLock<Option<(usize, usize, usize, usize)>> = crate::sync::SpinLock::new(None);
 
 const FRAME_NS: u64 = 16_666_666;
 const DOUBLE_CLICK_NS: u64 = 400_000_000;
@@ -258,7 +259,7 @@ fn icon_loader(name: &str, size: i32) -> Option<&'static gfx::icons::Bitmap> {
 pub fn init(display: Box<dyn Display>) {
     let (w, h) = display.size();
     if let Some((p, s)) = display.linear_fb() {
-        *PANIC_FB.lock() = Some((p as usize, s));
+        *PANIC_FB.lock() = Some((p as usize, s, w as usize, h as usize));
     }
     SCREEN_W.store(w, Ordering::Relaxed);
     SCREEN_H.store(h, Ordering::Relaxed);
@@ -285,8 +286,8 @@ pub fn screen_size() -> (u32, u32) {
 
 pub fn panic_takeover() {
     PANICKED.store(true, Ordering::SeqCst);
-    if let Some((p, _)) = unsafe { *PANIC_FB.get_unchecked() } {
-        crate::console::set_fb(p as *mut u32);
+    if let Some((p, stride, w, h)) = unsafe { *PANIC_FB.get_unchecked() } {
+        crate::console::set_fb(p as *mut u32, w, h, stride);
     }
 }
 
@@ -769,6 +770,10 @@ impl Wm {
     }
 
     fn resize_screen(&mut self, w: i32, h: i32) {
+        // The panic console writes to the framebuffer, which may have moved.
+        if let Some((p, s)) = self.display.linear_fb() {
+            *PANIC_FB.lock() = Some((p as usize, s, w as usize, h as usize));
+        }
         self.w = w;
         self.h = h;
         self.back = alloc::vec![0; (w * h) as usize];

@@ -1,0 +1,29 @@
+about: The Recovery app's disk check and repair on the mounted /home (as from its Repair button), twice: it used to deadlock the machine and damage the journal. The system goes on, the disk stays clean, and /tmp (no disk) gives an error
+arch: all
+fixture: fresh-home
+markers: selftest: PASS | on /home
+after: diskcheck: done /home check | diskcheck: done /home repair | diskcheck: /tmp: error no such device
+forbidden: panic | (terminal) killed
+timeout: 240
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest diskcheck /home
+key ret
+sleep 6000
+type run selftest diskcheck /home repair
+key ret
+sleep 8000
+type run selftest diskcheck /home repair
+key ret
+sleep 8000
+type run selftest diskcheck /tmp
+key ret
+sleep 3000
+post:
+e2fsck-clean

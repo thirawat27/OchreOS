@@ -13,6 +13,8 @@ use abi::{DirEntry, Stat, err};
 enum Content {
     File(Vec<u8>),
     Dir(BTreeMap<String, Arc<RamInode>>),
+    /// Symbolic link and its target.
+    Link(String),
 }
 
 pub struct RamInode {
@@ -32,12 +34,33 @@ impl RamInode {
     }
 }
 
+/// Grow file data to `len` bytes (zero-filled). Files live in kernel memory,
+/// so a size that does not fit, or would take more than half of the free
+/// memory, is `ENOSPC`; the allocation itself is fallible. (An unchecked
+/// resize here let any program panic the kernel with one write at a huge
+/// offset.)
+fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
+    let Ok(len) = usize::try_from(len) else { return Err(-err::ENOSPC) };
+    if len <= d.len() {
+        return Ok(());
+    }
+    let more = len - d.len();
+    let (_, free) = crate::mm::frame::stats();
+    if more > free / 2 {
+        return Err(-err::ENOSPC);
+    }
+    d.try_reserve_exact(more).map_err(|_| -err::ENOSPC)?;
+    d.resize(len, 0);
+    Ok(())
+}
+
 impl Inode for RamInode {
     fn stat(&self) -> Stat {
         let m = *self.mtime.lock();
         match &*self.content.lock() {
             Content::File(d) => Stat { size: d.len() as u64, mtime: m, ..Default::default() },
             Content::Dir(_) => Stat { is_dir: 1, mtime: m, ..Default::default() },
+            Content::Link(t) => Stat { size: t.len() as u64, is_link: 1, mtime: m, ..Default::default() },
         }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
@@ -52,19 +75,22 @@ impl Inode for RamInode {
                 Ok(n)
             }
             Content::Dir(_) => Err(-err::EISDIR),
+            // The VFS follows links before reading or writing.
+            Content::Link(_) => Err(-err::EINVAL),
         }
     }
     fn write_at(&self, off: u64, buf: &[u8]) -> FsResult<usize> {
         let r = match &mut *self.content.lock() {
             Content::File(d) => {
+                let end = off.checked_add(buf.len() as u64).ok_or(-err::ENOSPC)?;
+                grow(d, end)?;
                 let off = off as usize;
-                if off + buf.len() > d.len() {
-                    d.resize(off + buf.len(), 0);
-                }
                 d[off..off + buf.len()].copy_from_slice(buf);
                 Ok(buf.len())
             }
             Content::Dir(_) => Err(-err::EISDIR),
+            // The VFS follows links before reading or writing.
+            Content::Link(_) => Err(-err::EINVAL),
         };
         self.touch();
         r
@@ -72,10 +98,17 @@ impl Inode for RamInode {
     fn truncate(&self, size: u64) -> FsResult<()> {
         match &mut *self.content.lock() {
             Content::File(d) => {
-                d.resize(size as usize, 0);
+                if size < d.len() as u64 {
+                    d.truncate(size as usize);
+                    d.shrink_to_fit();
+                } else {
+                    grow(d, size)?;
+                }
                 Ok(())
             }
             Content::Dir(_) => Err(-err::EISDIR),
+            // The VFS follows links before reading or writing.
+            Content::Link(_) => Err(-err::EINVAL),
         }
     }
     fn lookup(&self, name: &str) -> FsResult<Arc<dyn Inode>> {
@@ -150,6 +183,27 @@ impl Inode for RamInode {
             }
             _ => Err(-err::ENOTDIR),
         }
+    }
+    fn readlink(&self) -> FsResult<String> {
+        match &*self.content.lock() {
+            Content::Link(t) => Ok(t.clone()),
+            _ => Err(-err::EINVAL),
+        }
+    }
+    fn symlink(&self, name: &str, target: &str) -> FsResult<Arc<dyn Inode>> {
+        let r = match &mut *self.content.lock() {
+            Content::Dir(c) => {
+                if c.contains_key(name) {
+                    return Err(-err::EEXIST);
+                }
+                let n = Arc::new(RamInode { content: SpinLock::new(Content::Link(String::from(target))), mtime: SpinLock::new(crate::time::unix_time()) });
+                c.insert(String::from(name), n.clone());
+                Ok(n as Arc<dyn Inode>)
+            }
+            _ => Err(-err::ENOTDIR),
+        };
+        self.touch();
+        r
     }
     fn as_any(&self) -> &dyn Any {
         self

@@ -2,7 +2,7 @@
 //!
 //! Commands:
 //!   build   [--arch A|all] [--debug]         kernel + apps + initrd + boot image
-//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme] [--net e1000|virtio|none]
+//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme] [--net e1000|virtio|rtl8139|none]
 //!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
 //!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
@@ -19,7 +19,7 @@
 //! OCHRE_USB_HID=1, OCHRE_USB_HUB=1, OCHRE_NETDEV, OCHRE_AUDIO, OCHRE_AUDIO_DEV,
 //! OCHRE_AUDIO_WAV, OCHRE_TEST_MARKERS, OCHRE_TEST_MARKERS_AFTER,
 //! OCHRE_TEST_SCRIPT, OCHRE_BOOT_SHOTS, OCHRE_HANG_DUMP, OCHRE_BOOT_ENTRY
-//! (normal|verbose|safe|recovery), OCHRE_DOOM_WAD, OCHRE_RPI4_FIRMWARE.
+//! (normal|verbose|safe|recovery), OCHRE_RPI4_FIRMWARE.
 //!
 //! On Windows the Linux image tools (mtools, xorriso, e2fsprogs, cc) run in
 //! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
@@ -110,7 +110,7 @@ impl Default for Opts {
             smp: 4,
             mem: "1G".into(),
             headless: false,
-            gpu: String::new(), // per-arch default, see qemu::qemu_args
+            gpu: String::new(), // virtio-gpu unless `--gpu std`, see qemu::qemu_args
             disk: String::new(),
             force: false,
             net: "user".into(),
@@ -174,6 +174,21 @@ fn json_string_field(json: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+static SUITE_IMAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The test suite uses its own writable images (`suite-…`), so a machine
+/// started with `cargo gom run` can stay open while the suite runs: two QEMUs
+/// writing one ext4 image corrupt it.
+pub fn use_suite_images() {
+    SUITE_IMAGES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A writable image in build/: `name` as given, or `suite-name` during the suite.
+pub fn image_path(name: &str) -> PathBuf {
+    let prefix = if SUITE_IMAGES.load(std::sync::atomic::Ordering::Relaxed) { "suite-" } else { "" };
+    build_dir().join(format!("{prefix}{name}"))
 }
 
 pub fn build_dir() -> PathBuf {
@@ -374,10 +389,10 @@ mod tests {
 
     #[test]
     fn arch_all_and_lists() {
-        let o = opts(&["--arch", "all", "--only", "boot, tls-terminal,", "--skip", "doom"]);
+        let o = opts(&["--arch", "all", "--only", "boot, tls-terminal,", "--skip", "stress"]);
         assert_eq!(o.arches(), Arch::ALL.to_vec());
         assert_eq!(o.only, ["boot", "tls-terminal"]);
-        assert_eq!(o.skip, ["doom"]);
+        assert_eq!(o.skip, ["stress"]);
         assert!(opts(&["all"]).all_arch);
         assert_eq!(opts(&[]).arches(), vec![Arch::X86_64]);
     }

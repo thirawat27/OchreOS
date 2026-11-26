@@ -5,6 +5,7 @@
 //! ask for both.
 
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU16, Ordering};
 
@@ -19,6 +20,9 @@ pub enum VmaKind {
     Anon,
     /// Frames supplied by someone else (window buffers); not freed on unmap.
     Shared,
+    /// Frames of a shared memory object, kept alive by `Vma::owner`; mapped
+    /// eagerly, never freed by the area itself.
+    Object,
 }
 
 #[derive(Clone, Debug)]
@@ -28,6 +32,8 @@ pub struct Vma {
     /// paging::flags (USER is implied)
     pub flags: usize,
     pub kind: VmaKind,
+    /// The object an `Object` area maps (each piece of a split area holds a reference).
+    pub owner: Option<Arc<crate::shm::ShmObj>>,
 }
 
 pub struct AddressSpace {
@@ -102,8 +108,26 @@ impl AddressSpace {
         if self.overlaps(start, end) {
             return Err(VmError::Overlap);
         }
-        self.vmas.insert(start, Vma { start, end, flags: fl | flags::USER, kind });
+        self.vmas.insert(start, Vma { start, end, flags: fl | flags::USER, kind, owner: None });
         Ok(())
+    }
+
+    /// Map `pages` pages of `obj` starting at its page `first`, shared.
+    pub fn map_object(&mut self, obj: Arc<crate::shm::ShmObj>, first: usize, pages: usize, fl: usize) -> Result<usize, VmError> {
+        let frames = obj.frames().get(first..first.checked_add(pages).ok_or(VmError::Invalid)?).ok_or(VmError::Invalid)?.to_vec();
+        let len = pages * PAGE_SIZE;
+        let addr = self.find_gap(len).ok_or(VmError::NoMemory)?;
+        self.add_vma(addr, len, fl, VmaKind::Object)?;
+        if let Some(v) = self.vmas.get_mut(&addr) {
+            v.owner = Some(obj);
+        }
+        for (i, &pa) in frames.iter().enumerate() {
+            if self.pt.map(addr + i * PAGE_SIZE, pa, fl | flags::USER).is_err() {
+                let _ = self.unmap(addr, len);
+                return Err(VmError::NoMemory);
+            }
+        }
+        Ok(addr)
     }
 
     /// Find a free gap of `len` bytes in the mmap region (with a guard page after).
@@ -170,7 +194,7 @@ impl AddressSpace {
         if v.start < start {
             self.vmas.insert(v.start, Vma { start: v.start, end: start, ..v.clone() });
         }
-        self.vmas.insert(start, Vma { start, end, flags: fl | flags::USER, kind: VmaKind::Anon });
+        self.vmas.insert(start, Vma { start, end, flags: fl | flags::USER, kind: VmaKind::Anon, owner: None });
         if end < v.end {
             self.vmas.insert(end, Vma { start: end, end: v.end, ..v.clone() });
         }
@@ -197,7 +221,8 @@ impl AddressSpace {
     }
 
     /// Like [`unmap`](Self::unmap), for `munmap`: also fails if the range
-    /// touches a shared area (window buffers are released by their owner).
+    /// touches a window buffer (released by the window server). Shared memory
+    /// mappings may be unmapped; the object lives on while referenced.
     pub fn unmap_anon(&mut self, start: usize, len: usize) -> Result<(), VmError> {
         self.unmap_range(start, len, true)
     }
@@ -208,7 +233,7 @@ impl AddressSpace {
         }
         let end = page_end(start, len).ok().filter(|&e| e <= layout::USER_MAX).ok_or(VmError::Invalid)?;
         let hit: Vec<Vma> = self.vmas.range(..end).map(|(_, v)| v).filter(|v| v.end > start).cloned().collect();
-        if hit.is_empty() || (anon_only && hit.iter().any(|v| v.kind != VmaKind::Anon)) {
+        if hit.is_empty() || (anon_only && hit.iter().any(|v| v.kind == VmaKind::Shared)) {
             return Err(VmError::Invalid);
         }
         for v in hit {

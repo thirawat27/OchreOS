@@ -47,6 +47,8 @@ pub struct Thread {
     entry: UnsafeCell<Option<Box<dyn FnOnce() + Send>>>,
     user_frame: UnsafeCell<Option<TrapFrame>>,
     pub is_idle: bool,
+    /// Blocked signals (see `signal`).
+    pub sigmask: AtomicU64,
 }
 
 unsafe impl Send for Thread {}
@@ -185,6 +187,7 @@ fn new_thread(name: &str, process: Option<Arc<Process>>, pinned: Option<usize>, 
         entry: UnsafeCell::new(None),
         user_frame: UnsafeCell::new(None),
         is_idle: idle,
+        sigmask: AtomicU64::new(0),
     });
     unsafe { Arch::fpu_init((*t.fpu.get()).0.as_mut_ptr()) };
     let mut all = ALL_THREADS.lock();
@@ -668,9 +671,15 @@ impl WaitQueue {
                 }
                 t.set_state(State::Blocked);
                 w.push_back(t.clone());
-            }
-            if let Some(d) = deadline {
-                SLEEPERS.lock().push(Sleeper { deadline: d, t: t.clone() });
+                // Register the timeout in the same critical section that marks
+                // the thread blocked. Registering it after the waiters lock was
+                // released left a window with interrupts on: a preemption there
+                // switched the thread out as blocked with no timeout recorded,
+                // and a wait that only a timeout ends (SLEEP) never woke again.
+                // (Lock order: waiters, then SLEEPERS; nothing takes them the other way.)
+                if let Some(d) = deadline {
+                    SLEEPERS.lock().push(Sleeper { deadline: d, t: t.clone() });
+                }
             }
             schedule();
             self.waiters.lock().retain(|x| !Arc::ptr_eq(x, &t));
@@ -726,10 +735,20 @@ impl<T> Mutex<T> {
             }
             return MutexGuard { m: self };
         }
-        self.wq.wait_until(|| !self.locked.swap(true, Ordering::Acquire));
+        if self.locked.swap(true, Ordering::Acquire) {
+            // About to sleep. With interrupts off (inside a spin lock) that can
+            // deadlock the machine; report it once so the suite catches it.
+            if !<Arch as hal::Cpu>::irqs_enabled() && !SLEEP_IN_ATOMIC_REPORTED.swap(true, Ordering::Relaxed) {
+                klog!("BUG: sleeping lock waited on with interrupts off (inside a spin lock?) on cpu {}", hal::cpu_id());
+            }
+            self.wq.wait_until(|| !self.locked.swap(true, Ordering::Acquire));
+        }
         MutexGuard { m: self }
     }
 }
+
+/// Set once the first "sleeping lock with interrupts off" was logged.
+static SLEEP_IN_ATOMIC_REPORTED: AtomicBool = AtomicBool::new(false);
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {

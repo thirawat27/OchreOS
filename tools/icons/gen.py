@@ -215,15 +215,6 @@ ICONS["snake"] = app("#5ee7a0", "#0f9f6e", (
     + '<circle cx="103" cy="65" r="5" fill="#ffffff" fill-opacity=".55"/>'),
     lin("body", "#ffffff", "#d7ffe9", 0, 0, 1, 1))
 
-ICONS["doom"] = app("#7a1212", "#1a0404", (
-    '<path d="M74 92 L52 46 L96 76 Z" fill="#d9d2c3"/><path d="M182 92 L204 46 L160 76 Z" fill="#d9d2c3"/>'
-    '<path d="M128 62 C176 62 196 96 192 132 C190 150 180 160 172 166 V188 Q172 198 162 198 H94 Q84 198 84 188 V166 C76 160 66 150 64 132 C60 96 80 62 128 62 Z" fill="url(#bone)"/>'
-    '<ellipse cx="102" cy="132" rx="18" ry="15" fill="#ff2a1a" filter="url(#glow)"/><ellipse cx="154" cy="132" rx="18" ry="15" fill="#ff2a1a" filter="url(#glow)"/>'
-    '<ellipse cx="102" cy="132" rx="14" ry="11" fill="#ffd0c4"/><ellipse cx="154" cy="132" rx="14" ry="11" fill="#ffd0c4"/>'
-    '<path d="M120 156 L128 144 L136 156 Z" fill="#3a0a0a"/>'
-    + "".join(f'<rect x="{x}" y="176" width="10" height="16" rx="3" fill="#3a0a0a"/>' for x in (100, 116, 132, 148))),
-    lin("bone", "#f4efe4", "#bfb6a4", 0, 0, 0, 1))
-
 ICONS["studio3d"] = app("#2c3350", "#0b0d18", (
     '<circle cx="128" cy="132" r="70" fill="#ff9a4d" fill-opacity=".35" filter="url(#glow)"/>'
     '<path d="M128 54 L196 92 L128 130 L60 92 Z" fill="url(#ctop)"/>'

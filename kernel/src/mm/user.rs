@@ -17,6 +17,11 @@ use abi::layout;
 pub struct Fault;
 
 fn check_range(addr: usize, len: usize) -> Result<(), Fault> {
+    // Nothing is read or written for an empty range, so its address does not
+    // matter (an empty slice or `""` in Rust has a dangling pointer).
+    if len == 0 {
+        return Ok(());
+    }
     let end = addr.checked_add(len).ok_or(Fault)?;
     if addr < layout::USER_MIN || end > layout::USER_MAX {
         return Err(Fault);

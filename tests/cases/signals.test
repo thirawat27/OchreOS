@@ -1,0 +1,37 @@
+about: Signals from the Terminal: Ctrl+C sends SIGINT to the foreground program; kill with a bad pid or signal gives an error and nothing else
+arch: all
+markers: selftest: PASS | selftest: signal handler runs | selftest: forged kernel pc killed
+after: ended by SIGINT | terminal: kill SIGKILL 999999: | terminal: kill SIGTERM 0: | terminal: kill SIGSTOP 1: 
+forbidden: panic | (terminal) killed | (desktop) killed | (terminal) ended | (desktop) ended
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest spin
+key ret
+sleep 3000
+key ctrl+c
+sleep 2000
+type kill -9 999999
+key ret
+sleep 1000
+type kill 0
+key ret
+sleep 1000
+type kill -STOP 1
+key ret
+sleep 1000
+type kill -BOGUS 1
+key ret
+sleep 1000
+type kill -0 1
+key ret
+sleep 1000
+type kill
+key ret
+sleep 1000
+shot signals

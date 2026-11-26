@@ -21,6 +21,14 @@ pub enum FdObj {
     Audio(u32),
     /// One end of a pipe (shared by every descriptor that refers to it).
     Pipe(Arc<crate::pipe::PipeEnd>),
+    /// A shared memory object.
+    Shm(Arc<crate::shm::ShmObj>),
+    /// One end of a local stream connection.
+    Local(Arc<crate::local::Conn>),
+    /// A listening local socket name.
+    Listener(Arc<crate::local::Listener>),
+    /// One end of a pseudo-terminal.
+    Pty(Arc<crate::pty::PtyEnd>),
 }
 
 /// Options for [`spawn_image_ex`].
@@ -52,6 +60,8 @@ pub struct Process {
     pub cpu_ns: AtomicU64,
     pub events: SpinLock<VecDeque<Event>>,
     pub event_wq: WaitQueue,
+    /// Signal handlers and pending signals.
+    pub sig: crate::signal::ProcSignals,
 }
 
 impl Process {
@@ -80,6 +90,26 @@ impl Process {
     pub fn alloc_fd(&self, obj: FdObj) -> Result<usize, isize> {
         let mut f = self.fds.lock();
         if let Some(i) = f.iter().position(|x| x.is_none()) {
+            f[i] = Some(obj);
+            return Ok(i);
+        }
+        if f.len() >= MAX_FDS {
+            return Err(-err::EMFILE);
+        }
+        f.push(Some(obj));
+        Ok(f.len() - 1)
+    }
+
+    /// Install `obj` at the lowest free descriptor >= `min`.
+    pub fn alloc_fd_from(&self, min: usize, obj: FdObj) -> Result<usize, isize> {
+        if min >= MAX_FDS {
+            return Err(-err::EINVAL);
+        }
+        let mut f = self.fds.lock();
+        while f.len() < min {
+            f.push(None);
+        }
+        if let Some(i) = (min..f.len()).find(|&i| f[i].is_none()) {
             f[i] = Some(obj);
             return Ok(i);
         }
@@ -194,6 +224,7 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         cpu_ns: AtomicU64::new(0),
         events: SpinLock::new(VecDeque::new()),
         event_wq: WaitQueue::new(),
+        sig: crate::signal::ProcSignals::new(),
     });
     let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
@@ -271,6 +302,7 @@ fn finalize(p: Arc<Process>) {
     // Tell the parent and the desktop.
     if let Some(parent) = get(p.ppid) {
         parent.push_event(Event { kind: abi::ev::CHILD_EXIT, code: p.pid, x: code, ..Default::default() });
+        crate::signal::raise(&parent, abi::sig::CHLD);
     }
     let crash = p.crashed.load(Ordering::Relaxed);
     if crash != 0 && !p.quiet.load(Ordering::Relaxed) {
@@ -285,8 +317,9 @@ pub fn close_obj(pid: u32, f: FdObj) {
         FdObj::File(_) => {}
         FdObj::Socket(id) => crate::net::close(id),
         FdObj::Audio(id) => crate::audio::close(pid, id),
-        // The pipe end closes when its last reference is dropped.
-        FdObj::Pipe(_) => {}
+        // The pipe end closes when its last reference is dropped; a shared
+        // memory object when no descriptor or mapping refers to it any more.
+        FdObj::Pipe(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) => {}
     }
 }
 
@@ -342,23 +375,35 @@ pub fn wait(pid: u32, timeout_ms: Option<u64>) -> Result<i32, isize> {
             code = None;
             return true;
         }
-        false
+        crate::signal::deliverable()
     });
     match (ok, code) {
         (true, Some(c)) => Ok(c),
+        (true, None) if crate::signal::deliverable() => Err(-err::EINTR),
         (true, None) => Err(-err::ECHILD),
         (false, _) => Err(if current_killed() { -err::EINTR } else { -err::ETIMEDOUT }),
     }
 }
 
-/// Hook run before every return to user mode.
-pub fn on_return_to_user() {
-    if let Some(t) = sched::current()
-        && let Some(p) = &t.process
-        && p.killed.load(Ordering::Relaxed)
-    {
+/// Hook run before every return to user mode: end a killed process, or
+/// deliver a pending signal (which may redirect `f` to a handler).
+pub fn on_return_to_user(f: &mut crate::hal::TrapFrame) {
+    let Some(t) = sched::current() else { return };
+    let Some(p) = &t.process else { return };
+    if p.killed.load(Ordering::Relaxed) {
         let code = p.exit_code.load(Ordering::Relaxed);
         drop(t);
+        crate::hal::irq_enable();
+        exit_current(code);
+    }
+    if p.sig.pending() == 0 {
+        return;
+    }
+    drop(t);
+    crate::hal::irq_enable();
+    let end = crate::signal::deliver(f);
+    crate::hal::irq_disable();
+    if let Some(code) = end {
         crate::hal::irq_enable();
         exit_current(code);
     }

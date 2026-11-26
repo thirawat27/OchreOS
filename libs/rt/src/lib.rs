@@ -14,11 +14,15 @@ pub mod audio;
 pub mod fs;
 pub mod heap;
 pub mod http;
+pub mod local;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod mem;
 pub mod net;
 pub mod proc;
+pub mod pty;
 pub mod settings;
+pub mod shm;
+pub mod signal;
 pub mod sync;
 pub mod sys;
 pub mod thread;

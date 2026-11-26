@@ -71,7 +71,8 @@ const CURSOR_SLOT: usize = 64;
 const CURSOR_DIM: u32 = 64;
 
 const SCANOUT: u32 = 0;
-const DEFAULT_MODE: (u32, u32) = (1280, 800);
+/// 16:9, and small enough for a QEMU window on a 1080p host.
+const DEFAULT_MODE: (u32, u32) = (1600, 900);
 /// Modes accepted from the host (same limits as `wm::set_resolution`).
 const W_RANGE: core::ops::RangeInclusive<u32> = 640..=2560;
 const H_RANGE: core::ops::RangeInclusive<u32> = 480..=1600;

@@ -22,16 +22,21 @@ mod futex;
 mod hal;
 mod input;
 mod irq;
+mod local;
 mod mm;
 mod net;
 mod panic;
 mod percpu;
 mod pipe;
+mod poll;
 mod power;
 mod proc;
+mod pty;
 mod random;
 mod recovery;
 mod sched;
+mod shm;
+mod signal;
 mod smp;
 mod splash;
 mod sync;
@@ -86,6 +91,8 @@ extern "C" fn kmain() -> ! {
     // A virtio-gpu found by drivers::init takes precedence over the firmware framebuffer.
     if let Some(gpu) = drivers::virtio::gpu::take_display() {
         wm::init(gpu);
+    } else if let Some(bga) = boot.fb.as_ref().and_then(drivers::bga::wrap) {
+        wm::init(alloc::boxed::Box::new(bga));
     } else if let Some(fb) = &boot.fb {
         wm::init(alloc::boxed::Box::new(wm::display::LinearFb {
             base: fb.virt as *mut u32,

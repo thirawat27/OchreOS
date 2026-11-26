@@ -37,18 +37,8 @@ pub fn app_names() -> Vec<String> {
     v
 }
 
-/// Whether the C compiler DOOM's build script uses (`$CC_DOOM` or clang) runs.
-fn doom_compiler_available() -> bool {
-    let cc = std::env::var("CC_DOOM").unwrap_or_else(|_| "clang".into());
-    Command::new(cc).arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
-}
-
 pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
-    let mut names = app_names();
-    if names.iter().any(|n| n == "doom") && !doom_compiler_available() {
-        println!("note: DOOM is not built (it needs clang, or CC_DOOM=<compiler>)");
-        names.retain(|n| n != "doom");
-    }
+    let names = app_names();
     if names.is_empty() {
         return vec![];
     }
@@ -118,9 +108,6 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     let mut tar = Tar::new();
     tar.add_dir("apps");
     for (name, path) in apps {
-        if name == "doom" && !path.exists() {
-            continue;
-        }
         let data = strip(path).unwrap_or_else(|| fs::read(path).unwrap_or_else(|e| panic!("missing app binary {}: {e}", path.display())));
         tar.add_file(&format!("apps/{name}"), &data);
     }
@@ -151,7 +138,7 @@ interface_branding_colour: 3
     path: boot():/boot/kernel
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
-    resolution: 1280x800x32
+    resolution: 1600x900x32
 
 /Ochre OS (verbose boot: show the kernel log)
     protocol: limine
@@ -159,7 +146,7 @@ interface_branding_colour: 3
     cmdline: verbose
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
-    resolution: 1280x800x32
+    resolution: 1600x900x32
 
 /Ochre OS (safe mode: 1 CPU)
     protocol: limine
@@ -167,7 +154,7 @@ interface_branding_colour: 3
     cmdline: nosmp
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
-    resolution: 1280x800x32
+    resolution: 1600x900x32
 
 /Ochre OS (recovery: repair disks and system files)
     protocol: limine
@@ -175,7 +162,7 @@ interface_branding_colour: 3
     cmdline: recovery
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
-    resolution: 1280x800x32
+    resolution: 1600x900x32
 ";
 
 /// Menu entries of [`LIMINE_CONF`] by name, in order (Limine numbers them from 1).
@@ -549,7 +536,7 @@ fn mbr_image(path: &Path, size: u64, kind: u8) {
 }
 
 pub fn data_disk_path(arch: Arch) -> PathBuf {
-    build_dir().join(format!("home-{}.img", arch.name()))
+    crate::image_path(&format!("home-{}.img", arch.name()))
 }
 
 /// Byte offset of the /home partition on the data disk.
@@ -591,12 +578,11 @@ fn ext4_exists(disk: &Path, path: &str) -> bool {
 
 /// Create the /home data disk: an MBR with one Linux partition at 1 MiB
 /// holding an ext4 file system made by the host's mkfs.ext4, populated from
-/// a staging directory (initial folders, welcome text, chime, DOOM WAD).
+/// a staging directory (initial folders, welcome text, chime).
 pub fn make_data_disk(arch: Arch, force: bool) {
     let p = data_disk_path(arch);
     if p.exists() && !force {
         if data_disk_is_ext4(&p) {
-            install_doom_wad(&p);
             return;
         }
         // A FAT32 data disk from an older build: keep it aside.
@@ -620,12 +606,6 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     if wav.exists() {
         fs::copy(&wav, stage.join("Music/chime.wav")).unwrap();
     }
-    if let Some(wad) = doom_wad() {
-        fs::create_dir_all(stage.join("Games")).unwrap();
-        let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
-        fs::copy(&wad, stage.join("Games").join(&name)).unwrap();
-        println!("copied {} to /home/Games", wad.display());
-    }
     let kib = (size - DATA_PART_OFFSET) / 1024;
     run_cmd(
         hostcmd::command("mkfs.ext4")
@@ -636,50 +616,6 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     );
     let _ = fs::remove_dir_all(&stage);
     println!("created data disk {} (ext4)", p.display());
-}
-
-/// The DOOM IWAD to put on the data disk: `$OCHRE_DOOM_WAD`, `build/doom1.wad`
-/// or one installed by the host's package manager (doom-wad-shareware,
-/// freedoom). WADs are never committed and never go into the initrd.
-fn doom_wad() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("OCHRE_DOOM_WAD").filter(|p| !p.is_empty()) {
-        let p = PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-        eprintln!("warning: OCHRE_DOOM_WAD={} does not exist", p.display());
-        return None;
-    }
-    let local = build_dir().join("doom1.wad");
-    if local.is_file() {
-        return Some(local);
-    }
-    let sys = Path::new("/usr/share/games/doom");
-    let mut found: Vec<PathBuf> = fs::read_dir(sys)
-        .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wad")) && p.is_file()).collect())
-        .unwrap_or_default();
-    let rank = |p: &PathBuf| {
-        let n = p.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
-        ["doom1.wad", "freedoom1.wad", "freedoom2.wad", "doom.wad", "doom2.wad"].iter().position(|w| *w == n).unwrap_or(99)
-    };
-    found.sort_by_key(|p| (rank(p), p.clone()));
-    found.into_iter().next()
-}
-
-/// Copy the DOOM WAD (if one is available) to /Games on an existing data
-/// disk (with debugfs).
-fn install_doom_wad(disk: &Path) {
-    let Some(wad) = doom_wad() else { return };
-    let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
-    let dst = format!("/Games/{name}");
-    if ext4_exists(disk, &dst) {
-        return;
-    }
-    if !ext4_exists(disk, "/Games") {
-        debugfs(disk, true, "mkdir /Games");
-    }
-    debugfs(disk, true, &format!("write \"{}\" \"{dst}\"", hostcmd::path(&wad)));
-    println!("copied {} to /home/Games on {}", wad.display(), disk.display());
 }
 
 /// `cargo gom put`: copy host files into the ext4 /home data disk with

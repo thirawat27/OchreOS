@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use crate::cache::{Cache, Kind};
 use crate::dir::{FT_DIR, FT_REG, ftype_of_mode};
 use crate::extent::{Map, init_root};
-use crate::inode::{FL_EXTENTS, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFREG};
+use crate::inode::{FL_EXTENTS, FL_INLINE_DATA, Inode, ROOT_INO, S_IFDIR, S_IFLNK, S_IFREG};
 use crate::journal::Journal;
 use crate::sb::*;
 use crate::{BlockDev, DirEntryInfo, Error, FileKind, Meta, Node, ReplayStats, SECTOR_SIZE};
@@ -745,6 +745,90 @@ impl<D: BlockDev> Ext4Fs<D> {
         self.write_inode(&mut d)?;
         self.maybe_commit()?;
         Ok(ind.node())
+    }
+
+    /// Create a symbolic link `name` in `dir` whose target is `target`, stored
+    /// as given (never resolved here). A target shorter than 60 bytes lives in
+    /// the inode itself (a "fast" link, as `ln -s` makes them); a longer one in
+    /// one data block. Targets must be non-empty, without NUL bytes and shorter
+    /// than a block.
+    pub fn symlink(&mut self, dir: Node, name: &str, target: &str) -> Result<Node, Error> {
+        self.check_writable()?;
+        let nb = Self::check_name(name)?;
+        let t = target.as_bytes();
+        if t.is_empty() || t.contains(&0) {
+            return Err(Error::InvalidName);
+        }
+        if t.len() >= self.bs {
+            return Err(Error::NoSpace);
+        }
+        let mut d = self.inode_of(dir)?;
+        if !d.is_dir() {
+            return Err(Error::NotDir);
+        }
+        if self.dir_lookup(&d, nb)?.is_some() {
+            return Err(Error::Exists);
+        }
+        let pref = (d.ino - 1) / self.sb.inodes_per_group();
+        let ino = self.alloc_inode(pref, false)?;
+        let now = self.now();
+        let mut ind = self.new_inode_record(ino, S_IFLNK | 0o777, now);
+        ind.set_links(1);
+        let fast = t.len() < 60;
+        if fast {
+            ind.i_block_mut()[..t.len()].copy_from_slice(t);
+        } else if self.sb.has_incompat(INCOMPAT_EXTENTS) {
+            ind.set_flags(FL_EXTENTS);
+            init_root(&mut ind);
+        }
+        let r = (|| -> Result<(), Error> {
+            if !fast {
+                if !ind.has_extents() {
+                    return Err(Error::Unsupported);
+                }
+                self.write_inner(&mut ind, 0, t)?;
+            }
+            ind.set_size(t.len() as u64);
+            self.write_inode(&mut ind)?;
+            self.dir_add(&mut d, nb, ino, ftype_of_mode(S_IFLNK))
+        })();
+        if let Err(e) = r {
+            if ind.has_extents() {
+                let _ = self.extent_truncate(&mut ind, 0);
+            }
+            ind.set_links(0);
+            ind.set_dtime(now as u32);
+            let _ = self.write_inode(&mut ind);
+            let _ = self.free_inode(ino, false);
+            return Err(e);
+        }
+        d.set_mtime(now);
+        d.set_ctime(now);
+        self.write_inode(&mut d)?;
+        self.maybe_commit()?;
+        Ok(ind.node())
+    }
+
+    /// The target of symbolic link `n` (`InvalidName` if `n` is not a link).
+    pub fn read_link(&mut self, n: Node) -> Result<String, Error> {
+        let ind = self.inode_of(n)?;
+        if ind.kind() != FileKind::Symlink {
+            return Err(Error::InvalidName);
+        }
+        let size = ind.size();
+        if size == 0 || size >= self.bs as u64 {
+            return Err(Error::Corrupt);
+        }
+        let mut buf = alloc::vec![0u8; size as usize];
+        let mut off = 0;
+        while off < buf.len() {
+            let k = self.read(n, off as u64, &mut buf[off..])?;
+            if k == 0 {
+                return Err(Error::Corrupt);
+            }
+            off += k;
+        }
+        String::from_utf8(buf).map_err(|_| Error::Corrupt)
     }
 
     /// Drop one link of inode `ino`; frees it when none remain.

@@ -31,7 +31,8 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification).
 - **Drivers**: virtio (block, GPU, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
-  mouse, tablet, storage, nested hubs, hot-plug), e1000, Intel HDA, PS/2.
+  mouse, tablet, storage, nested hubs, hot-plug), e1000, Realtek RTL8139 and RTL8168,
+  Bochs/QEMU VGA mode setting, Intel HDA, PS/2.
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
   verification, settings reset, crash reports) and a recovery boot entry.
 
@@ -48,7 +49,6 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Calculator, Mines, Snake, 3D Studio | |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Repair & Recovery | see above |
-| DOOM | [doomgeneric](https://github.com/ozkl/doomgeneric) port (bring your own WAD; needs clang to build) |
 
 Keys: <kbd>Win</kbd> Start (type to search, <kbd>Enter</kbd> opens) · <kbd>Alt</kbd>+<kbd>Tab</kbd>
 switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
@@ -85,8 +85,6 @@ Cargo and QEMU run natively; the Linux disk-image tools run inside WSL.
 cargo gom run --arch aarch64
 ```
 
-DOOM is skipped when clang is not installed (`cargo gom` prints a note).
-
 ### Commands
 
 ```sh
@@ -103,12 +101,12 @@ cargo gom new-app hello                  # scaffold an app
 ```
 
 Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme`,
-`--net e1000|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
+`--net e1000|virtio|rtl8139|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=kvm|whpx|hvf` and the boot-test variables are listed in
 `gom/src/main.rs`.
 
 Without hardware acceleration QEMU emulates every instruction, which is slow for the
-3D app and DOOM; the rest of the system is usable.
+3D app; the rest of the system is usable.
 
 ### Boot menu
 
@@ -171,7 +169,7 @@ gom/          the build / run / test tool (cargo gom)
 tools/        hostcmd (Linux tools natively or through WSL), icon and boot-art generators
 tests/        boot test cases and their fixtures
 assets/       fonts, dictionary, translations, icons, wallpapers, sounds
-third_party/  Limine, doomgeneric
+third_party/  Limine
 docs/         architecture, testing, screenshots
 ```
 
@@ -195,5 +193,5 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 MIT (see [LICENSE](LICENSE)). Third-party parts keep their own licences: Limine
 (BSD-2-Clause), Noto fonts (SIL OFL), the Thai word list from hunspell-th (LGPL,
 `assets/dict/COPYING`), Rust crates under their licences (Mozilla's root list via
-`webpki-roots`, CDLA-Permissive-2.0), and DOOM (GPL-2.0, built as a separate program).
+`webpki-roots`, CDLA-Permissive-2.0).
 

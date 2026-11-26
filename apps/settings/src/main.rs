@@ -77,7 +77,12 @@ const TIMEZONES: [(i64, &str); 24] = [
     (840, "Kiritimati"),
 ];
 
-const RESOLUTIONS: [(u32, u32); 8] = [(1024, 768), (1280, 720), (1280, 800), (1366, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080)];
+/// Offered display sizes. Widths are multiples of 8 (the Bochs/QEMU standard VGA
+/// refuses others, so 1360 rather than 1366); 16:9 first in each size class.
+const RESOLUTIONS: [(u32, u32); 10] =
+    [(1024, 768), (1280, 720), (1280, 800), (1360, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)];
+/// The default (16:9).
+const RECOMMENDED: (u32, u32) = (1600, 900);
 
 /// Wallpaper preview from /sys/wallpapers/<name>-thumb.png, scaled to w x h.
 fn thumbnail(kind: i64, w: i32, h: i32) -> Vec<u64> {
@@ -182,10 +187,18 @@ impl App {
             hover_accent: None,
             hover_thumb: None,
         };
-        let rows = (app.thumbs.len() as i32 + 3) / 4;
-        app.effects.rect.y = c.y + 132 + 52 + rows * 116 + 14 + 16;
+        app.effects.rect.y = app.effects_row().y + 20;
         app.fill_resolutions();
         app
+    }
+
+    /// The "Transparency & animation effects" row, below the Background card.
+    /// Fixed by the layout: drawing must never move it (it used to slide down
+    /// 4 pixels on every redraw until it left the window).
+    fn effects_row(&self) -> Rect {
+        let cr = content();
+        let rows = (self.thumbs.len() as i32 + 3) / 4;
+        Rect::new(cr.x, cr.y + 132 + 52 + rows * 116 + 14, cr.w, 66)
     }
 
     fn fill_resolutions(&mut self) {
@@ -198,7 +211,7 @@ impl App {
                 if (w, h) == cur {
                     it.detail = tr("Current");
                 }
-                if (w, h) == (1280, 800) {
+                if (w, h) == RECOMMENDED {
                     it.extra = tr("Recommended");
                 }
                 it
@@ -285,7 +298,13 @@ impl App {
                             rt::settings::store("resolution", (w << 16) | h);
                             self.res_msg = String::new();
                         }
-                        Err(_) => self.res_msg = tr("This display cannot change resolution. Start Ochre with a virtio-gpu or a GOP mode of your choice."),
+                        Err(_) => {
+                            self.res_msg = format!(
+                                "{} {}",
+                                tr("This display cannot use {size}.").replace("{size}", &format!("{} × {}", w, h)),
+                                tr("Choose another size. (A plain firmware framebuffer cannot change size at all.)")
+                            )
+                        }
                     }
                     self.fill_resolutions();
                 }
@@ -400,13 +419,10 @@ impl App {
                     let s = tr("Using your picture");
                     ui::text(&mut c, self.browse.rect.x - ui::measure(&s) - 14, self.browse.rect.y + 8, &s, t.accent);
                 }
-                let r4 = Rect::new(cr.x, self.effects.rect.y - 16, cr.w, 66);
-                if r4.bottom() < H {
-                    ui::card(&mut c, &t, r4, None);
-                    row_label(&mut c, &t, r4, &tr("Transparency & animation effects"), &tr("Glass windows, blur and motion"));
-                    self.effects.rect.y = r4.y + 20;
-                    self.effects.draw(&mut c, &t);
-                }
+                let r4 = self.effects_row();
+                ui::card(&mut c, &t, r4, None);
+                row_label(&mut c, &t, r4, &tr("Transparency & animation effects"), &tr("Glass windows, blur and motion"));
+                self.effects.draw(&mut c, &t);
             }
             Page::Display => {
                 let si = rt::win::screen_info();

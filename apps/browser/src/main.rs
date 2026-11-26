@@ -21,6 +21,8 @@ use abi::{Event, Rect, ev, key, mods};
 use gfx::Px;
 use ui::{Button, Icon, Style, TextBox, Window, color, fonts, tr};
 
+mod search;
+
 rt::entry!(main);
 
 const TOOLBAR_H: i32 = 56;
@@ -288,7 +290,9 @@ fn parse(html: &str, base: &str) -> Doc {
         title: String::new(),
     };
     let mut rest = html;
-    let mut skip: Option<&str> = None; // inside <script>/<style>
+    // Inside an element whose text is not page content: scripts, styles, form
+    // drop-downs (every <option> would show as text) and SVG (its <title> is a tooltip).
+    let mut skip: Option<&str> = None;
     let mut in_title = false;
     while !rest.is_empty() {
         let Some(lt) = rest.find('<') else {
@@ -325,7 +329,11 @@ fn parse(html: &str, base: &str) -> Doc {
         match (name.as_str(), closing) {
             ("script", false) => skip = Some("script"),
             ("style", false) => skip = Some("style"),
-            ("title", false) => in_title = true,
+            ("select", false) => skip = Some("select"),
+            ("svg", false) if !tag.trim_end().ends_with('/') => skip = Some("svg"),
+            ("template", false) => skip = Some("template"),
+            // Only the document's own (first) title.
+            ("title", false) => in_title = b.title.is_empty(),
             ("title", true) => in_title = false,
             ("br", _) => {
                 let k = b.kind;
@@ -391,7 +399,7 @@ fn parse(html: &str, base: &str) -> Doc {
             }
             ("b" | "strong", false) => b.bold += 1,
             ("b" | "strong", true) => b.bold = b.bold.saturating_sub(1),
-            ("a", false) => b.link = attr(tag, "href").map(|h| resolve(base, &h)),
+            ("a", false) => b.link = attr(tag, "href").map(|h| search::unwrap_redirect(&h).unwrap_or_else(|| resolve(base, &h))),
             ("a", true) => b.link = None,
             ("img", _) => {
                 if let Some(alt) = attr(tag, "alt").filter(|a| !a.is_empty()) {
@@ -550,10 +558,35 @@ fn fetch(url: &str) -> Page {
             Err(e) => page(url, error_page(url, abi::err::name(e)), Security::Local),
         };
     }
-    let u = if url.contains("://") { url.to_string() } else { format!("http://{}", url) };
-    match rt::http::get(&u) {
+    let u = search::to_url(url);
+    let typed_scheme = url.trim().contains("://");
+    let mut got = rt::http::get(&u);
+    // A bare name was tried over HTTPS first: fall back to plain HTTP when the
+    // site does not speak HTTPS at all (not on certificate errors).
+    if !typed_scheme && let (Some(rest), Err(e)) = (u.strip_prefix("https://"), &got) {
+        let no_https = matches!(e, rt::http::Error::Net(x) if *x == -abi::err::ECONNREFUSED)
+            || matches!(e, rt::http::Error::Tls(t) if t.kind() == rt::net::TlsErrorKind::Incompatible);
+        if no_https {
+            got = rt::http::get(&format!("http://{}", rest));
+        }
+    }
+    match got {
         Ok(r) => {
             let text = String::from_utf8_lossy(&r.body).into_owned();
+            // Google sends clients without JavaScript a page with no results:
+            // show the same search from DuckDuckGo's script-free HTML version.
+            if let Some(q) = search::google_query(&r.url).or_else(|| search::google_query(&u))
+                && search::needs_javascript(&text)
+            {
+                rt::println!("browser: google needs javascript, searching duckduckgo for {:?}", q);
+                let mut p = fetch(&search::fallback_url(&q));
+                let note = format!(
+                    "<p><i>{}</i></p>",
+                    esc(&tr("Google search needs JavaScript, which this browser does not run. These results are from DuckDuckGo."))
+                );
+                p.html.insert_str(0, &note);
+                return p;
+            }
             let is_html = r.header("content-type").is_some_and(|c| c.to_ascii_lowercase().contains("text/html")) || text.trim_start().starts_with('<');
             let html = if is_html { text } else { format!("<pre>{}</pre>", esc(&text)) };
             let html = if r.status >= 400 && html.trim().is_empty() { error_page(&r.url, &format!("HTTP {}", r.status)) } else { html };

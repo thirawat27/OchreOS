@@ -1,0 +1,32 @@
+about: Symbolic links from the Terminal on ext4 /home: ln -s, through the link, and refusals (missing folder, existing name); e2fsck stays clean
+arch: all
+fixture: fresh-home
+markers: selftest: PASS | selftest: symlinks on /home (ext4)
+after: terminal: ln /home/docs -> /home/Documents: ok | terminal: ln /no/such/dir/x -> t: | terminal: ln /home/Documents -> t: file exists
+forbidden: panic | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type ln -s /home/Documents docs
+key ret
+sleep 1500
+type ls
+key ret
+sleep 1500
+type ln -s t /no/such/dir/x
+key ret
+sleep 1500
+type ln -s t /home/Documents
+key ret
+sleep 1500
+type ln -s
+key ret
+sleep 1500
+shot symlinks
+post:
+e2fsck-clean

@@ -1,0 +1,40 @@
+about: The resolution changes on QEMU's standard VGA (Bochs DISPI); bad modes are refused and the desktop goes on
+arch: x86_64
+machine: gpu=std
+markers: selftest: PASS | display: Bochs VGA | display: 1600x900
+after: terminal: res 1280x800: ok | display: Bochs VGA 1280x800 | terminal: res 1366x768: refused | terminal: res 9000x9000: refused | terminal: res 0x0: refused | terminal: res 1280x720: ok | terminal: res 1600x900: ok
+forbidden: panic | (terminal) killed | (desktop) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type res 1280x800
+key ret
+sleep 3000
+shot res-1280x800
+type res 1366x768
+key ret
+sleep 1500
+type res 9000x9000
+key ret
+sleep 1500
+type res 0x0
+key ret
+sleep 1500
+type res -5x-5
+key ret
+sleep 1500
+type res banana
+key ret
+sleep 1500
+type res 1280x720
+key ret
+sleep 3000
+shot res-1280x720
+type res 1600x900
+key ret
+sleep 3000

@@ -274,7 +274,6 @@ pub fn app_for(path: &str) -> Option<&'static str> {
         "png" | "bmp" => "imageview",
         "wav" => "wavplay",
         "htm" | "html" => "browser",
-        "wad" => "doom",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "notepad",
         _ => return None,
     })

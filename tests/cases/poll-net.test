@@ -1,0 +1,17 @@
+about: POLL on a TCP socket against a host server: writable once connected, readable when the reply arrives, end of stream (IN|HUP) when the server closes
+arch: all
+fixture: http
+markers: selftest: PASS | selftest: poll: wakes on a write
+after: selftest: poll-net PASS
+forbidden: panic | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest poll-net ${HOST_IP} ${HTTP_PORT}
+key ret
+sleep 8000

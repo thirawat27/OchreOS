@@ -14,7 +14,7 @@ use rt::{println, proc, sys};
 const PAGE: usize = 4096;
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 9] {
+pub fn checks() -> [(&'static str, bool); 10] {
     [
         ("bad UTF-8 path -> EINVAL", crate::run(&["badutf8"]) == 0),
         ("oversized spawn args -> E2BIG", oversized_args()),
@@ -25,6 +25,7 @@ pub fn checks() -> [(&'static str, bool); 9] {
         ("futex wait, huge timeout", futex_huge_timeout()),
         ("process wait, huge timeout", wait_huge_timeout()),
         ("timer limit per process", timer_limit()),
+        ("huge /tmp write -> ENOSPC", crate::run(&["tmphuge"]) == 0),
     ]
 }
 
@@ -46,6 +47,42 @@ pub fn bad_utf8_path() -> i32 {
     let path = [b'/', b't', b'm', b'p', b'/', 0xff, 0xfe];
     let r = sys::call3(sys::OPEN, path.as_ptr() as usize, path.len(), 0);
     if r == -err::EINVAL { 0 } else { 1 }
+}
+
+/// Child: write one byte far past the end of a file in the RAM file system.
+/// It must be refused (the kernel used to panic: the size overflowed, or it
+/// tried to allocate the whole range); the file stays usable.
+pub fn tmp_huge_write() -> i32 {
+    let mut fails = huge_write("/tmp/huge-write", true);
+    if rt::fs::stat("/home").is_ok() {
+        // ext4 may hold a sparse file up to its block limit (16 TiB with 4 KiB
+        // blocks), so only offsets beyond it must be refused.
+        fails += huge_write("/home/.selftest-huge-write", false);
+    }
+    fails
+}
+
+fn huge_write(path: &str, ram: bool) -> i32 {
+    use rt::abi::{open, seek};
+    let Ok(f) = rt::fs::File::open(path, open::READ | open::WRITE | open::CREATE | open::TRUNCATE) else { return 2 };
+    let mut bad = 0;
+    let offsets: &[i64] = if ram { &[1 << 62, i64::MAX - 1, 1 << 40] } else { &[1 << 62, i64::MAX - 1] };
+    for &off in offsets {
+        if f.seek(off, seek::SET).is_err() {
+            continue; // refusing the seek is fine too
+        }
+        if f.write(b"x").is_ok() {
+            println!("selftest: tmphuge: {}: write at {:#x} was not refused", path, off);
+            bad += 1;
+        }
+    }
+    let ok = f.seek(0, seek::SET) == Ok(0) && f.write(b"still fine") == Ok(10) && f.stat().is_ok_and(|s| s.size == 10);
+    if !ok {
+        println!("selftest: tmphuge: {}: file not usable afterwards", path);
+    }
+    drop(f);
+    let _ = rt::fs::remove(path);
+    if ok && bad == 0 { 0 } else { 1 }
 }
 
 /// Spawning with an argument list longer than the kernel accepts is refused

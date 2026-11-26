@@ -113,8 +113,33 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
   sleeping mutex, timed sleeps (deadlines saturate instead of overflowing).
 - `kernel/src/futex.rs`: futexes keyed by (pid, address), dropped when the process ends.
 - `kernel/src/pipe.rs`: 64 KiB pipes with end-of-file and broken-pipe semantics.
+- `kernel/src/poll.rs`: `POLL` over pipes, sockets, files and audio streams (Linux event
+  values). Pipes and the network thread call `poll::notify` on every change; pollers
+  re-check under the wait-queue lock, so no change is missed. Up to 256 entries; a signal
+  ends the wait with `EINTR`.
 - A crashing app (fault or Rust panic) gets a crash dialog and a report in
   `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
+- `kernel/src/signal.rs`: POSIX signals (Linux numbering). Handlers and pending
+  signals per process, a blocked set per thread. Delivery happens on the way back
+  to user mode: registers and FPU state go into a frame on the user stack and the
+  handler returns through a restorer stub in `rt` that calls `SIG_RETURN`, which
+  validates the frame (magic, user addresses only, privileged bits forced to user
+  values, MXCSR masked). A CPU fault becomes `SEGV`/`ILL`/`FPE` when the process
+  handles it; otherwise, or when it faults again inside that handler, the process
+  ends with a crash report. `SLEEP` and `WAIT` end early with `EINTR`. Stop
+  signals are not supported (`ENOSYS`). Ctrl+C in the Terminal sends `SIGINT`.
+- `kernel/src/shm.rs`: shared memory objects (`SHM_CREATE`, a set of zeroed frames held
+  by descriptors and mappings, freed when the last goes) and `MMAP_FD` (an object is
+  mapped shared; a file is copied into a private area).
+- `kernel/src/local.rs`: local stream sockets. A connection is two pipes, so end of file,
+  `EPIPE`, non-blocking mode, `POLL` and `EINTR` behave as on pipes. Names (at most 108
+  bytes) live in a kernel table, not in the file system, and are freed when the listener
+  closes. `LOCAL_PEER` gives the pid at the other end.
+- `kernel/src/pty.rs`: pseudo-terminals. Keys written to the master pass the line
+  discipline (canonical editing, echo, Ctrl+C/Ctrl+\ as signals to the foreground
+  process, Ctrl+D as an end of file kept at its place in the input); the slave's output
+  gets CR LF. Raw mode, a window size (`SIGWINCH`), and `SIGHUP` to the foreground
+  process when the master closes. The Terminal app runs every program on one.
 
 ## System call interface
 
@@ -126,13 +151,14 @@ subsystems.
 
 | Group | Calls |
 |---|---|
-| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16 |
+| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16, `SIG_ACTION` 17, `SIG_MASK` 18, `SIG_RETURN` 19 |
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
-| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110 |
+| local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
 | windows | `WIN_CREATE` 50 … `TIMER_SET` 63 |
 | network | `SOCKET` 70 … `NET_INFO6` 78 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
-| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check) |
+| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104, `GETCWD` 105 |
 
 Structures copied to user space have no hidden padding (every byte is a named field;
 `libs/abi` tests check the sizes), so no kernel memory leaks through them.
@@ -143,7 +169,9 @@ address-space isolation.
 
 ## File systems
 
-A small VFS (`kernel/src/fs/mod.rs`) with mount points:
+A small VFS (`kernel/src/fs/mod.rs`) with mount points. Paths are lexical (`..` resolved
+textually); symbolic links are followed during lookup (at most 40, then `ELOOP`), and the VFS
+never calls into a file system while holding its mount-table spin lock.
 
 | Mount | Contents |
 |---|---|
@@ -177,8 +205,8 @@ A device whose interrupt cannot be set up is polled.
 | Storage | virtio-blk, AHCI, NVMe, USB mass storage |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
-| Display | virtio-gpu (2D, hardware cursor, mode setting) or the firmware framebuffer |
-| Network | e1000, virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC) |
+| Display | virtio-gpu (2D, hardware cursor, mode setting), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
+| Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC) |
 | Audio | Intel HDA, virtio-sound; a mixer thread resamples and mixes up to 16 streams |
 
 ## Window server
@@ -237,4 +265,3 @@ Recorded, not yet acted on (each needs its own change):
 | Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
 | Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
 | Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |
-| DOOM needs clang | `apps/doom/build.rs` | not built on hosts without clang (e.g. plain Windows); `gom` skips it with a note | allow `zig cc` or ship a prebuilt object |

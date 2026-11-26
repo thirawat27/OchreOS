@@ -114,8 +114,16 @@ pub fn panic_screen() {
     }
 }
 
-pub fn set_fb(fb: *mut u32) {
+/// Move the console to another framebuffer (the display mode changed). The
+/// geometry must come along: drawing a new mode with the boot mode's stride
+/// smeared the panic screen across the display.
+pub fn set_fb(fb: *mut u32, width: usize, height: usize, stride: usize) {
     if let Some(c) = CONSOLE.lock().as_mut() {
         c.fb = fb;
+        c.width = width;
+        c.height = height;
+        c.stride = stride;
+        c.col = 0;
+        c.row = 0;
     }
 }

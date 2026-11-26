@@ -23,7 +23,10 @@ fn fault() -> isize {
     -err::EFAULT
 }
 
-pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
+/// Sleepers (`SLEEP`), woken early only by a signal.
+static SLEEP_WQ: sched::WaitQueue = sched::WaitQueue::new();
+
+pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
     let r = match num {
         // ---- process
         sys::EXIT => proc::exit_current(a[0] as i32),
@@ -32,7 +35,36 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         sys::SPAWN_EX => sys_spawn_ex(a[0], a[1], a[2], a[3], a[4]),
         sys::PIPE => sys_pipe(a[0], a[1]),
         sys::DUP2 => sys_dup2(a[0], a[1]),
+        sys::POLL => crate::poll::sys_poll(a[0], a[1], a[2]),
+        sys::DUP => cur().get_fd(a[0]).and_then(|o| cur().alloc_fd_from(0, o)).map(|n| n as isize),
+        sys::FCNTL => sys_fcntl(a[0], a[1], a[2]),
+        sys::FTRUNCATE => sys_ftruncate(a[0], a[1] as u64),
+        sys::FSTAT => sys_fstat(a[0], a[1]),
+        sys::CHDIR => sys_chdir(a[0], a[1]),
+        sys::GETCWD => sys_getcwd(a[0], a[1]),
+        sys::SYMLINK => sys_symlink(a[0], a[1], a[2], a[3]),
+        sys::READLINK => sys_readlink(a[0], a[1], a[2], a[3]),
+        sys::SHM_CREATE => crate::shm::sys_create(a[0]),
+        sys::MMAP_FD => crate::shm::sys_mmap_fd(a[0], a[1], a[2], a[3]),
+        sys::LOCAL_LISTEN => crate::local::sys_listen(a[0], a[1], a[2]),
+        sys::LOCAL_CONNECT => crate::local::sys_connect(a[0], a[1], a[2]),
+        sys::LOCAL_ACCEPT => crate::local::sys_accept(a[0], a[1]),
+        sys::SOCKETPAIR => crate::local::sys_socketpair(a[0], a[1]),
+        sys::LOCAL_PEER => crate::local::sys_peer(a[0]),
+        sys::PTY_OPEN => crate::pty::sys_open(a[0], a[1]),
+        sys::PTY_CTL => crate::pty::sys_ctl(a[0], a[1], a[2]),
+        sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow(&p)).and_then(|i| {
+            user::write_val(a[2], &i.stat())?;
+            Ok(0)
+        }),
         sys::KILL => proc::kill(a[0] as u32).map(|_| 0),
+        sys::SIG_ACTION => crate::signal::action(a[0] as u32, a[1], a[2]).map(|h| h as isize),
+        sys::SIG_MASK => crate::signal::mask(a[0], a[1] as u64).map(|m| m as isize),
+        sys::SIG_SEND => crate::signal::send(a[0] as u32, a[1] as u32).map(|_| 0),
+        sys::SIG_RETURN => match crate::signal::sigreturn(f) {
+            Ok(v) => Ok(v as isize),
+            Err(code) => proc::exit_current(code),
+        },
         sys::WAIT => proc::wait(a[0] as u32, if a[1] == usize::MAX { None } else { Some(a[1] as u64) }).and_then(|c| {
             if a[2] != 0 {
                 user::write_val(a[2], &c)?;
@@ -49,9 +81,11 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
             sched::yield_now();
             Ok(0)
         }
+        // A signal for this thread cuts the sleep short with EINTR.
         sys::SLEEP => {
-            sched::sleep_ms(a[0] as u64);
-            Ok(0)
+            let deadline = crate::hal::now_ns().saturating_add((a[0] as u64).saturating_mul(1_000_000));
+            SLEEP_WQ.wait_until_timeout(Some(deadline), crate::signal::deliverable);
+            if crate::signal::deliverable() { Err(-err::EINTR) } else { Ok(0) }
         }
         sys::THREAD_CREATE => proc::thread_create(a[0], a[1], a[2]).map(|t| t as isize),
         sys::PS => sys_ps(a[0], a[1]),
@@ -297,8 +331,12 @@ fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
             Ok(n as isize)
         }
         FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
-        FdObj::Audio(_) => Err(-err::EINVAL),
+        FdObj::Audio(_) | FdObj::Shm(_) => Err(-err::EINVAL),
+        // A listener carries no data: LOCAL_ACCEPT gives the connections.
+        FdObj::Listener(_) => Err(-err::ENOTCONN),
         FdObj::Pipe(e) => e.read_user(buf, len),
+        FdObj::Local(c) => c.read_user(buf, len),
+        FdObj::Pty(e) => e.read_user(buf, len),
     }
 }
 
@@ -320,6 +358,11 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
         FdObj::Socket(id) => crate::net::send(id, buf, len),
         FdObj::Audio(id) => crate::audio::write(id, buf, len),
         FdObj::Pipe(e) => e.write_user(buf, len),
+        FdObj::Local(c) => c.write_user(buf, len),
+        FdObj::Pty(e) => e.write_user(buf, len),
+        // Shared memory is used through MMAP_FD.
+        FdObj::Shm(_) => Err(-err::EINVAL),
+        FdObj::Listener(_) => Err(-err::ENOTCONN),
     }
 }
 
@@ -364,6 +407,83 @@ fn sys_stat(path: usize, len: usize, out: usize) -> SysResult {
     let st = fs::stat(&p)?;
     user::write_val(out, &st)?;
     Ok(0)
+}
+
+fn sys_fcntl(fd: usize, cmd: usize, arg: usize) -> SysResult {
+    let p = cur();
+    let o = p.get_fd(fd)?;
+    match cmd {
+        abi::fcntl::DUPFD => p.alloc_fd_from(arg, o).map(|n| n as isize),
+        abi::fcntl::GETFL => Ok(match o {
+            FdObj::File(f) => f.flags & (abi::open::READ | abi::open::WRITE | abi::open::APPEND),
+            FdObj::Pipe(e) => {
+                if e.is_write_end() {
+                    abi::open::WRITE
+                } else {
+                    abi::open::READ
+                }
+            }
+            FdObj::Socket(_) | FdObj::Shm(_) | FdObj::Local(_) | FdObj::Listener(_) | FdObj::Pty(_) => abi::open::READ | abi::open::WRITE,
+            FdObj::Audio(_) => abi::open::WRITE,
+        } as isize),
+        _ => Err(-err::EINVAL),
+    }
+}
+
+fn sys_ftruncate(fd: usize, size: u64) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) if f.flags & abi::open::WRITE == 0 => Err(-err::EBADF),
+        FdObj::File(f) => f.inode.truncate(size).map(|_| 0),
+        _ => Err(-err::EINVAL),
+    }
+}
+
+fn sys_fstat(fd: usize, out: usize) -> SysResult {
+    let st = match cur().get_fd(fd)? {
+        FdObj::File(f) => f.inode.stat(),
+        FdObj::Shm(o) => abi::Stat { size: o.len() as u64, ..Default::default() },
+        _ => abi::Stat::default(),
+    };
+    user::write_val(out, &st)?;
+    Ok(0)
+}
+
+fn sys_chdir(path: usize, len: usize) -> SysResult {
+    let p = path_arg(path, len)?;
+    if fs::stat(&p)?.is_dir == 0 {
+        return Err(-err::ENOTDIR);
+    }
+    *cur().cwd.lock() = p;
+    Ok(0)
+}
+
+fn sys_getcwd(buf: usize, len: usize) -> SysResult {
+    let cwd = cur().cwd.lock().clone();
+    if len < cwd.len() {
+        return Err(-err::ERANGE);
+    }
+    user::copy_to_user(buf, cwd.as_bytes())?;
+    Ok(cwd.len() as isize)
+}
+
+fn sys_symlink(target: usize, tlen: usize, link: usize, llen: usize) -> SysResult {
+    // The target is stored as written (relative targets stay relative).
+    if tlen > 4096 {
+        return Err(-err::ENAMETOOLONG);
+    }
+    let t = user::read_str(target, tlen)?;
+    let l = path_arg(link, llen)?;
+    fs::symlink(&t, &l).map(|_| 0)
+}
+
+fn sys_readlink(path: usize, plen: usize, buf: usize, len: usize) -> SysResult {
+    let p = path_arg(path, plen)?;
+    let t = fs::readlink(&p)?;
+    if len < t.len() {
+        return Err(-err::ERANGE);
+    }
+    user::copy_to_user(buf, t.as_bytes())?;
+    Ok(t.len() as isize)
 }
 
 fn sys_fsync(fd: usize) -> SysResult {

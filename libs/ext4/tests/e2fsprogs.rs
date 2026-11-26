@@ -342,3 +342,60 @@ fn unsupported_features_mount_read_only() {
     let fs = mount(&img);
     assert!(fs.read_only(), "quota is not maintained, must be read-only");
 }
+
+/// Symbolic links: created by the crate (inline "fast" targets under 60
+/// bytes, longer ones in a data block) they pass e2fsck and read back through
+/// debugfs; created by mkfs they read back through the crate; removing them
+/// frees everything; bad targets and non-links are refused.
+#[test]
+fn symlinks_interoperate() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("symlinks");
+    let st = t.path("staging");
+    std::fs::create_dir_all(st.join("Documents")).unwrap();
+    std::fs::write(st.join("Documents/a.txt"), b"aaa").unwrap();
+    symlink("Documents/a.txt", &st.join("tool-link"));
+    let img = t.path("img");
+    mkfs(&img, 16, &[], Some(&st));
+    let long_target = format!("/home/{}", "x/".repeat(100)); // 206 bytes: a block, not the inode
+    let mut fs = mount(&img);
+    let root = fs.root();
+    // Made by mkfs.
+    let tl = fs.lookup(root, "tool-link").unwrap();
+    assert_eq!(fs.meta(tl).unwrap().kind, ext4::FileKind::Symlink);
+    assert_eq!(fs.read_link(tl).unwrap(), "Documents/a.txt");
+    // Made by the crate.
+    let short = fs.symlink(root, "short", "Documents/a.txt").unwrap();
+    let long = fs.symlink(root, "long", &long_target).unwrap();
+    assert_eq!(fs.read_link(short).unwrap(), "Documents/a.txt");
+    assert_eq!(fs.read_link(long).unwrap(), long_target);
+    assert_eq!(fs.meta(long).unwrap().size, long_target.len() as u64);
+    // Refused.
+    assert_eq!(fs.symlink(root, "short", "elsewhere"), Err(Error::Exists));
+    assert_eq!(fs.symlink(root, "empty", ""), Err(Error::InvalidName));
+    assert_eq!(fs.symlink(root, "nul", "a\0b"), Err(Error::InvalidName));
+    assert_eq!(fs.symlink(root, "huge", &"y".repeat(5000)), Err(Error::NoSpace));
+    assert_eq!(fs.symlink(root, "bad/name", "t"), Err(Error::InvalidName));
+    let file = fs.lookup_path("Documents/a.txt").unwrap();
+    assert_eq!(fs.symlink(file, "inside-a-file", "t"), Err(Error::NotDir));
+    assert_eq!(fs.read_link(file), Err(Error::InvalidName));
+    assert_eq!(fs.read_link(root), Err(Error::InvalidName));
+    // Writing through a link node is not allowed (the VFS follows links first).
+    assert!(fs.write(short, 0, b"zz").is_err());
+    unmount(fs, &img);
+    fsck_clean(&img);
+    let stat = String::from_utf8_lossy(&debugfs(&img, "stat /short")).into_owned();
+    assert!(stat.contains("Fast link dest: \"Documents/a.txt\""), "{stat}");
+    assert_eq!(debugfs_cat(&img, "/long"), long_target.as_bytes());
+    // Remove both; e2fsck must find nothing left behind.
+    let mut fs = mount(&img);
+    let root = fs.root();
+    fs.remove(root, "short").unwrap();
+    fs.remove(root, "long").unwrap();
+    assert_eq!(fs.lookup(root, "long"), Err(Error::NotFound));
+    unmount(fs, &img);
+    fsck_clean(&img);
+    assert!(String::from_utf8_lossy(&debugfs(&img, "ls /")).find("short").is_none());
+}

@@ -27,7 +27,6 @@ pub enum Icon {
     Browser,
     Music,
     Image,
-    Doom,
     Power,
     Restart,
     Search,
@@ -70,7 +69,6 @@ pub fn for_app(name: &str) -> Icon {
         "browser" => Icon::Browser,
         "wavplay" => Icon::Music,
         "imageview" => Icon::Image,
-        "doom" => Icon::Doom,
         "shot" => Icon::Camera,
         "studio3d" => Icon::Cube,
         "desktop" => Icon::Logo,
@@ -98,7 +96,6 @@ pub fn file_name(icon: Icon) -> &'static str {
         Icon::Browser => "browser",
         Icon::Music => "wavplay",
         Icon::Image => "imageview",
-        Icon::Doom => "doom",
         Icon::Camera => "shot",
         Icon::Cube => "studio3d",
         Icon::App => "app",
@@ -387,7 +384,6 @@ pub fn app_name(app: &str, lang: u32) -> &str {
                 "Music"
             }
         }
-        "doom" => "DOOM",
         "shot" => {
             if th {
                 "จับภาพหน้าจอ"

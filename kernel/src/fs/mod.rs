@@ -49,6 +49,15 @@ pub trait Inode: Send + Sync {
     fn sync(&self) -> FsResult<()> {
         Ok(())
     }
+    /// The target of this symbolic link (`EINVAL` if it is not one).
+    fn readlink(&self) -> FsResult<String> {
+        Err(-err::EINVAL)
+    }
+    /// Create symbolic link `name` -> `target` in this directory
+    /// (`EPERM` on file systems without links, such as FAT).
+    fn symlink(&self, _name: &str, _target: &str) -> FsResult<Arc<dyn Inode>> {
+        Err(-err::EPERM)
+    }
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -80,11 +89,13 @@ pub fn mount(path: &str, fs: Arc<dyn FileSystem>, source: &str) {
 }
 
 pub fn unmount(path: &str) -> bool {
+    // Sync without holding MOUNTS (see `lookup`).
+    let fs = MOUNTS.lock().iter().find(|x| x.path == path).map(|x| x.fs.clone());
+    if let Some(f) = &fs {
+        let _ = f.sync();
+    }
     let mut m = MOUNTS.lock();
     let before = m.len();
-    if let Some(x) = m.iter().find(|x| x.path == path) {
-        let _ = x.fs.sync();
-    }
     m.retain(|x| x.path != path);
     before != m.len()
 }
@@ -149,8 +160,8 @@ impl Inode for RootDir {
     }
     fn lookup(&self, name: &str) -> FsResult<Arc<dyn Inode>> {
         let want = alloc::format!("/{}", name);
-        let m = MOUNTS.lock();
-        m.iter().find(|x| x.path == want).map(|x| x.fs.root()).ok_or(-err::ENOENT)
+        let fs = MOUNTS.lock().iter().find(|x| x.path == want).map(|x| x.fs.clone()).ok_or(-err::ENOENT)?;
+        Ok(fs.root())
     }
     fn readdir(&self) -> FsResult<Vec<DirEntry>> {
         let m = MOUNTS.lock();
@@ -174,26 +185,94 @@ pub fn dirent(name: &str, size: u64, dir: bool, mtime: u64) -> DirEntry {
 }
 
 /// Resolve an absolute normalised path to an inode.
+///
+/// Never call into a file system while holding `MOUNTS`: it is a spin lock
+/// (interrupts off), and a file system may sleep (ext4 and FAT take a mutex
+/// that a disk check holds for seconds). That used to deadlock the machine
+/// during a repair of the mounted /home: a lookup slept holding `MOUNTS`, the
+/// flusher spun on it with interrupts off, and the disk interrupt the repair
+/// waited for never came.
 pub fn lookup(path: &str) -> FsResult<Arc<dyn Inode>> {
-    let (root, rest) = {
-        let m = MOUNTS.lock();
-        let mut found: Option<(Arc<dyn Inode>, String)> = None;
-        for x in m.iter() {
-            if path == x.path || (path.starts_with(&x.path) && path.as_bytes().get(x.path.len()) == Some(&b'/')) {
-                found = Some((x.fs.root(), String::from(&path[x.path.len()..])));
-                break;
+    resolve(path, true)
+}
+
+/// Like [`lookup`], but a symbolic link as the last component is returned
+/// itself (for `READLINK` and `lstat`-like uses).
+pub fn lookup_nofollow(path: &str) -> FsResult<Arc<dyn Inode>> {
+    resolve(path, false)
+}
+
+/// Most symbolic links followed while resolving one path (then `ELOOP`).
+const MAX_LINK_HOPS: usize = 40;
+
+/// Walk `path` component by component, following symbolic links: a link in the
+/// middle always, the last one if `follow_last`. A link's target is resolved
+/// against the directory holding the link (or `/` if absolute), then the walk
+/// restarts with the rest of the path; paths stay lexical (`..` is resolved
+/// textually, as everywhere in the VFS).
+fn resolve(path: &str, follow_last: bool) -> FsResult<Arc<dyn Inode>> {
+    let mut path = String::from(path);
+    let mut hops = 0;
+    'restart: loop {
+        let (mut cur, start) = mount_root(&path);
+        let comps: Vec<String> = path[start..].split('/').filter(|c| !c.is_empty()).map(String::from).collect();
+        let mut walked = String::from(&path[..start]);
+        for (i, comp) in comps.iter().enumerate() {
+            let next = cur.lookup(comp)?;
+            let last = i + 1 == comps.len();
+            if (!last || follow_last) && next.stat().is_link != 0 {
+                hops += 1;
+                if hops > MAX_LINK_HOPS {
+                    return Err(-err::ELOOP);
+                }
+                let target = next.readlink()?;
+                let rest = comps[i + 1..].join("/");
+                let dir = if walked.is_empty() { String::from("/") } else { walked.clone() };
+                path = normalize(&dir, &alloc::format!("{}/{}", target, rest));
+                continue 'restart;
             }
+            if !walked.ends_with('/') {
+                walked.push('/');
+            }
+            walked.push_str(comp);
+            cur = next;
         }
-        match found {
-            Some(f) => f,
-            None => (Arc::new(RootDir) as Arc<dyn Inode>, String::from(path)),
-        }
-    };
-    let mut cur = root;
-    for comp in rest.split('/').filter(|c| !c.is_empty()) {
-        cur = cur.lookup(comp)?;
+        return Ok(cur);
     }
-    Ok(cur)
+}
+
+/// The root inode of the mount holding `path` and the length of the mount path
+/// (or the virtual root directory and 0).
+fn mount_root(path: &str) -> (Arc<dyn Inode>, usize) {
+    let found = {
+        let m = MOUNTS.lock();
+        m.iter()
+            .find(|x| path == x.path || (path.starts_with(&x.path) && path.as_bytes().get(x.path.len()) == Some(&b'/')))
+            .map(|x| (x.fs.clone(), x.path.len()))
+    };
+    match found {
+        Some((fs, n)) => (fs.root(), n),
+        None => (Arc::new(RootDir) as Arc<dyn Inode>, 0),
+    }
+}
+
+/// Create symbolic link `link` (an absolute path) pointing at `target`.
+pub fn symlink(target: &str, link: &str) -> FsResult<()> {
+    if target.is_empty() || target.contains('\0') {
+        return Err(-err::EINVAL);
+    }
+    let _g = FS_LOCK.lock();
+    let (p, n) = split_parent(link)?;
+    let dir = lookup(p)?;
+    if dir.lookup(n).is_ok() {
+        return Err(-err::EEXIST);
+    }
+    dir.symlink(n, target).map(|_| ())
+}
+
+/// The target of the symbolic link at `path`.
+pub fn readlink(path: &str) -> FsResult<String> {
+    lookup_nofollow(path)?.readlink()
 }
 
 fn split_parent(path: &str) -> FsResult<(&str, &str)> {

@@ -10,6 +10,7 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::mm::user;
 use crate::sched::WaitQueue;
@@ -35,14 +36,14 @@ pub struct Pipe {
 pub struct PipeEnd {
     pipe: Arc<Pipe>,
     write: bool,
-    nonblock: bool,
+    nonblock: AtomicBool,
 }
 
 /// Create a pipe; returns (read end, write end).
 pub fn new(nonblock_read: bool, nonblock_write: bool) -> (Arc<PipeEnd>, Arc<PipeEnd>) {
     let p = Arc::new(Pipe { state: SpinLock::named("pipe", State { data: VecDeque::new(), readers: 1, writers: 1 }), wq: WaitQueue::new() });
-    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: nonblock_read });
-    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: nonblock_write });
+    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: AtomicBool::new(nonblock_read) });
+    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: AtomicBool::new(nonblock_write) });
     (r, w)
 }
 
@@ -51,6 +52,7 @@ impl Pipe {
         // Never called with the state lock held (wait conditions take it
         // while holding the wait queue lock).
         self.wq.wake_all();
+        crate::poll::notify();
     }
 }
 
@@ -79,12 +81,17 @@ impl PipeEnd {
             }
             false
         };
-        if self.nonblock {
+        if self.nonblock.load(Ordering::Relaxed) {
             if !take(&mut out, &mut eof) {
                 return Err(-err::EAGAIN);
             }
-        } else if !p.wq.wait_until_timeout(None, || take(&mut out, &mut eof)) {
-            return Err(-err::EINTR); // the process is being killed
+        } else {
+            // A signal for this thread ends the wait with EINTR (no data is
+            // lost: nothing was taken).
+            let woke = p.wq.wait_until_timeout(None, || take(&mut out, &mut eof) || crate::signal::deliverable());
+            if !woke || (out.is_empty() && !eof) {
+                return Err(-err::EINTR); // killed, or a signal
+            }
         }
         if !out.is_empty() {
             p.changed();
@@ -118,18 +125,30 @@ impl PipeEnd {
                 done += n;
                 true
             };
-            let ok = if self.nonblock { put() } else { p.wq.wait_until_timeout(None, &mut put) };
+            let nonblock = self.nonblock.load(Ordering::Relaxed);
+            let mut signalled = false;
+            let ok = if nonblock {
+                put()
+            } else {
+                let woke = p.wq.wait_until_timeout(None, || {
+                    put() || {
+                        signalled = crate::signal::deliverable();
+                        signalled
+                    }
+                });
+                woke && !signalled
+            };
             if broken {
                 return if done > 0 { Ok(done) } else { Err(-err::EPIPE) };
             }
             if !ok {
-                if self.nonblock {
+                if nonblock {
                     return if done > 0 { Ok(done) } else { Err(-err::EAGAIN) };
                 }
                 return if done > 0 { Ok(done) } else { Err(-err::EINTR) };
             }
             p.changed();
-            if self.nonblock && done < data.len() {
+            if nonblock && done < data.len() {
                 // Took what fitted; do not wait for more room.
                 let full = p.state.lock().data.len() >= CAPACITY;
                 if full {
@@ -138,6 +157,40 @@ impl PipeEnd {
             }
         }
         Ok(done)
+    }
+
+    /// Make waiting calls on this end return `EAGAIN` instead (or wait again).
+    pub fn set_nonblock(&self, on: bool) {
+        self.nonblock.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_write_end(&self) -> bool {
+        self.write
+    }
+
+    /// `POLL` events of this end: readable (data, or end of file), writable
+    /// (room, or the reader is gone, which a write reports as EPIPE).
+    pub fn poll_events(&self) -> u16 {
+        use abi::poll::{ERR, HUP, IN, OUT};
+        let s = self.pipe.state.lock();
+        if self.write {
+            if s.readers == 0 {
+                OUT | ERR
+            } else if s.data.len() < CAPACITY {
+                OUT
+            } else {
+                0
+            }
+        } else {
+            let mut e = 0;
+            if !s.data.is_empty() {
+                e |= IN;
+            }
+            if s.writers == 0 {
+                e |= IN | HUP;
+            }
+            e
+        }
     }
 
     /// `READ` into user memory.

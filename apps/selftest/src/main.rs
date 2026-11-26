@@ -6,6 +6,12 @@
 extern crate alloc;
 
 mod edge;
+mod files;
+mod locals;
+mod polls;
+mod ptys;
+mod shm;
+mod signals;
 
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -46,7 +52,33 @@ fn main() -> i32 {
         Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
         Some("badutf8") => return edge::bad_utf8_path(),
         Some("munmaphole") => return edge::touch_unmapped_hole(),
+        Some("tmphuge") => return edge::tmp_huge_write(),
+        Some("files-cwd") => return files::cwd_child(),
+        Some("shm-child") => return shm::child(),
+        // `selftest diskcheck MOUNT [repair]`: the Recovery app's disk check, without the UI.
+        Some("diskcheck") => {
+            let mount = args.get(1).map(|s| s.as_str()).unwrap_or("/home");
+            let repair = args.get(2).is_some_and(|s| s == "repair");
+            let flags = if repair { rt::abi::disk_check::REPAIR | rt::abi::disk_check::FREE_LOST } else { 0 };
+            return match rt::disk_check(mount, flags) {
+                Ok(text) => {
+                    for l in text.lines().take(40) {
+                        println!("diskcheck: {}", l);
+                    }
+                    println!("diskcheck: done {} {}", mount, if repair { "repair" } else { "check" });
+                    0
+                }
+                Err(e) => {
+                    println!("diskcheck: {}: error {}", mount, rt::abi::err::name(e));
+                    1
+                }
+            };
+        }
         Some("edge") => return edge::run_all(),
+        Some(n) if n.starts_with("sig-") => return signals::child(n),
+        Some(n) if n.starts_with("poll-") => return polls::child(n),
+        Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
+        Some(n) if n.starts_with("pty-") => return ptys::child(n),
         Some("expect") => return expect_file(args.get(1).map(|s| s.as_str()).unwrap_or(""), &args[2.min(args.len())..].join(" ")),
         _ => return orchestrate(),
     }
@@ -412,6 +444,24 @@ fn orchestrate() -> i32 {
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     check("pipes as a child's stdio", pipe_roundtrip());
     for (name, ok) in edge::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in signals::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in polls::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in files::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in shm::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in locals::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in ptys::checks() {
         check(name, ok);
     }
     if rt::audio::info().present != 0 {

@@ -1,0 +1,31 @@
+about: x86_64 on the paravirtual GPU (virtio-gpu, hardware cursor) instead of standard VGA: resolutions change, bad ones are refused
+arch: x86_64
+machine: gpu=virtio
+markers: selftest: PASS | gpu: virtio-gpu 1600x900 | cursor hw
+after: terminal: res 1280x800: ok | terminal: res 1920x1080: ok | terminal: res 9000x9000: refused | terminal: res 0x0: refused | terminal: res 1600x900: ok
+forbidden: panic | (terminal) killed | (desktop) killed | gpu: command | stopped responding
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type res 1280x800
+key ret
+sleep 3000
+shot virtio-1280x800
+type res 1920x1080
+key ret
+sleep 3000
+shot virtio-1920x1080
+type res 9000x9000
+key ret
+sleep 1500
+type res 0x0
+key ret
+sleep 1500
+type res 1600x900
+key ret
+sleep 3000

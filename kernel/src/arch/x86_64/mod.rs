@@ -421,7 +421,7 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
     if f.vector < 32 {
         exception(f);
         if f.is_user() {
-            crate::proc::on_return_to_user();
+            crate::proc::on_return_to_user(f);
         }
         return;
     }
@@ -456,7 +456,7 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
         crate::sched::preempt_point(f.is_user());
     }
     if f.is_user() {
-        crate::proc::on_return_to_user();
+        crate::proc::on_return_to_user(f);
     }
 }
 
@@ -468,7 +468,7 @@ extern "C" fn x86_syscall(f: &mut TrapFrame) {
     f.set_return(r as usize);
     hal::irq_disable();
     crate::sched::preempt_point(true);
-    crate::proc::on_return_to_user();
+    crate::proc::on_return_to_user(f);
 }
 
 fn exception(f: &mut TrapFrame) {
@@ -482,7 +482,7 @@ fn exception(f: &mut TrapFrame) {
             hal::irq_enable();
             let handled = crate::proc::handle_page_fault(addr, write, exec);
             hal::irq_disable();
-            if handled {
+            if handled || crate::signal::fault(abi::fault::PAGE_FAULT) {
                 return;
             }
             crate::proc::user_fault(abi::fault::PAGE_FAULT, addr, f.pc());
@@ -496,6 +496,9 @@ fn exception(f: &mut TrapFrame) {
             13 => abi::fault::PROTECTION,
             _ => abi::fault::OTHER,
         };
+        if crate::signal::fault(kind) {
+            return;
+        }
         crate::proc::user_fault(kind, 0, f.pc());
     }
     let name = match v {

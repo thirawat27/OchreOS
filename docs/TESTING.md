@@ -12,7 +12,10 @@ cargo gom suite --arch all
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.
 
-The two architectures run in parallel (each has its own disk images); a summary is
+The suite uses its own writable images (`build/suite-home-<arch>.img`, `suite-usb-…`,
+`suite-*vars.fd`), so a machine started with `cargo gom run` can stay open meanwhile.
+Every case also fails on the kernel line `BUG: sleeping lock` (a sleeping lock waited on
+with interrupts off). The two architectures run in parallel (each has its own disk images); a summary is
 printed and written to `build/suite-report.txt`, and each case's serial log is kept as
 `build/suite-<arch>-<case>.log`.
 
@@ -70,6 +73,13 @@ the whole suite.
 | `safe-mode` | core | the safe-mode entry runs on one CPU |
 | `disk-nvme`, `disk-ahci` | compatibility | `/home` on NVMe and SATA; virtio-net; firmware framebuffer |
 | `arm-gicv2-dt` | compatibility | AArch64 with GICv2 and a device tree (like a Raspberry Pi 4) |
+| `disk-repair-mounted` | incident | the Recovery app's check and repair of the mounted `/home`, twice (it used to deadlock the machine and damage the journal); `/tmp` gives an error; `e2fsck` clean afterwards |
+| `poll-net` | core | `POLL` on a TCP socket: writable after connecting, readable when the reply arrives, `IN`+`HUP` when the server closes |
+| `signals` | core | Ctrl+C sends SIGINT to the Terminal's foreground program; `kill` with a missing pid, pid 0, a stop signal or an unknown signal gives an error |
+| `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
+| `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
+| `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
+| `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 
 ### What the self-test covers
@@ -78,7 +88,42 @@ the whole suite.
 two processes interleave (preemption); executing a data page, passing a kernel pointer,
 writing through a null pointer and writing to code each kill only the offending process;
 W+X mappings are refused; FPU state is per process; threads and futex mutexes;
-`mprotect` RW→RX; `getrandom`; pipes as a child's standard I/O; audio plays in real time.
+`mprotect` RW→RX; `getrandom`; pipes as a child's standard I/O; audio plays in real time;
+signals (`apps/selftest/src/signals.rs`): a handler runs, integer and FPU registers are
+identical with and without a signal in the middle of a computation, a blocked signal waits
+for unblocking, a null write reaches a `SIGSEGV` handler, `SIGTERM` ends a process, an
+ignored signal is dropped, `SLEEP` ends with `EINTR`, `SIGCHLD` reaches the parent; and the
+negative cases: `SIGKILL`/stop signals and out-of-range numbers refused, kernel-address
+handlers refused, no such process, `SIG_RETURN` without a frame ends the caller, a forged
+frame with a kernel program counter ends the caller, and a forged frame asking for IOPL 3 /
+EL1 and an invalid MXCSR resumes in user mode;
+`POLL` (`apps/selftest/src/polls.rs`): pipe readiness, `HUP`/`ERR` after the other end
+closes, a poll sleeping until another thread writes (also with a timeout near 2^64 ms), the
+time limit, `EINTR` from a signal, and the negative cases: unopened descriptors give `NVAL`,
+negative ones are skipped, more than 256 entries or a count near 2^64 give `EINVAL`, and a
+kernel-address array ends the caller;
+file calls (`apps/selftest/src/files.rs`): `DUP`, `FCNTL` (`DUPFD`, `GETFL`), `FTRUNCATE`
+shrinking and growing with zeros and `FSTAT` on `/tmp` and on ext4 `/home`, `CHDIR`/`GETCWD`
+with relative paths; and the negative cases: unopened descriptors, a full descriptor table
+(`EMFILE`), `DUPFD` past the table, sizes of 2^62 and 2^64, a read-only file, a pipe, `CHDIR`
+to a file or a missing directory, a too-small `GETCWD` buffer (nothing written) and a path
+that is not UTF-8; symbolic links on `/tmp` and ext4 (relative, absolute, chained, loops give
+`ELOOP`, an empty target given as a dangling pointer is `EINVAL`, not a kill);
+shared memory (`apps/selftest/src/shm.rs`): an object shared with a child, kept while mapped
+and freed after, a file mapping is a private copy; and the negative cases: past the end,
+misaligned offsets, W+X, a pipe, a write-only file, sizes of 0, 2^40 and more than memory;
+local sockets (`apps/selftest/src/locals.rs`): a pair both ways, a client process talking to
+a server (each sees the other's pid), data before a close then end of file and `EPIPE`, names
+taken (`EADDRINUSE`) and freed when the listener closes (a waiting client reads end of file),
+a full queue gives `EAGAIN`, `POLL` readiness, a signal ends a blocking accept or read with
+`EINTR`; and 17 refusals (empty, too long or NUL names, backlog 0 or too big, unknown flags,
+accept on a pipe or a connected socket, reading a listener, nobody listening);
+pseudo-terminals (`apps/selftest/src/ptys.rs`): lines and echo, Backspace (a whole UTF-8
+character), Ctrl+U, nothing readable before Enter, an end of file between two lines stays
+between them, raw mode (keys unechoed, Ctrl+C as a byte), CR LF output, Ctrl+C and a resize
+reaching a child as `SIGINT`/`SIGWINCH`, closing the master ending the child with `SIGHUP`;
+and the negative cases: an over-long line is cut at 4096 bytes, a flood of keys never blocks
+the typist, `ENOTTY` on a pipe, bad sizes, modes, commands and pids.
 
 And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -93,6 +138,7 @@ And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge
 | a futex wait with a timeout near 2^64 ms waits and is woken | deadline overflow (an immediate time-out) |
 | waiting for a process with a timeout near 2^64 ms waits until it ends | the same, in `WAIT` |
 | a process cannot create unlimited timers | unbounded kernel memory per process |
+| a write at offset 2^62, 2^63−1 or 1 TiB in `/tmp` (and past ext4's limit in `/home`) gives `ENOSPC`; the file stays usable | the RAM file system resizing without checks: one write panicked the kernel |
 
 ## Writing a case
 
@@ -135,7 +181,7 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
-`disk=virtio|ahci|nvme`, `net=e1000|virtio|none`, `gpu=std|virtio`, `smp=N`,
+`disk=virtio|ahci|nvme`, `net=e1000|virtio|rtl8139|none`, `gpu=std|virtio`, `smp=N`,
 `audio=hda|virtio|none`, `boot=normal|verbose|safe|recovery`.
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,

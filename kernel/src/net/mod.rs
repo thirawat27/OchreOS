@@ -429,6 +429,7 @@ fn net_main(dev: Box<dyn NetDevice>) {
         if changed || t - last_wake > 250_000_000 {
             last_wake = t;
             SOCK_WQ.wake_all();
+            crate::poll::notify();
         }
         if configured && !NTP_STARTED.swap(true, Ordering::AcqRel) {
             crate::sched::spawn_kernel("ntp", ntp_main);
@@ -910,6 +911,42 @@ fn info6() -> NetInfo6 {
         }
     });
     i
+}
+
+/// `POLL` events of socket `id` owned by the calling process.
+pub fn poll_events(id: u32) -> u16 {
+    use abi::poll::{ERR, HUP, IN, NVAL, OUT};
+    let pid = proc::current_pid();
+    with_stack(|s| {
+        let Ok(sk) = s.sock(id, pid) else { return NVAL };
+        match sk.kind {
+            Kind::Tcp => {
+                let t = s.sockets.get::<tcp::Socket>(sk.handle);
+                if sk.remote.is_none() {
+                    return 0; // not connected yet: nothing to wait for
+                }
+                let mut e = 0;
+                if t.can_recv() {
+                    e |= IN;
+                }
+                if !t.may_recv() {
+                    e |= IN | HUP; // end of stream: a read returns 0 at once
+                }
+                if t.can_send() {
+                    e |= OUT;
+                }
+                if t.state() == tcp::State::Closed {
+                    e |= HUP | ERR;
+                }
+                e
+            }
+            Kind::Udp => {
+                let u = s.sockets.get::<udp::Socket>(sk.handle);
+                (if u.can_recv() { IN } else { 0 }) | (if u.can_send() { OUT } else { 0 })
+            }
+        }
+    })
+    .unwrap_or(NVAL)
 }
 
 /// The fd referring to socket `id` was closed (or its process exited).

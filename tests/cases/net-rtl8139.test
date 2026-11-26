@@ -1,0 +1,30 @@
+about: Realtek RTL8139: DHCP, IPv6 SLAAC and HTTP through it; a 404 and a refused port give errors, not hangs
+arch: all
+fixture: http
+machine: net=rtl8139
+markers: selftest: PASS | rtl8139: 8192-byte receive ring | net: rtl8139 mac | (DHCP) | net: IPv6 SLAAC address
+after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | /chunked -> 200 | /missing -> 404 | ${HOST_IP}:1/: | terminal: ping ${HOST_IP}: 3 sent
+forbidden: panic | bad receive header | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/missing
+key ret
+sleep 4000
+type http get http://${HOST_IP}:1/
+key ret
+sleep 4000
+type ping ${HOST_IP} 3
+key ret
+sleep 5000

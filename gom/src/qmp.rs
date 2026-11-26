@@ -222,7 +222,7 @@ pub struct ScriptEnv<'a> {
 /// |---|---|
 /// | `key a`, `key ctrl+s` | press a key combination (QEMU qcodes) |
 /// | `type text` | type text (US layout) |
-/// | `move x y`, `rel dx dy`, `screen w h` | move the pointer (absolute positions are relative to `screen`, default 1280x800) |
+/// | `move x y`, `rel dx dy`, `screen w h` | move the pointer (absolute positions are relative to `screen`, default 1600x900) |
 /// | `click`, `dclick`, `down`, `up` | left button |
 /// | `device id` | send input to that QEMU device (`device` alone: the default) |
 /// | `sleep ms` | pause |
@@ -235,7 +235,7 @@ pub struct ScriptEnv<'a> {
 /// Returns the list of failed steps (empty: all passed).
 pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
     let mut failed = Vec::new();
-    let (mut sw, mut sh) = (1280, 800);
+    let (mut sw, mut sh) = (1600, 900);
     let nums = |rest: &str| -> Vec<i32> { rest.split_whitespace().filter_map(|x| x.parse().ok()).collect() };
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();

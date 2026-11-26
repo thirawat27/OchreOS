@@ -69,7 +69,7 @@ fn firmware(arch: Arch) -> (PathBuf, PathBuf) {
                 "/usr/share/qemu/edk2-x86_64-code.fd",
                 "edk2-x86_64-code.fd",
             ]));
-            let vars = b.join("ovmf-vars.fd");
+            let vars = crate::image_path("ovmf-vars.fd");
             if !vars.exists() {
                 let src = find_first(&firmware_candidates(&[
                     "/usr/share/OVMF/OVMF_VARS_4M.fd",
@@ -90,7 +90,7 @@ fn firmware(arch: Arch) -> (PathBuf, PathBuf) {
                 "/usr/share/qemu/edk2-aarch64-code.fd",
                 "edk2-aarch64-code.fd",
             ]));
-            let vars = b.join("aavmf-vars.fd");
+            let vars = crate::image_path("aavmf-vars.fd");
             if !vars.exists() {
                 let src = find_first(&firmware_candidates(&[
                     "/usr/share/AAVMF/AAVMF_VARS.fd",
@@ -304,9 +304,11 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("virtio-blk-pci,drive=hd0");
         }
     }
-    // Display: virtio-gpu by default on AArch64 (1280x800), std VGA on x86_64;
-    // `--gpu std` selects the firmware framebuffer (ramfb) on AArch64.
-    let gpu = if o.gpu.is_empty() && arch == Arch::Aarch64 { "virtio" } else { o.gpu.as_str() };
+    // Display: the paravirtual GPU (virtio-gpu: driver mode setting, hardware
+    // cursor, follows the window size) by default, 1600x900 (16:9).
+    // `--gpu std` selects standard VGA on x86_64 and the firmware framebuffer
+    // (ramfb) on AArch64.
+    let gpu = if o.gpu.is_empty() { "virtio" } else { o.gpu.as_str() };
     match (gpu, arch) {
         ("virtio", _) => {
             if arch == Arch::X86_64 {
@@ -314,7 +316,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
                 push("none");
             }
             push("-device");
-            push("virtio-gpu-pci,xres=1280,yres=800");
+            push("virtio-gpu-pci,xres=1600,yres=900");
         }
         (_, Arch::X86_64) => {
             push("-vga");
@@ -369,7 +371,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             None => push("user,id=net0,ipv4=on,ipv6=on"),
         }
         push("-device");
-        push(if arch == Arch::X86_64 && o.net != "virtio" { "e1000,netdev=net0" } else { "virtio-net-pci,netdev=net0" });
+        push(match o.net.as_str() {
+            "rtl8139" => "rtl8139,netdev=net0",
+            "virtio" => "virtio-net-pci,netdev=net0",
+            _ if arch == Arch::X86_64 => "e1000,netdev=net0",
+            _ => "virtio-net-pci,netdev=net0",
+        });
     }
     // Sound: HD Audio on x86_64, virtio-sound on AArch64.
     push("-audiodev");
@@ -403,7 +410,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
 
 /// The USB stick image attached when it exists.
 pub fn usb_stick_path(arch: Arch) -> PathBuf {
-    build_dir().join(format!("usb-{}.img", arch.name()))
+    crate::image_path(&format!("usb-{}.img", arch.name()))
 }
 
 /// `cargo gom run` / `debug`: QEMU with a window and the serial port on stdio.

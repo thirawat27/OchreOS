@@ -33,16 +33,18 @@ struct Term {
     selecting: bool,
     ping: Option<PingJob>,
     job: Option<Job>,
+    /// Text rows and columns that fit the window (the job's terminal size).
+    grid: (u16, u16),
 }
 
-/// A program running in the foreground: its output is shown as it arrives
-/// and typed lines go to its standard input.
+/// A program running in the foreground on a pseudo-terminal: its output is
+/// shown as it arrives and typed lines (or, in raw mode, keys) go to it.
 struct Job {
     pid: u32,
     name: String,
-    /// Write end of the program's stdin pipe (None after Ctrl+D).
+    /// The terminal's master end, for typing (a copy of `out`).
     stdin: Option<usize>,
-    /// Read end of the pipe carrying its stdout and stderr.
+    /// The terminal's master end, for reading the program's output.
     out: usize,
     /// Output after the last newline (shown on the input row, e.g. a prompt).
     pending: String,
@@ -138,6 +140,7 @@ fn main() -> i32 {
         selecting: false,
         ping: None,
         job: None,
+        grid: (24, 80),
     };
     let info = rt::sysinfo();
     t.print(&alloc::format!("Ochre OS 0.1 — {} · {} CPUs · {} MB RAM", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20), 1);
@@ -208,6 +211,15 @@ fn selected_text(t: &Term) -> String {
 }
 
 fn handle(win: &mut Window, t: &mut Term, e: &Event) {
+    // Keep the job's terminal size in step with the window (SIGWINCH on change).
+    let cw = fonts().x_of("M", SIZE, Style::Mono, 1).max(1);
+    let grid = (visible_rows(win).min(4096) as u16, (text_area(win).w / cw).clamp(1, 4096) as u16);
+    if grid != t.grid {
+        t.grid = grid;
+        if let Some(j) = &t.job {
+            let _ = rt::pty::set_size(j.out, grid.0, grid.1);
+        }
+    }
     match e.kind {
         ev::KEY_DOWN => {
             let ctrl = e.mods & mods::CTRL != 0;
@@ -331,9 +343,9 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
     }
 }
 
-const COMMANDS: [&str; 34] = [
+const COMMANDS: [&str; 36] = [
     "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write", "date",
-    "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res",
+    "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res", "ln", "readlink",
 ];
 
 fn complete(t: &mut Term) {
@@ -389,8 +401,9 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("cat <file>", "print a file"),
                 ("write <file> <text>", "write text to a file"),
                 ("mkdir, rm [-r], mv, cp, touch", "manage files"),
+                ("ln -s <target> <link>, readlink", "symbolic links"),
                 ("ps", "list processes"),
-                ("kill <pid>", "stop a process"),
+                ("kill [-SIG] <pid>", "send a signal (default TERM; -9 ends at once)"),
                 ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
                 ("<program> [args]", "run a program here and show its output"),
                 ("  Ctrl+C / Ctrl+D", "stop the program / end its input"),
@@ -434,7 +447,11 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 Ok(mut v) => {
                     v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name().cmp(b.name())));
                     for d in v {
-                        if d.is_dir != 0 {
+                        let full = rt::fs::join(&p, d.name());
+                        if rt::fs::lstat(&full).is_ok_and(|s| s.is_link != 0) {
+                            let target = rt::fs::read_link(&full).unwrap_or_default();
+                            t.print(&alloc::format!("  {} -> {}", d.name(), target), 3);
+                        } else if d.is_dir != 0 {
                             t.print(&alloc::format!("  {:<36} <dir>", alloc::format!("{}/", d.name())), 4);
                         } else {
                             t.out(&alloc::format!("  {:<36} {:>10}", d.name(), ui::dialog::human_size(d.size)));
@@ -442,6 +459,28 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                     }
                 }
                 Err(e) => t.err(&alloc::format!("ls: {}: {}", p, errstr(e))),
+            }
+        }
+        "ln" => {
+            // ln -s TARGET LINK (only symbolic links; the target is stored as written).
+            let (Some(&"-s"), Some(target), Some(link)) = (args.get(1), args.get(2), args.get(3)) else {
+                return t.err("usage: ln -s <target> <link>");
+            };
+            let l = t.abs(link);
+            match rt::fs::symlink(target, &l) {
+                Ok(()) => rt::println!("terminal: ln {} -> {}: ok", l, target),
+                Err(e) => {
+                    rt::println!("terminal: ln {} -> {}: {}", l, target, errstr(e));
+                    t.err(&alloc::format!("ln: {}: {}", l, errstr(e)))
+                }
+            }
+        }
+        "readlink" => {
+            let Some(a) = args.get(1) else { return t.err("usage: readlink <link>") };
+            let l = t.abs(a);
+            match rt::fs::read_link(&l) {
+                Ok(target) => t.out(&target),
+                Err(e) => t.err(&alloc::format!("readlink: {}: {}", l, errstr(e))),
             }
         }
         "cat" => {
@@ -525,11 +564,28 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             }
         }
         "kill" => {
-            for a in &args[1..] {
+            // kill [-SIGNAL] PID...: SIGTERM by default; -9, -KILL, -SIGINT etc.
+            let (s, pids) = match args.get(1) {
+                Some(a) if a.starts_with('-') => match parse_signal(&a[1..]) {
+                    Some(s) => (s, &args[2..]),
+                    None => return t.err(&alloc::format!("kill: unknown signal '{}'", &a[1..])),
+                },
+                _ => (abi::sig::TERM, &args[1..]),
+            };
+            if pids.is_empty() {
+                return t.err("usage: kill [-SIGNAL] <pid>...");
+            }
+            for a in pids {
                 match a.parse::<u32>() {
-                    Ok(pid) => match rt::proc::kill(pid) {
-                        Ok(()) => t.print(&alloc::format!("killed {}", pid), 5),
-                        Err(e) => t.err(&alloc::format!("kill: {}: {}", pid, errstr(e))),
+                    Ok(pid) => match rt::signal::send(pid, s) {
+                        Ok(()) => {
+                            rt::println!("terminal: kill {} {}: ok", abi::sig::name(s), pid);
+                            t.print(&alloc::format!("sent {} to {}", abi::sig::name(s), pid), 5)
+                        }
+                        Err(e) => {
+                            rt::println!("terminal: kill {} {}: {}", abi::sig::name(s), pid, errstr(e));
+                            t.err(&alloc::format!("kill: {}: {}", pid, errstr(e)))
+                        }
                     },
                     Err(_) => t.err(&alloc::format!("kill: invalid pid '{}'", a)),
                 }
@@ -761,8 +817,14 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 return;
             };
             match rt::config_set(abi::config::RESOLUTION, (w << 16) | h) {
-                Ok(()) => t.out(&alloc::format!("resolution set to {}x{}", w, h)),
-                Err(e) => t.err(&alloc::format!("res: {}x{}: {}", w, h, errstr(e))),
+                Ok(()) => {
+                    rt::println!("terminal: res {}x{}: ok", w, h);
+                    t.out(&alloc::format!("resolution set to {}x{}", w, h))
+                }
+                Err(e) => {
+                    rt::println!("terminal: res {}x{}: refused", w, h);
+                    t.err(&alloc::format!("res: {}x{}: {}", w, h, errstr(e)))
+                }
             }
         }
         "shutdown" => rt::shutdown(),
@@ -821,47 +883,102 @@ fn split_args(line: &str) -> Vec<String> {
     out
 }
 
-/// Start a program as the foreground job, with its stdio connected to this
-/// terminal.
+/// Start a program as the foreground job on a new pseudo-terminal.
 fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
-    use abi::pipe::*;
     if t.job.is_some() {
         return Err(-abi::err::EBUSY);
     }
-    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE)?;
-    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ) {
-        Ok(p) => p,
+    let (m, s) = rt::pty::open(rt::pty::MASTER_NONBLOCK)?;
+    // This window draws the line being typed itself, so the terminal does not echo.
+    let _ = rt::pty::set_mode(m, rt::pty::DEFAULT_MODE & !rt::pty::ECHO);
+    let _ = rt::pty::set_size(m, t.grid.0, t.grid.1);
+    let keys = match rt::fs::dup(m) {
+        Ok(k) => k,
         Err(e) => {
-            rt::fs::close_fd(in_r);
-            rt::fs::close_fd(in_w);
+            rt::fs::close_fd(m);
+            rt::fs::close_fd(s);
             return Err(e);
         }
     };
-    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32]);
-    // The child holds its own references to its ends.
-    rt::fs::close_fd(in_r);
-    rt::fs::close_fd(out_w);
+    let r = rt::proc::spawn_ex(path, args, &t.cwd, [s as i32, s as i32, s as i32]);
+    // The child holds its own reference to the slave end.
+    rt::fs::close_fd(s);
     match r {
         Ok(pid) => {
+            // Ctrl+C, resizes and closing the window reach this program.
+            let _ = rt::pty::set_foreground(m, pid);
             let name = String::from(path.rsplit('/').next().unwrap_or(path));
-            t.job = Some(Job { pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
+            t.job = Some(Job { pid, name, stdin: Some(keys), out: m, pending: String::new(), partial: Vec::new(), esc: 0 });
             rt::win::timer_set(JOB_TIMER, 30);
             Ok(())
         }
         Err(e) => {
-            rt::fs::close_fd(in_w);
-            rt::fs::close_fd(out_r);
+            rt::fs::close_fd(keys);
+            rt::fs::close_fd(m);
             Err(e)
         }
     }
+}
+
+/// Bytes a key sends to a program that reads raw keys (`ICANON` off).
+fn raw_key_bytes(e: &Event) -> Vec<u8> {
+    let ctrl = e.mods & mods::CTRL != 0;
+    let seq: &[u8] = match e.code {
+        key::ENTER | key::KP_ENTER => b"\r",
+        key::BACKSPACE => b"\x7f",
+        key::TAB => b"\t",
+        key::ESCAPE => b"\x1b",
+        key::UP => b"\x1b[A",
+        key::DOWN => b"\x1b[B",
+        key::RIGHT => b"\x1b[C",
+        key::LEFT => b"\x1b[D",
+        key::HOME => b"\x1b[H",
+        key::END => b"\x1b[F",
+        key::DELETE => b"\x1b[3~",
+        c if ctrl && (key::A..key::A + 26).contains(&c) => return alloc::vec![(c - key::A + 1) as u8],
+        _ => b"",
+    };
+    if !seq.is_empty() {
+        return seq.to_vec();
+    }
+    match char::from_u32(e.ch) {
+        Some(ch) if e.ch != 0 => {
+            let mut b = [0u8; 4];
+            ch.encode_utf8(&mut b).as_bytes().to_vec()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A signal given as a number (`9`) or a name (`KILL`, `SIGKILL`, `kill`).
+fn parse_signal(s: &str) -> Option<u32> {
+    if let Ok(n) = s.parse::<u32>() {
+        return (1..=abi::sig::MAX).contains(&n).then_some(n);
+    }
+    let up = s.to_ascii_uppercase();
+    let name = up.strip_prefix("SIG").unwrap_or(&up);
+    (1..=abi::sig::MAX).find(|&n| abi::sig::name(n) != "signal" && &abi::sig::name(n)[3..] == name)
 }
 
 /// Keys while a job runs. Returns true if the key was consumed.
 fn job_key(t: &mut Term, e: &Event) -> bool {
     let ctrl = e.mods & mods::CTRL != 0;
     let Some(j) = t.job.as_mut() else { return false };
+    // A program that switched the terminal to raw mode gets every key as typed.
+    if let Some(fd) = j.stdin
+        && rt::pty::mode(fd).is_ok_and(|m| m & rt::pty::ICANON == 0)
+    {
+        let b = raw_key_bytes(e);
+        if !b.is_empty() {
+            let _ = rt::fs::write_fd(fd, &b);
+        }
+        return true;
+    }
     if ctrl && e.code == key::letter(b'c') {
-        let _ = rt::proc::kill(j.pid);
+        // Through the terminal: SIGINT to the program, which may catch it.
+        if let Some(fd) = j.stdin {
+            let _ = rt::fs::write_fd(fd, b"\x03");
+        }
         let line = alloc::format!("{}{}^C", j.pending, t.input.text);
         j.pending.clear();
         t.print(&line, 3);
@@ -869,9 +986,12 @@ fn job_key(t: &mut Term, e: &Event) -> bool {
         return true;
     }
     if ctrl && e.code == key::letter(b'd') {
-        // End of input: close our end of the stdin pipe.
-        if let Some(fd) = j.stdin.take() {
-            rt::fs::close_fd(fd);
+        // End of input (the line typed so far goes first).
+        if let Some(fd) = j.stdin {
+            let mut b = core::mem::take(&mut t.input.text).into_bytes();
+            t.input.cursor = 0;
+            b.push(0x04);
+            let _ = rt::fs::write_fd(fd, &b);
         }
         return true;
     }
@@ -983,6 +1103,7 @@ fn ping_tick(t: &mut Term) {
     };
     if job.seq >= job.count {
         rt::win::timer_set(1, 0);
+        rt::println!("terminal: ping {}: {} sent, {} received", job.host, job.count, job.ok);
         t.print(&alloc::format!("--- {} ping statistics: {} sent, {} received ---", job.host, job.count, job.ok), 1);
         return;
     }

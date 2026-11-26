@@ -1,0 +1,25 @@
+about: Programs run by the Terminal sit on a pseudo-terminal: they see a terminal of the window's size, are its foreground process, and can read raw keys (arrows as escape sequences, Ctrl+C as a byte) and then go back to line mode
+markers: selftest: PASS
+after: selftest: tty: terminal | foreground | selftest: rawkeys: 61 1b 5b 41 03 | selftest: rawkeys: line "back"
+forbidden: panic | (terminal) killed | rawkeys: line ""
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest pty-info
+key ret
+sleep 2000
+type selftest pty-rawkeys
+key ret
+sleep 2500
+type a
+key up
+key ctrl+c
+sleep 1500
+type back
+key ret
+sleep 2000

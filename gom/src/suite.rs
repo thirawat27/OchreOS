@@ -195,7 +195,8 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         let check = Check {
             markers: case.markers.iter().map(|s| fx.expand(s)).collect(),
             markers_after: case.after.iter().map(|s| fx.expand(s)).collect(),
-            forbidden: case.forbidden.iter().map(|s| fx.expand(s)).collect(),
+            // Every case: the kernel's own report of a sleeping lock taken inside a spin lock.
+            forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
             script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
             recovery_boot: boot.as_deref() == Some("recovery"),
             ..Check::default()
@@ -262,6 +263,7 @@ pub fn run(o: &Opts) -> bool {
             return false;
         }
     };
+    crate::use_suite_images();
     let arches = o.arches();
     let chosen: Vec<&Case> = cases.iter().filter(|c| selected(&c.name, &o.only, &o.skip)).collect();
     if o.list {

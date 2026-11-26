@@ -82,6 +82,10 @@ pub fn parse_ip(s: &str) -> Option<[u8; 4]> {
 }
 
 impl TcpStream {
+    /// The socket's descriptor (for `fs::poll`).
+    pub fn fd(&self) -> usize {
+        self.fd
+    }
     pub fn connect(ip: [u8; 4], port: u16) -> Result<TcpStream, isize> {
         let fd = check(call1(sys::SOCKET, abi::sock::TCP))?;
         let s = TcpStream { fd };

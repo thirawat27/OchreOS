@@ -31,6 +31,15 @@ pub mod sys {
     /// Spawn with stdio descriptors and a working directory:
     /// (path, path_len, args, args_len, *const [`SpawnEx`](crate::SpawnEx)) -> pid.
     pub const SPAWN_EX: usize = 16;
+    /// Install a signal handler: `(signal, handler, restorer)` -> previous handler.
+    /// `handler` is [`sig::DFL`](crate::sig::DFL), [`sig::IGN`](crate::sig::IGN) or a user
+    /// address; `restorer` (called when the handler returns) must issue `SIG_RETURN`.
+    pub const SIG_ACTION: usize = 17;
+    /// Change the calling thread's blocked signals: `(how, set)` -> previous set
+    /// (`how` from [`sig`](crate::sig): `BLOCK`, `UNBLOCK`, `SETMASK`).
+    pub const SIG_MASK: usize = 18;
+    /// Return from a signal handler (only valid from the restorer).
+    pub const SIG_RETURN: usize = 19;
     // memory
     pub const MMAP: usize = 20;
     pub const MUNMAP: usize = 21;
@@ -53,6 +62,20 @@ pub mod sys {
     pub const PIPE: usize = 42;
     /// Make descriptor `new` refer to what `old` refers to: (old, new) -> new.
     pub const DUP2: usize = 43;
+    /// Wait until descriptors are ready: `(*mut [PollFd](crate::PollFd), count, timeout_ms)`
+    /// -> number of entries with events (`timeout_ms` = `usize::MAX` waits forever, 0 never
+    /// waits). At most [`poll::MAX_FDS`](crate::poll::MAX_FDS) entries.
+    pub const POLL: usize = 44;
+    /// Duplicate a descriptor onto the lowest free number: `(fd)` -> new fd.
+    pub const DUP: usize = 45;
+    /// Descriptor control: `(fd, cmd, arg)`, `cmd` from [`fcntl`](crate::fcntl).
+    pub const FCNTL: usize = 46;
+    /// Set the size of an open file: `(fd, size)`. Growing fills with zeros.
+    pub const FTRUNCATE: usize = 47;
+    /// [`Stat`](crate::Stat) of an open file: `(fd, *mut Stat)`.
+    pub const FSTAT: usize = 48;
+    /// Change the working directory: `(path, path_len)`.
+    pub const CHDIR: usize = 49;
     // windows
     pub const WIN_CREATE: usize = 50;
     pub const WIN_PRESENT: usize = 51;
@@ -105,6 +128,202 @@ pub mod sys {
     pub const DISK_CHECK: usize = 102;
     /// Boot mode: 0 = normal, 1 = recovery (kernel command line `recovery`).
     pub const BOOT_MODE: usize = 103;
+    /// Send a signal to a process: `(pid, signal)`. Signal 0 only checks that it exists.
+    pub const SIG_SEND: usize = 104;
+    /// The working directory: `(buf, len)` -> its length (`ERANGE` if `len` is too small).
+    pub const GETCWD: usize = 105;
+    /// Create a symbolic link: `(target, target_len, link_path, link_path_len)`.
+    pub const SYMLINK: usize = 106;
+    /// A link's target: `(path, path_len, buf, len)` -> its length (`ERANGE` if `len` is too small).
+    pub const READLINK: usize = 107;
+    /// Like `STAT`, but a symbolic link as the last component is described itself
+    /// (`is_link` set): `(path, path_len, *mut Stat)`.
+    pub const LSTAT: usize = 108;
+    /// New shared memory object of `len` bytes (zero-filled): `(len)` -> descriptor.
+    /// Pass the descriptor to a child at spawn to share it.
+    pub const SHM_CREATE: usize = 109;
+    /// Map a descriptor: `(fd, len, prot, offset)` -> address. Shared memory is
+    /// mapped shared; a regular file is copied into a private area.
+    pub const MMAP_FD: usize = 110;
+    /// Listen for local connections under a name: `(name, name_len, backlog)`
+    /// -> descriptor. Names are their own space (not files), at most
+    /// [`local::MAX_NAME`](crate::local::MAX_NAME) bytes; `EADDRINUSE` if taken.
+    pub const LOCAL_LISTEN: usize = 111;
+    /// Connect to a listening name: `(name, name_len, flags)` -> descriptor of
+    /// a two-way byte stream. `ECONNREFUSED` if nobody listens, `EAGAIN` if its
+    /// queue is full.
+    pub const LOCAL_CONNECT: usize = 112;
+    /// Take the next connection of a listener: `(fd, flags)` -> descriptor.
+    /// Waits unless `local::NONBLOCK` (`EAGAIN`); a signal ends the wait (`EINTR`).
+    pub const LOCAL_ACCEPT: usize = 113;
+    /// A connected pair of local sockets: `(*mut [u32; 2], flags)`.
+    pub const SOCKETPAIR: usize = 114;
+    /// Process id of the other end of a connected local socket: `(fd)`.
+    pub const LOCAL_PEER: usize = 115;
+    /// New pseudo-terminal: `(*mut [u32; 2], flags)` <- (master, slave);
+    /// `flags`: [`pty::MASTER_NONBLOCK`](crate::pty::MASTER_NONBLOCK). The program
+    /// that shows the terminal keeps the master; the slave becomes the
+    /// standard I/O of the programs running in it.
+    pub const PTY_OPEN: usize = 116;
+    /// Pseudo-terminal control on either end: `(fd, pty::cmd, arg)`. `ENOTTY`
+    /// on anything else, which is also how a program learns it is not on a terminal.
+    pub const PTY_CTL: usize = 117;
+}
+
+/// Pseudo-terminals (`PTY_OPEN`, `PTY_CTL`).
+///
+/// Bytes written to the master are the keyboard: in canonical mode they are
+/// collected into lines (Backspace erases, Ctrl+U clears the line, Enter or
+/// Ctrl+D hands the line over, Ctrl+D on an empty line is end of file), echoed
+/// back if `ECHO`, and Ctrl+C / Ctrl+\ send `SIGINT` / `SIGQUIT` to the
+/// foreground process if `ISIG`. Bytes written to the slave are the screen:
+/// a newline becomes carriage return + newline if `ONLCR`.
+pub mod pty {
+    /// Mode bits.
+    pub const ECHO: usize = 1;
+    pub const ICANON: usize = 2;
+    pub const ISIG: usize = 4;
+    pub const ONLCR: usize = 8;
+    /// Carriage return typed becomes a newline.
+    pub const ICRNL: usize = 16;
+    /// A new terminal's mode, as a Unix terminal starts.
+    pub const DEFAULT_MODE: usize = ECHO | ICANON | ISIG | ONLCR | ICRNL;
+    /// Longest line being typed in canonical mode; further characters are dropped.
+    pub const MAX_LINE: usize = 4096;
+    /// `PTY_OPEN` flag: reading the master returns `EAGAIN` instead of waiting.
+    pub const MASTER_NONBLOCK: usize = 1;
+
+    /// `PTY_CTL` commands.
+    pub mod cmd {
+        /// -> mode bits.
+        pub const GET_MODE: usize = 1;
+        /// `arg` = mode bits (unknown bits: `EINVAL`).
+        pub const SET_MODE: usize = 2;
+        /// -> `rows << 16 | cols`.
+        pub const GET_SIZE: usize = 3;
+        /// `arg` = `rows << 16 | cols` (each 1..=4096); sends `SIGWINCH` to the
+        /// foreground process when it changes.
+        pub const SET_SIZE: usize = 4;
+        /// -> process that gets the terminal's signals (0: none).
+        pub const GET_FG: usize = 5;
+        /// `arg` = pid (0 for none; `ESRCH` if it does not exist).
+        pub const SET_FG: usize = 6;
+    }
+}
+
+/// Local (same machine) stream sockets: `LOCAL_*` calls and `SOCKETPAIR`.
+pub mod local {
+    /// Longest name (as a Unix-domain socket path).
+    pub const MAX_NAME: usize = 108;
+    /// Longest queue of connections waiting for `LOCAL_ACCEPT`.
+    pub const MAX_BACKLOG: usize = 128;
+    /// Flag: reads, writes and accepts return `EAGAIN` instead of waiting.
+    pub const NONBLOCK: usize = 1;
+}
+
+/// `FCNTL` commands (values as on Linux).
+pub mod fcntl {
+    /// Duplicate onto the lowest free descriptor >= `arg`.
+    pub const DUPFD: usize = 0;
+    /// The descriptor's access flags ([`open`](crate::open) `READ`/`WRITE`/`APPEND`).
+    pub const GETFL: usize = 3;
+}
+
+/// POSIX signals (numbers as on Linux, so a C library maps them one to one).
+///
+/// Default actions: `CHLD`, `CONT`, `URG` and `WINCH` are ignored; every other
+/// signal ends the process (exit code `-signal`). `KILL` cannot be caught,
+/// blocked or ignored. Stopping (`STOP`, `TSTP`, `TTIN`, `TTOU`) is not
+/// supported: sending them gives `ENOSYS`.
+pub mod sig {
+    pub const HUP: u32 = 1;
+    pub const INT: u32 = 2;
+    pub const QUIT: u32 = 3;
+    pub const ILL: u32 = 4;
+    pub const TRAP: u32 = 5;
+    pub const ABRT: u32 = 6;
+    pub const BUS: u32 = 7;
+    pub const FPE: u32 = 8;
+    pub const KILL: u32 = 9;
+    pub const USR1: u32 = 10;
+    pub const SEGV: u32 = 11;
+    pub const USR2: u32 = 12;
+    pub const PIPE: u32 = 13;
+    pub const ALRM: u32 = 14;
+    pub const TERM: u32 = 15;
+    pub const CHLD: u32 = 17;
+    pub const CONT: u32 = 18;
+    pub const STOP: u32 = 19;
+    pub const TSTP: u32 = 20;
+    pub const TTIN: u32 = 21;
+    pub const TTOU: u32 = 22;
+    pub const URG: u32 = 23;
+    pub const WINCH: u32 = 28;
+    /// Highest signal number.
+    pub const MAX: u32 = 31;
+
+    /// Handler values with a special meaning.
+    pub const DFL: usize = 0;
+    pub const IGN: usize = 1;
+
+    /// `SIG_MASK` operations.
+    pub const BLOCK: usize = 0;
+    pub const UNBLOCK: usize = 1;
+    pub const SETMASK: usize = 2;
+
+    /// Bit of `s` in a signal set.
+    pub const fn bit(s: u32) -> u64 {
+        1 << s
+    }
+
+    /// Ignored when no handler is installed.
+    pub const fn default_ignored(s: u32) -> bool {
+        matches!(s, CHLD | CONT | URG | WINCH)
+    }
+
+    /// Stop signals (not supported).
+    pub const fn is_stop(s: u32) -> bool {
+        matches!(s, STOP | TSTP | TTIN | TTOU)
+    }
+
+    pub fn name(s: u32) -> &'static str {
+        match s {
+            HUP => "SIGHUP",
+            INT => "SIGINT",
+            QUIT => "SIGQUIT",
+            ILL => "SIGILL",
+            TRAP => "SIGTRAP",
+            ABRT => "SIGABRT",
+            BUS => "SIGBUS",
+            FPE => "SIGFPE",
+            KILL => "SIGKILL",
+            USR1 => "SIGUSR1",
+            SEGV => "SIGSEGV",
+            USR2 => "SIGUSR2",
+            PIPE => "SIGPIPE",
+            ALRM => "SIGALRM",
+            TERM => "SIGTERM",
+            CHLD => "SIGCHLD",
+            CONT => "SIGCONT",
+            STOP => "SIGSTOP",
+            TSTP => "SIGTSTP",
+            TTIN => "SIGTTIN",
+            TTOU => "SIGTTOU",
+            URG => "SIGURG",
+            WINCH => "SIGWINCH",
+            _ => "signal",
+        }
+    }
+
+    /// The signal a CPU fault raises (`fault` kinds from [`crate::fault`]).
+    pub fn for_fault(kind: i32) -> Option<u32> {
+        match kind {
+            crate::fault::PAGE_FAULT | crate::fault::PROTECTION => Some(SEGV),
+            crate::fault::ILLEGAL_INSTRUCTION => Some(ILL),
+            crate::fault::DIVIDE => Some(FPE),
+            _ => None,
+        }
+    }
 }
 
 /// `DISK_CHECK` flags. The report is text: a `volume` line
@@ -125,6 +344,8 @@ pub mod disk_check {
 /// Error numbers (returned negated).
 pub mod err {
     pub const EPERM: isize = 1;
+    /// Permission denied (e.g. mapping a file not opened for reading).
+    pub const EACCES: isize = 13;
     pub const ENOENT: isize = 2;
     pub const ESRCH: isize = 3;
     pub const EINTR: isize = 4;
@@ -151,17 +372,26 @@ pub mod err {
     pub const EPIPE: isize = 32;
     pub const ERANGE: isize = 34;
     pub const ENAMETOOLONG: isize = 36;
+    /// Too many symbolic links in a path (a loop).
+    pub const ELOOP: isize = 40;
     pub const ENOSYS: isize = 38;
     pub const ENOTEMPTY: isize = 39;
     pub const ETIMEDOUT: isize = 110;
     pub const ECONNREFUSED: isize = 111;
     pub const EHOSTUNREACH: isize = 113;
     pub const ENOTCONN: isize = 107;
+    /// Not a socket (or not the kind of socket the call needs).
+    pub const ENOTSOCK: isize = 88;
+    /// The local socket name is already listened on.
+    pub const EADDRINUSE: isize = 98;
+    /// Not a terminal (`PTY_CTL` on another kind of descriptor).
+    pub const ENOTTY: isize = 25;
     pub const ENETDOWN: isize = 100;
 
     pub fn name(e: isize) -> &'static str {
         match e.unsigned_abs() as isize {
             EPERM => "operation not permitted",
+            EACCES => "permission denied",
             ENOENT => "no such file or directory",
             ESRCH => "no such process",
             EINTR => "interrupted",
@@ -186,12 +416,16 @@ pub mod err {
             EROFS => "read-only file system",
             EPIPE => "broken pipe",
             ENAMETOOLONG => "name too long",
+            ELOOP => "too many levels of symbolic links",
             ENOSYS => "not implemented",
             ENOTEMPTY => "directory not empty",
             ETIMEDOUT => "timed out",
             ECONNREFUSED => "connection refused",
             EHOSTUNREACH => "host unreachable",
             ENOTCONN => "not connected",
+            ENOTSOCK => "not a socket",
+            EADDRINUSE => "address in use",
+            ENOTTY => "not a terminal",
             ENETDOWN => "network is down",
             _ => "unknown error",
         }
@@ -214,6 +448,31 @@ pub mod pipe {
     pub const NONBLOCK_READ: usize = 1;
     /// Writes to the write end return `EAGAIN` (or a short count) instead of waiting.
     pub const NONBLOCK_WRITE: usize = 2;
+}
+
+/// `POLL` events (values as on Linux).
+pub mod poll {
+    /// Data to read (or end of file: reading will not block).
+    pub const IN: u16 = 0x001;
+    /// Writing will not block.
+    pub const OUT: u16 = 0x004;
+    /// Error condition (always reported).
+    pub const ERR: u16 = 0x008;
+    /// The other end is gone (always reported).
+    pub const HUP: u16 = 0x010;
+    /// Not an open descriptor (always reported).
+    pub const NVAL: u16 = 0x020;
+    /// Largest number of entries per call.
+    pub const MAX_FDS: usize = 256;
+}
+
+/// One `POLL` entry. A negative `fd` is skipped (`revents` 0).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PollFd {
+    pub fd: i32,
+    pub events: u16,
+    pub revents: u16,
 }
 
 /// Parameters of `SPAWN_EX`.
@@ -611,7 +870,9 @@ pub struct Stat {
     pub mtime: u64,
     pub is_dir: u8,
     pub read_only: u8,
-    pub _pad: [u8; 6],
+    /// A symbolic link (only seen by calls that do not follow links).
+    pub is_link: u8,
+    pub _pad: [u8; 5],
 }
 
 #[repr(C)]
@@ -731,6 +992,26 @@ pub const VERSION: &str = "Ochre 0.1";
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signals() {
+        use super::sig;
+        // Numbers match Linux (a C library relies on it).
+        assert_eq!((sig::INT, sig::KILL, sig::SEGV, sig::TERM, sig::CHLD), (2, 9, 11, 15, 17));
+        assert_eq!(sig::bit(sig::MAX), 1 << 31);
+        assert!(sig::default_ignored(sig::CHLD) && sig::default_ignored(sig::WINCH));
+        assert!(!sig::default_ignored(sig::TERM) && !sig::default_ignored(sig::KILL));
+        assert!(sig::is_stop(sig::STOP) && sig::is_stop(sig::TSTP) && !sig::is_stop(sig::CONT));
+        assert_eq!(sig::for_fault(super::fault::PAGE_FAULT), Some(sig::SEGV));
+        assert_eq!(sig::for_fault(super::fault::PROTECTION), Some(sig::SEGV));
+        assert_eq!(sig::for_fault(super::fault::ILLEGAL_INSTRUCTION), Some(sig::ILL));
+        assert_eq!(sig::for_fault(super::fault::DIVIDE), Some(sig::FPE));
+        // A bad system-call pointer or a panic is not something a handler can fix.
+        assert_eq!(sig::for_fault(super::fault::BAD_SYSCALL_POINTER), None);
+        assert_eq!(sig::for_fault(super::fault::PANIC), None);
+        assert_eq!(sig::name(sig::USR1), "SIGUSR1");
+        assert_eq!(sig::name(99), "signal");
+    }
+
     use super::*;
     #[test]
     fn rect_ops() {
@@ -760,6 +1041,7 @@ mod tests {
         // Structs copied to user space must not carry uninitialised padding
         // (kernel memory would leak through it): every byte is a named field.
         assert_eq!(core::mem::size_of::<SpawnEx>(), 3 * 4 + 4 + 8 + 8);
+        assert_eq!(core::mem::size_of::<PollFd>(), 4 + 2 + 2);
         assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);
         assert_eq!(core::mem::size_of::<SysInfo>(), 4 * 8 + 4 * 4 + 32);
         assert_eq!(core::mem::size_of::<CpuStat>(), 8 + 8 + 4 + 4);

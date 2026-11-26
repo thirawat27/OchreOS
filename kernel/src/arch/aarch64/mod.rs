@@ -657,7 +657,7 @@ extern "C" fn aarch64_trap(f: &mut TrapFrame, kind: u64) {
         }
     }
     if f.is_user() {
-        crate::proc::on_return_to_user();
+        crate::proc::on_return_to_user(f);
     }
 }
 
@@ -735,9 +735,17 @@ fn sync_exception(f: &mut TrapFrame, from_user: bool) {
                     }
                 }
                 let kind = if (fsc & 0x3c) == 0x0c { abi::fault::PROTECTION } else { abi::fault::PAGE_FAULT };
+                if crate::signal::fault(kind) {
+                    return;
+                }
                 crate::proc::user_fault(kind, far as usize, f.pc());
             }
-            0x00 | 0x0e => crate::proc::user_fault(abi::fault::ILLEGAL_INSTRUCTION, 0, f.pc()),
+            0x00 | 0x0e => {
+                if crate::signal::fault(abi::fault::ILLEGAL_INSTRUCTION) {
+                    return;
+                }
+                crate::proc::user_fault(abi::fault::ILLEGAL_INSTRUCTION, 0, f.pc())
+            }
             _ => crate::proc::user_fault(abi::fault::OTHER, far as usize, f.pc()),
         }
     } else {
