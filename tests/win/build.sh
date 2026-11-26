@@ -17,11 +17,19 @@ if $CC -print-file-name=libucrt.a | grep -q /; then
     $CC -O2 -o build/win/hello-ucrt.exe tests/win/hello.c -mcrtdll=ucrt 2>/dev/null || true
 fi
 echo "built: $(ls build/win/*.exe | tr '\n' ' ')"
-if [ "$1" = "--install" ]; then
-    img=build/home-x86_64.img@@1048576
+
+# The only step that knows the data disk's format: copy the programs to
+# /home/win (DISK=build/home-<arch>.img, default x86_64). Adjust here if
+# /home changes filesystem.
+install_to_disk() {
+    img=${DISK:-build/home-x86_64.img}@@1048576
     mmd -i "$img" ::/win 2>/dev/null || true
     for f in build/win/*.exe; do
         mcopy -o -i "$img" "$f" ::/win/
     done
-    echo "copied to /home/win on the x86_64 data disk"
+    echo "copied to /home/win on ${DISK:-build/home-x86_64.img}"
+}
+
+if [ "$1" = "--install" ]; then
+    install_to_disk
 fi

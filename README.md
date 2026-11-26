@@ -146,7 +146,8 @@ relocation table. On AArch64, winrun explains that Windows programs need an x86-
 
 Test programs: `tests/win/*.c`, built with `sh tests/win/build.sh --install`
 (`apt install gcc-mingw-w64-x86-64 mtools`; copies them to `/home/win` on the x86_64 data
-disk), checked by `tests/win-*-x86_64.txt`.
+disk; `DISK=build/home-aarch64.img` for the AArch64 disk), checked by `tests/win-*-x86_64.txt`
+and `tests/win-files-aarch64.txt` (double-click in Files shows the x86-64 explanation).
 
 ### Real hardware
 
