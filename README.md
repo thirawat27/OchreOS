@@ -30,13 +30,21 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Apps are separate processes** talking to the kernel through a small syscall ABI
   (`libs/abi`), with a `no_std` runtime (`libs/rt`) and UI toolkit (`libs/ui`).
 - **Real drivers**: virtio (blk, gpu, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
-  mouse, tablet, mass storage, hot-plug), e1000, Intel HDA, PS/2, PCI/ECAM + MSI/MSI-X.
-- **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
+  mouse, tablet, mass storage, USB 2/3 hubs incl. nested hubs, hot-plug), e1000, Intel HDA,
+  PS/2, PCI/ECAM + MSI/MSI-X.
+- **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP, **IPv6** (link-local,
+  SLAAC, `ping6`, dual-stack connect) and **HTTPS** (TLS 1.3 / 1.2 with certificate checks).
+- **Repairs itself**: FAT volumes left dirty by a crash are checked and repaired at mount, the
+  ext4 journal is replayed, a **Repair & Recovery** app checks disks, verifies system files
+  against a SHA-256 manifest, resets settings and keeps crash reports, and a *recovery* boot
+  entry starts it instead of the desktop.
 - **ext4** persistent home (`/home`: extents, metadata checksums, jbd2 journal replayed after a
   crash), FAT32 USB sticks on `/usb`, read-only initrd on `/sys`, RAM-backed `/tmp`.
 - **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
   personality: type their name in the Terminal; output is live and typed lines go to stdin.
   Try `tests/linux/build.sh` to put test programs on the data disk.
+- **Runs simple Windows programs**: `winrun` loads 64-bit console `.exe` files (and their
+  message boxes) on x86_64; see [Windows programs](#windows-programs-winrun).
 - **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
 - **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
 - **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
@@ -57,6 +65,7 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 | **Calculator**, **Mines**, **Snake** | |
 | **Screenshot** | <kbd>PrintScreen</kbd> → 16-bit PNG in `/home/Pictures`, with a toast |
 | **3D Studio** | Software 3D renderer (z-buffer, Blinn-Phong): torus knot, planet, cubes |
+| **Repair & Recovery** | Startup repair report, check / repair disks, verify system files, reset settings, crash reports |
 | **winrun** | Runs simple 64-bit Windows console programs (`.exe`) in a console window, and their message boxes; see below |
 | **DOOM** | [doomgeneric](https://github.com/ozkl/doomgeneric) port with its own small libc, sound effects and a friendly "WAD not found" screen (you supply the WAD, see below) |
 
@@ -259,8 +268,11 @@ Not done or not verified yet:
 
 - Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
 - Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
-- DOOM has sound effects but no music (no MIDI / OPL synth).
-- IPv6, USB hubs, Wi-Fi, Bluetooth.
+- Wi-Fi and Bluetooth (QEMU cannot emulate them, so there is nothing to test against).
+- IPv6: one SLAAC prefix, no DHCPv6, DNS over the IPv4 resolver only.
+- Disk repair covers FAT only; ext4 relies on its journal (no ext4 fsck inside Ochre yet).
+- Windows programs: x86_64 console programs and message boxes only (no GDI windows, COM,
+  .NET, DirectX, C++ exceptions / SEH, 32-bit or ARM programs).
 - HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
   revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
@@ -290,14 +302,20 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
 
 - **แอปในตัว**: ไฟล์ แผ่นจดบันทึก เทอร์มินัล เบราว์เซอร์ รูปภาพ วาดภาพ เพลง ตัวจัดการงาน
   ตั้งค่า เครื่องคิดเลข เกม 3D Studio และ DOOM
-- **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
+- **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI และ USB hub), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
+- **ระบบไฟล์**: `/home` เป็น ext4 (มี journal กู้คืนหลังเครื่องค้าง), แฟลชไดรฟ์และพาร์ทิชันบูตเป็น FAT32
+- **อินเทอร์เน็ต**: HTTPS (TLS 1.3/1.2 ตรวจใบรับรอง) ใน Browser และ Terminal, IPv6
+- **ซ่อมตัวเอง**: ซ่อมดิสก์ FAT อัตโนมัติตอนบูต, แอป Repair & Recovery, เมนูบูต Recovery, ตรวจไฟล์ระบบ, บันทึกตอนแอปล่ม
+- **รันโปรแกรมของระบบอื่น**: โปรแกรม Linux แบบ static (x86_64 และ AArch64) และโปรแกรม console ของ Windows 64-bit (เฉพาะ x86_64)
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
 - **ทดลองรัน**: `cargo gom run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
 - **ทดสอบแล้ว (บน QEMU)**: ทุก milestone M0–M16 มีสคริปต์ทดสอบอัตโนมัติใน `tests/` เช่น
   พิมพ์ไทยด้วยแป้นเกษมณีใน Notepad, บันทึกไฟล์แล้วรีบูตไฟล์ยังอยู่, ติดตั้งแอปจาก USB,
   เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
 - **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
-  HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น
+  HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น, ยังไม่มี Wi-Fi/Bluetooth,
+  โปรแกรม Linux ยังไม่รองรับ dynamic link และ fork/exec, โปรแกรม Windows ยังไม่มีหน้าต่างกราฟิก
+- **ทดสอบทั้งระบบ**: `tests/regress.sh` เตรียมทุกอย่างเองแล้วรันทุกชุดทดสอบบนทั้งสองสถาปัตยกรรม
 - **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)
