@@ -1,0 +1,5 @@
+sleep 6000
+move 531 758
+click
+sleep 5000
+shot win_files_a1

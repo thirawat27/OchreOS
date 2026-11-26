@@ -10,6 +10,8 @@ for p in hello files input more; do
     $CC -O2 -o build/win/$p.exe tests/win/$p.c
 done
 $CC -O2 -mwindows -o build/win/msgbox.exe tests/win/msgbox.c
+# more.c again, calling msvcrt's printf / sscanf directly instead of MinGW's own.
+$CC -O2 -D__USE_MINGW_ANSI_STDIO=0 -o build/win/more-ms.exe tests/win/more.c
 # The same hello world against the Universal CRT (api-ms-win-crt-*.dll imports).
 if $CC -print-file-name=libucrt.a | grep -q /; then
     $CC -O2 -o build/win/hello-ucrt.exe tests/win/hello.c -mcrtdll=ucrt 2>/dev/null || true
