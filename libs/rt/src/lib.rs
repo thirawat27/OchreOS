@@ -13,6 +13,8 @@ extern crate alloc;
 pub mod audio;
 pub mod fs;
 pub mod heap;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod mem;
 pub mod net;
 pub mod proc;
 pub mod sync;

@@ -36,11 +36,13 @@ impl Arch {
             Arch::Aarch64 => "aarch64-unknown-none-softfloat",
         }
     }
-    /// (target argument, target dir name, needs build-std)
-    pub fn user_target(self, root: &Path) -> (String, &'static str, bool) {
+    /// Target triple used for applications. x86_64 apps use the prebuilt
+    /// `x86_64-unknown-linux-musl` core/alloc (SSE2 ABI, stable toolchain)
+    /// as `no_std` binaries linked with our own script — no Linux involved.
+    pub fn user_target(self) -> &'static str {
         match self {
-            Arch::X86_64 => (root.join("targets/x86_64-ochre-user.json").display().to_string(), "x86_64-ochre-user", true),
-            Arch::Aarch64 => ("aarch64-unknown-none".to_string(), "aarch64-unknown-none", false),
+            Arch::X86_64 => "x86_64-unknown-linux-musl",
+            Arch::Aarch64 => "aarch64-unknown-none",
         }
     }
     fn parse(s: &str) -> Arch {

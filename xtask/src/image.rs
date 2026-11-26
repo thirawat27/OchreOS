@@ -43,13 +43,10 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
         return vec![];
     }
     let r = root();
-    let (target, tdir, build_std) = arch.user_target(&r);
+    let target = arch.user_target();
     let ld = r.join(format!("libs/rt/link-{}.ld", arch.name()));
     let mut c = Command::new("cargo");
     c.current_dir(&r).arg("build").arg("--target").arg(&target);
-    if build_std {
-        c.args(["-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem", "-Zjson-target-spec"]);
-    }
     if release {
         c.arg("--release");
     }
@@ -57,12 +54,15 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
         c.arg("-p").arg(n);
     }
     let mut flags = format!("-C link-arg=-T{} -C relocation-model=static -C force-frame-pointers=yes", ld.display());
-    if arch == Arch::Aarch64 {
-        flags.push_str(" -C target-feature=+neon");
+    match arch {
+        Arch::X86_64 => flags.push_str(
+            " -C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-nostdlib -C link-self-contained=no",
+        ),
+        Arch::Aarch64 => flags.push_str(" -C target-feature=+neon"),
     }
     c.env("RUSTFLAGS", flags);
     run_cmd(&mut c);
-    let out = r.join("target").join(tdir).join(profile(release));
+    let out = r.join("target").join(target).join(profile(release));
     names.into_iter().map(|n| (n.clone(), out.join(&n))).collect()
 }
 
