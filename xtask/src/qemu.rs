@@ -52,6 +52,11 @@ fn find_first(c: &[&str]) -> PathBuf {
 }
 
 fn audio_backend(headless: bool) -> &'static str {
+    // OCHRE_AUDIO_WAV=path records the guest's audio output to a WAV file
+    // (used by tests to check what was played).
+    if let Ok(p) = std::env::var("OCHRE_AUDIO_WAV") {
+        return Box::leak(format!("wav,path={p}").into_boxed_str());
+    }
     if headless {
         return "none";
     }

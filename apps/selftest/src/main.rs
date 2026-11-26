@@ -105,6 +105,43 @@ fn threads() -> i32 {
     if *COUNTER.lock() == 4000 { 0 } else { 3 }
 }
 
+/// Play 0.5 s of a 440 Hz sine as 44.1 kHz mono (so the kernel has to
+/// resample and upmix). With a 250 ms stream buffer the writes can only
+/// finish if the device really consumes samples in real time.
+fn audio_tone() -> bool {
+    let info = rt::audio::info();
+    let name_len = info.driver.iter().position(|&b| b == 0).unwrap_or(info.driver.len());
+    let name = core::str::from_utf8(&info.driver[..name_len]).unwrap_or("?");
+    const RATE: u32 = 44100;
+    let Ok(s) = rt::audio::Stream::open(RATE, 1) else {
+        println!("selftest: audio open failed");
+        return false;
+    };
+    // Sine by rotating a unit vector; cos/sin of the small step angle by Taylor series.
+    let w = 2.0 * core::f64::consts::PI * 440.0 / RATE as f64;
+    let (cw, sw) = (1.0 - w * w / 2.0 + w * w * w * w / 24.0, w - w * w * w / 6.0 + w * w * w * w * w / 120.0);
+    let (mut c, mut sn) = (1.0f64, 0.0f64);
+    let n = RATE as usize / 2;
+    let mut buf: Vec<i16> = Vec::with_capacity(n);
+    for _ in 0..n {
+        buf.push((sn * 12000.0) as i16);
+        (c, sn) = (c * cw - sn * sw, sn * cw + c * sw);
+    }
+    let t = rt::time::uptime_ms();
+    let mut done = 0;
+    while done < n {
+        match s.write(&buf[done..]) {
+            Ok(k) if k > 0 => done += k,
+            _ => break,
+        }
+    }
+    let ms = rt::time::uptime_ms() - t;
+    drop(s); // the queued tail plays out after close
+    println!("selftest: audio {} {} Hz {} ch: wrote {}/{} frames in {} ms", name, info.rate, info.channels, done, n, ms);
+    // 500 ms of audio through a 250 ms buffer takes at least ~200 ms to write.
+    done == n && (150..3000).contains(&ms)
+}
+
 fn run(args: &[&str]) -> i32 {
     match proc::spawn("/sys/apps/selftest", args) {
         Ok(pid) => proc::wait(pid).unwrap_or(-1000),
@@ -136,6 +173,9 @@ fn orchestrate() -> i32 {
     let f2 = proc::spawn("/sys/apps/selftest", &["float"]).unwrap();
     check("FPU state isolated", proc::wait(f1) == Ok(0) && proc::wait(f2) == Ok(0));
     check("threads + futex mutex", run(&["threads"]) == 0);
+    if rt::audio::info().present != 0 {
+        check("audio stream plays", audio_tone());
+    }
     if fails == 0 {
         println!("selftest: PASS");
         0

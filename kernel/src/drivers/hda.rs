@@ -243,10 +243,14 @@ impl Controller {
         poll_until(1000, || rd16(self.reg(CORBRP)) & 0x8000 == 0);
         wr16(self.reg(CORBWP), 0);
         wr16(self.reg(RIRBWP), 0x8000);
-        wr16(self.reg(RINTCNT), 1);
+        // The response-interrupt flag is raised every 255 responses and
+        // cleared after each one is read; the controller interrupt itself
+        // stays disabled (INTCTL.CIE = 0). Some controllers (QEMU) pause the
+        // CORB once RINTCNT responses are pending without that flag cycling.
+        wr16(self.reg(RINTCNT), 0xff);
         wr8(self.reg(RIRBSTS), 0x05);
         wr8(self.reg(CORBCTL), 2); // CORBRUN
-        wr8(self.reg(RIRBCTL), 2); // RIRBDMAEN, no interrupts
+        wr8(self.reg(RIRBCTL), 3); // RIRBDMAEN | RINTCTL
         if !poll_until(1000, || rd8(self.reg(CORBCTL)) & 2 != 0 && rd8(self.reg(RIRBCTL)) & 2 != 0) {
             return false;
         }
@@ -483,8 +487,14 @@ fn read_graph(c: &mut Codec) -> Option<Graph> {
 /// Pick an output pin and its path; program the codec for playback.
 fn setup_codec(ctl: &mut Controller, cad: u32) -> Option<Output> {
     let mut c = Codec { ctl, cad };
-    let vendor = c.verb(0, V_GET_PARAM, P_VENDOR as u8)?;
-    let g = read_graph(&mut c)?;
+    let Some(vendor) = c.verb(0, V_GET_PARAM, P_VENDOR as u8) else {
+        klog!("hda: codec {} does not respond", cad);
+        return None;
+    };
+    let Some(g) = read_graph(&mut c) else {
+        klog!("hda: codec {} ({:04x}:{:04x}) has no audio function group", cad, vendor >> 16, vendor & 0xffff);
+        return None;
+    };
     let mut best: Option<(u32, &Widget, Vec<(u8, usize)>)> = None;
     for w in g.widgets.iter().filter(|w| w.kind() == W_PIN) {
         let sense = if w.pin_caps & PC_PRESENCE != 0 { c.verb(w.nid, V_GET_PIN_SENSE, 0).unwrap_or(0) } else { 0 };
