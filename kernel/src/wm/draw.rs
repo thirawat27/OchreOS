@@ -95,7 +95,12 @@ pub struct DockLayout {
 pub fn dock_layout(w: i32, h: i32, n: usize) -> DockLayout {
     let n = n as i32;
     let width = 8 + CELL + 14 + n * CELL + (n - 1).max(0) * GAP + 8;
-    let x = (w - width) / 2;
+    let mut x = (w - width) / 2;
+    // Keep clear of the tray island on narrow screens.
+    let tray_x = tray_bar(w, h).x;
+    if x + width > tray_x - 8 {
+        x = (tray_x - 8 - width).max(8);
+    }
     let y = h - DOCK_H - 7;
     let launcher = Rect::new(x + 8, y + 4, CELL, CELL);
     let mut items = Vec::new();

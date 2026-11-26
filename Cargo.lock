@@ -19,6 +19,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
+name = "calc"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "core_maths"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -112,6 +122,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
 
 [[package]]
+name = "mines"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -132,6 +152,26 @@ name = "selftest"
 version = "0.1.0"
 dependencies = [
  "rt",
+]
+
+[[package]]
+name = "snake"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "ui",
+]
+
+[[package]]
+name = "terminal"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "ui",
 ]
 
 [[package]]

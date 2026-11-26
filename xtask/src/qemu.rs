@@ -453,6 +453,7 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
 /// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`
 pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
     let text = fs::read_to_string(script).unwrap_or_else(|_| script.replace(';', "\n"));
+    let (mut sw, mut sh) = (1280, 800);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -465,7 +466,14 @@ pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
             "move" => {
                 let v: Vec<i32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                 if v.len() >= 2 {
-                    q.mouse_move_abs(v[0], v[1], 1280, 800);
+                    q.mouse_move_abs(v[0], v[1], sw, sh);
+                }
+            }
+            "screen" => {
+                let v: Vec<i32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() >= 2 {
+                    sw = v[0];
+                    sh = v[1];
                 }
             }
             "rel" => {

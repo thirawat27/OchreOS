@@ -1,0 +1,772 @@
+//! Terminal with the Ochre shell.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use abi::{Event, Rect, ev, key, mods};
+use ui::widgets::EditBuf;
+use ui::{Px, Style, Window, color, fonts};
+
+rt::entry!(main);
+
+const SIZE: f32 = 13.5;
+const MAX_LINES: usize = 3000;
+
+#[derive(Clone)]
+struct Line {
+    text: String,
+    color: u8, // 0 normal, 1 accent, 2 error, 3 dim, 4 dir, 5 ok
+}
+
+struct Term {
+    lines: Vec<Line>,
+    input: EditBuf,
+    history: Vec<String>,
+    hist_pos: Option<usize>,
+    cwd: String,
+    scroll: i32, // lines scrolled up from the bottom
+    sel: Option<((usize, usize), (usize, usize))>, // (line, byte) start/end of mouse selection
+    selecting: bool,
+    ping: Option<PingJob>,
+}
+
+struct PingJob {
+    ip: [u8; 4],
+    host: String,
+    seq: u16,
+    count: u16,
+    ok: u16,
+}
+
+const BG: u32 = 0x16181d;
+
+fn palette(c: u8, t: &ui::Theme) -> Px {
+    match c {
+        1 => t.accent_hover,
+        2 => color::hex(0xff6b6b),
+        3 => color::hex(0x8b93a3),
+        4 => color::hex(0x6cb6ff),
+        5 => color::hex(0x7ee8a5),
+        _ => color::hex(0xe6e8ee),
+    }
+}
+
+impl Term {
+    fn print(&mut self, s: &str, c: u8) {
+        for l in s.split('\n') {
+            self.lines.push(Line { text: l.replace('\t', "    ").replace('\r', ""), color: c });
+        }
+        if self.lines.len() > MAX_LINES {
+            let n = self.lines.len() - MAX_LINES;
+            self.lines.drain(..n);
+        }
+        self.scroll = 0;
+    }
+    fn out(&mut self, s: &str) {
+        self.print(s, 0);
+    }
+    fn err(&mut self, s: &str) {
+        self.print(s, 2);
+    }
+    fn prompt(&self) -> String {
+        alloc::format!("ochre:{}$ ", self.cwd)
+    }
+    fn abs(&self, p: &str) -> String {
+        if p.starts_with('/') {
+            return normalize(p);
+        }
+        normalize(&rt::fs::join(&self.cwd, p))
+    }
+}
+
+fn normalize(p: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            x => parts.push(x),
+        }
+    }
+    alloc::format!("/{}", parts.join("/"))
+}
+
+fn errstr(e: isize) -> &'static str {
+    abi::err::name(e)
+}
+
+fn main() -> i32 {
+    let mut win = Window::with_flags("Terminal", -1, -1, 780, 480, abi::win::CENTER | abi::win::RESIZABLE | abi::win::GLASS);
+    let mut t = Term {
+        lines: Vec::new(),
+        input: EditBuf::default(),
+        history: Vec::new(),
+        hist_pos: None,
+        cwd: String::from("/home"),
+        scroll: 0,
+        sel: None,
+        selecting: false,
+        ping: None,
+    };
+    let info = rt::sysinfo();
+    t.print(&alloc::format!("Ochre OS 0.1 — {} · {} CPUs · {} MB RAM", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20), 1);
+    t.print("Type 'help' for a list of commands.", 3);
+    t.out("");
+    let r = ui::App::run(&mut win, |win, e| {
+        handle(win, &mut t, e);
+        draw(win, &mut t);
+        true
+    });
+    r
+}
+
+fn cell_h() -> i32 {
+    fonts().line_height(SIZE)
+}
+
+fn text_area(win: &Window) -> Rect {
+    Rect::new(14, 10, win.width - 28, win.height - 20)
+}
+
+fn visible_rows(win: &Window) -> usize {
+    (text_area(win).h / cell_h()).max(1) as usize
+}
+
+/// All rows to display: history lines + the prompt line.
+fn rows(t: &Term) -> usize {
+    t.lines.len() + 1
+}
+
+fn first_row(win: &Window, t: &Term) -> usize {
+    let vis = visible_rows(win);
+    let total = rows(t);
+    total.saturating_sub(vis).saturating_sub(t.scroll as usize)
+}
+
+fn hit(win: &Window, t: &Term, x: i32, y: i32) -> (usize, usize) {
+    let ta = text_area(win);
+    let row = (first_row(win, t) + ((y - ta.y).max(0) / cell_h()) as usize).min(t.lines.len().saturating_sub(1));
+    let line = t.lines.get(row).map(|l| l.text.as_str()).unwrap_or("");
+    (row, fonts().hit_test(line, SIZE, Style::Mono, x - ta.x))
+}
+
+fn selected_text(t: &Term) -> String {
+    let Some((a, b)) = t.sel else { return String::new() };
+    let (s, e) = if a <= b { (a, b) } else { (b, a) };
+    let mut out = String::new();
+    for r in s.0..=e.0.min(t.lines.len().saturating_sub(1)) {
+        let l = &t.lines[r].text;
+        let from = if r == s.0 { s.1.min(l.len()) } else { 0 };
+        let to = if r == e.0 { e.1.min(l.len()) } else { l.len() };
+        if from < to {
+            out.push_str(&l[from..to]);
+        }
+        if r != e.0 {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn handle(win: &mut Window, t: &mut Term, e: &Event) {
+    match e.kind {
+        ev::KEY_DOWN => {
+            let ctrl = e.mods & mods::CTRL != 0;
+            let shift = e.mods & mods::SHIFT != 0;
+            if ctrl && e.code == key::letter(b'c') && (shift || t.sel.is_some()) {
+                let s = selected_text(t);
+                if !s.is_empty() {
+                    rt::win::clip_set(&s);
+                }
+                t.sel = None;
+                return;
+            }
+            if ctrl && e.code == key::letter(b'c') {
+                if t.ping.take().is_some() {
+                    rt::win::timer_set(1, 0);
+                }
+                let p = t.prompt();
+                t.print(&alloc::format!("{}{}^C", p, t.input.text), 3);
+                t.input.set("");
+                return;
+            }
+            if ctrl && e.code == key::letter(b'l') {
+                t.lines.clear();
+                return;
+            }
+            if ctrl && shift && e.code == key::letter(b'v') {
+                let s = rt::win::clip_get();
+                t.input.insert(&s.replace(['\r', '\n'], " "));
+                return;
+            }
+            match e.code {
+                key::ENTER | key::KP_ENTER => {
+                    let cmd = core::mem::take(&mut t.input.text);
+                    t.input.cursor = 0;
+                    let p = t.prompt();
+                    t.print(&alloc::format!("{}{}", p, cmd), 1);
+                    if !cmd.trim().is_empty() {
+                        if t.history.last() != Some(&cmd) {
+                            t.history.push(cmd.clone());
+                        }
+                        run(win, t, cmd.trim());
+                    }
+                    t.hist_pos = None;
+                    t.sel = None;
+                }
+                key::UP => {
+                    if t.history.is_empty() {
+                        return;
+                    }
+                    let i = match t.hist_pos {
+                        None => t.history.len() - 1,
+                        Some(0) => 0,
+                        Some(i) => i - 1,
+                    };
+                    t.hist_pos = Some(i);
+                    let h = t.history[i].clone();
+                    t.input.set(&h);
+                }
+                key::DOWN => match t.hist_pos {
+                    Some(i) if i + 1 < t.history.len() => {
+                        t.hist_pos = Some(i + 1);
+                        let h = t.history[i + 1].clone();
+                        t.input.set(&h);
+                    }
+                    _ => {
+                        t.hist_pos = None;
+                        t.input.set("");
+                    }
+                },
+                key::PAGEUP => t.scroll = (t.scroll + visible_rows(win) as i32 - 1).min(rows(t) as i32),
+                key::PAGEDOWN => t.scroll = (t.scroll - visible_rows(win) as i32 + 1).max(0),
+                key::TAB => complete(t),
+                _ => {
+                    t.input.common_key(e, false);
+                    t.scroll = 0;
+                }
+            }
+        }
+        ev::WHEEL => {
+            let d = e.code as i32;
+            t.scroll = (t.scroll - d * 3).clamp(0, rows(t).saturating_sub(visible_rows(win)) as i32);
+        }
+        ev::MOUSE_DOWN if e.code == abi::button::LEFT => {
+            let p = hit(win, t, e.x, e.y);
+            t.sel = Some((p, p));
+            t.selecting = true;
+        }
+        ev::MOUSE_DOWN if e.code == abi::button::RIGHT => {
+            // right click: copy selection or paste
+            if t.sel.is_some() {
+                let s = selected_text(t);
+                if !s.is_empty() {
+                    rt::win::clip_set(&s);
+                }
+                t.sel = None;
+            } else {
+                let s = rt::win::clip_get();
+                t.input.insert(&s.replace(['\r', '\n'], " "));
+            }
+        }
+        ev::MOUSE_MOVE if t.selecting => {
+            let p = hit(win, t, e.x, e.y);
+            if let Some((a, _)) = t.sel {
+                t.sel = Some((a, p));
+            }
+        }
+        ev::MOUSE_UP => {
+            t.selecting = false;
+            if let Some((a, b)) = t.sel {
+                if a == b {
+                    t.sel = None;
+                }
+            }
+        }
+        ev::TIMER if e.code == 1 => ping_tick(t),
+        _ => {}
+    }
+}
+
+const COMMANDS: [&str; 33] = [
+    "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write",
+    "date", "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz",
+];
+
+fn complete(t: &mut Term) {
+    let s = t.input.text.clone();
+    let (head, last) = match s.rfind(' ') {
+        Some(i) => (&s[..=i], &s[i + 1..]),
+        None => ("", s.as_str()),
+    };
+    let mut cands: Vec<String> = Vec::new();
+    if head.is_empty() {
+        cands = COMMANDS.iter().filter(|c| c.starts_with(last)).map(|c| c.to_string()).collect();
+    } else {
+        let (dir, prefix) = match last.rfind('/') {
+            Some(i) => (&last[..=i], &last[i + 1..]),
+            None => ("", last),
+        };
+        let path = if dir.is_empty() { t.cwd.clone() } else { t.abs(dir) };
+        for d in rt::fs::read_dir(&path).unwrap_or_default() {
+            if d.name().starts_with(prefix) {
+                cands.push(alloc::format!("{}{}{}", dir, d.name(), if d.is_dir != 0 { "/" } else { "" }));
+            }
+        }
+    }
+    if cands.len() == 1 {
+        let tail = if head.is_empty() { " " } else { "" };
+        t.input.set(&alloc::format!("{}{}{}", head, cands[0], tail));
+    } else if cands.len() > 1 {
+        let p = t.prompt();
+        t.print(&alloc::format!("{}{}", p, s), 1);
+        t.out(&cands.join("  "));
+        // common prefix
+        let mut pre = cands[0].clone();
+        for c in &cands {
+            while !c.starts_with(&pre) {
+                pre.pop();
+            }
+        }
+        t.input.set(&alloc::format!("{}{}", head, pre));
+    }
+}
+
+fn fmt_size(s: u64) -> String {
+    ui::dialog::human_size(s)
+}
+
+fn run(win: &mut Window, t: &mut Term, line: &str) {
+    let args: Vec<&str> = line.split_whitespace().collect();
+    let cmd = args[0];
+    let rest = line[cmd.len()..].trim_start();
+    match cmd {
+        "help" => {
+            t.print("Commands:", 1);
+            for (c, d) in [
+                ("help", "show this help"),
+                ("ls [dir]", "list files"),
+                ("cd <dir> / pwd", "change / show directory"),
+                ("cat <file>", "print a file"),
+                ("write <file> <text>", "write text to a file"),
+                ("mkdir, rm [-r], mv, cp, touch", "manage files"),
+                ("ps", "list processes"),
+                ("kill <pid>", "stop a process"),
+                ("run <app> [args]", "start an app (e.g. run notepad)"),
+                ("open <file>", "open a file with its app"),
+                ("mem, df, uptime, uname", "system information"),
+                ("dmesg", "kernel log"),
+                ("date, tz <+7>", "date and time zone"),
+                ("ip, ping <host>, http get <url>", "networking"),
+                ("lang en|th, theme light|dark", "appearance"),
+                ("echo, clear, history", ""),
+                ("shutdown, reboot, exit", ""),
+            ] {
+                t.out(&alloc::format!("  {:<34} {}", c, d));
+            }
+        }
+        "clear" => t.lines.clear(),
+        "exit" => rt::proc::exit(0),
+        "echo" => t.out(rest),
+        "pwd" => {
+            let c = t.cwd.clone();
+            t.out(&c);
+        }
+        "history" => {
+            let h: Vec<String> = t.history.iter().enumerate().map(|(i, h)| alloc::format!("{:4}  {}", i + 1, h)).collect();
+            for l in h {
+                t.out(&l);
+            }
+        }
+        "cd" => {
+            let p = t.abs(args.get(1).copied().unwrap_or("/home"));
+            match rt::fs::stat(&p) {
+                Ok(s) if s.is_dir != 0 => t.cwd = p,
+                Ok(_) => t.err(&alloc::format!("cd: {}: not a directory", p)),
+                Err(e) => t.err(&alloc::format!("cd: {}: {}", p, errstr(e))),
+            }
+        }
+        "ls" => {
+            let p = t.abs(args.get(1).copied().unwrap_or("."));
+            match rt::fs::read_dir(&p) {
+                Ok(mut v) => {
+                    v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name().cmp(b.name())));
+                    for d in v {
+                        if d.is_dir != 0 {
+                            t.print(&alloc::format!("  {:<36} <dir>", alloc::format!("{}/", d.name())), 4);
+                        } else {
+                            t.out(&alloc::format!("  {:<36} {:>10}", d.name(), fmt_size(d.size)));
+                        }
+                    }
+                }
+                Err(e) => t.err(&alloc::format!("ls: {}: {}", p, errstr(e))),
+            }
+        }
+        "cat" => {
+            for a in &args[1..] {
+                let p = t.abs(a);
+                match rt::fs::read(&p) {
+                    Ok(d) => {
+                        let s = String::from_utf8_lossy(&d).into_owned();
+                        t.out(s.trim_end_matches('\n'));
+                    }
+                    Err(e) => t.err(&alloc::format!("cat: {}: {}", p, errstr(e))),
+                }
+            }
+        }
+        "write" => {
+            if args.len() < 2 {
+                t.err("usage: write <file> <text>");
+                return;
+            }
+            let p = t.abs(args[1]);
+            let txt = rest[args[1].len()..].trim_start();
+            let mut d = String::from(txt);
+            d.push('\n');
+            if let Err(e) = rt::fs::write(&p, d.as_bytes()) {
+                t.err(&alloc::format!("write: {}", errstr(e)));
+            }
+        }
+        "touch" => {
+            for a in &args[1..] {
+                let p = t.abs(a);
+                if !rt::fs::exists(&p) {
+                    if let Err(e) = rt::fs::write(&p, b"") {
+                        t.err(&alloc::format!("touch: {}: {}", p, errstr(e)));
+                    }
+                }
+            }
+        }
+        "mkdir" => {
+            for a in &args[1..] {
+                let p = t.abs(a);
+                if let Err(e) = rt::fs::mkdir(&p) {
+                    t.err(&alloc::format!("mkdir: {}: {}", p, errstr(e)));
+                }
+            }
+        }
+        "rm" => {
+            let recursive = args.contains(&"-r");
+            for a in args[1..].iter().filter(|a| **a != "-r") {
+                let p = t.abs(a);
+                let r = if recursive { rt::fs::remove_all(&p) } else { rt::fs::remove(&p) };
+                if let Err(e) = r {
+                    t.err(&alloc::format!("rm: {}: {}", p, errstr(e)));
+                }
+            }
+        }
+        "mv" | "cp" => {
+            if args.len() != 3 {
+                t.err(&alloc::format!("usage: {} <from> <to>", cmd));
+                return;
+            }
+            let from = t.abs(args[1]);
+            let mut to = t.abs(args[2]);
+            if rt::fs::stat(&to).map(|s| s.is_dir != 0).unwrap_or(false) {
+                to = rt::fs::join(&to, from.rsplit('/').next().unwrap_or(""));
+            }
+            let r = if cmd == "cp" {
+                rt::fs::copy(&from, &to)
+            } else {
+                rt::fs::rename(&from, &to).or_else(|e| if e == -abi::err::EXDEV { rt::fs::copy(&from, &to).and_then(|_| rt::fs::remove_all(&from)) } else { Err(e) })
+            };
+            if let Err(e) = r {
+                t.err(&alloc::format!("{}: {}", cmd, errstr(e)));
+            }
+        }
+        "ps" => {
+            t.print(&alloc::format!("{:>5} {:>5} {:<16} {:>4} {:>8} {:>9} {:<7}", "PID", "PPID", "NAME", "CPU", "MEM", "TIME", "STATE"), 1);
+            for p in rt::proc::ps() {
+                let st = ["running", "ready", "sleep", "exiting"].get(p.state as usize).copied().unwrap_or("?");
+                t.out(&alloc::format!(
+                    "{:>5} {:>5} {:<16} {:>4} {:>6}KB {:>7}ms {:<7}",
+                    p.pid,
+                    p.ppid,
+                    p.name(),
+                    p.cpu,
+                    p.mem_kb,
+                    p.cpu_ms,
+                    st
+                ));
+            }
+        }
+        "kill" => {
+            for a in &args[1..] {
+                match a.parse::<u32>() {
+                    Ok(pid) => match rt::proc::kill(pid) {
+                        Ok(()) => t.print(&alloc::format!("killed {}", pid), 5),
+                        Err(e) => t.err(&alloc::format!("kill: {}: {}", pid, errstr(e))),
+                    },
+                    Err(_) => t.err(&alloc::format!("kill: invalid pid '{}'", a)),
+                }
+            }
+        }
+        "run" | "open" => {
+            if args.len() < 2 {
+                t.err(&alloc::format!("usage: {} <app|file> [args]", cmd));
+                return;
+            }
+            let (app, aargs): (String, Vec<String>) = if cmd == "open" {
+                let p = t.abs(args[1]);
+                let n = p.to_ascii_lowercase();
+                let app = if n.ends_with(".png") || n.ends_with(".bmp") {
+                    "imageview"
+                } else if n.ends_with(".wav") {
+                    "wavplay"
+                } else if n.ends_with(".html") || n.ends_with(".htm") {
+                    "browser"
+                } else {
+                    "notepad"
+                };
+                (app.to_string(), alloc::vec![p])
+            } else {
+                let a = args[1];
+                let path = if a.contains('/') { t.abs(a) } else { a.to_string() };
+                (path, args[2..].iter().map(|s| s.to_string()).collect())
+            };
+            let av: Vec<&str> = aargs.iter().map(|s| s.as_str()).collect();
+            match rt::proc::spawn(&app, &av) {
+                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", app, pid), 5),
+                Err(e) => t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e))),
+            }
+        }
+        "mem" => {
+            let i = rt::sysinfo();
+            let used = i.total_mem - i.free_mem;
+            t.out(&alloc::format!("Memory: {} MB used / {} MB total ({} MB free)", used >> 20, i.total_mem >> 20, i.free_mem >> 20));
+            t.out(&alloc::format!("Kernel heap in use: {} KB", i.kernel_heap >> 10));
+            let pct = (used * 40 / i.total_mem.max(1)) as usize;
+            t.print(&alloc::format!("[{}{}]", "#".repeat(pct), ".".repeat(40 - pct)), 1);
+        }
+        "uptime" => {
+            let ms = rt::time::uptime_ms();
+            let s = ms / 1000;
+            t.out(&alloc::format!("up {}h {}m {}s, {} processes", s / 3600, (s / 60) % 60, s % 60, rt::proc::ps().len()));
+        }
+        "uname" => {
+            let i = rt::sysinfo();
+            let v = core::str::from_utf8(&i.version).unwrap_or("").trim_end_matches('\0').to_string();
+            t.out(&alloc::format!("{} {} ({} CPUs)", v, if i.arch == 1 { "x86_64" } else { "aarch64" }, i.ncpu));
+        }
+        "date" => {
+            let (y, mo, d, h, mi, s) = rt::time::civil(rt::time::local_secs());
+            let tz = rt::config_get(abi::config::TZ_OFFSET);
+            t.out(&alloc::format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC{:+}:{:02}", y, mo, d, h, mi, s, tz / 60, (tz % 60).abs()));
+        }
+        "tz" => match args.get(1).and_then(|v| v.trim_start_matches('+').parse::<i64>().ok()) {
+            Some(h) => {
+                let _ = rt::config_set(abi::config::TZ_OFFSET, h * 60);
+                t.out(&alloc::format!("time zone set to UTC{:+}", h));
+            }
+            None => t.err("usage: tz <hours, e.g. +7>"),
+        },
+        "dmesg" => {
+            let log = rt::dmesg();
+            let lines: Vec<&str> = log.lines().collect();
+            let skip = lines.len().saturating_sub(400);
+            for l in &lines[skip..] {
+                t.print(l, 3);
+            }
+        }
+        "df" => {
+            let m = rt::fs::mounts();
+            t.print(&alloc::format!("{:<10} {:<12} {}", "MOUNT", "DEVICE", "TYPE"), 1);
+            for l in m.lines() {
+                let p: Vec<&str> = l.split_whitespace().collect();
+                if p.len() == 3 {
+                    t.out(&alloc::format!("{:<10} {:<12} {}", p[0], p[1], p[2]));
+                }
+            }
+        }
+        "ip" => {
+            let i = rt::net::info();
+            if i.up == 0 {
+                t.err("network: no network card");
+                return;
+            }
+            let d = core::str::from_utf8(&i.driver).unwrap_or("").trim_end_matches('\0').to_string();
+            t.out(&alloc::format!("interface: {} mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", d, i.mac[0], i.mac[1], i.mac[2], i.mac[3], i.mac[4], i.mac[5]));
+            if i.has_ip != 0 {
+                t.out(&alloc::format!("address:   {}/{}", rt::net::fmt_ip(i.ip), i.prefix));
+                t.out(&alloc::format!("gateway:   {}", rt::net::fmt_ip(i.gateway)));
+                t.out(&alloc::format!("dns:       {}", rt::net::fmt_ip(i.dns)));
+            } else {
+                t.out("address:   (waiting for DHCP)");
+            }
+            t.out(&alloc::format!("packets:   rx {} tx {}", i.rx_packets, i.tx_packets));
+        }
+        "ping" => {
+            let Some(host) = args.get(1) else {
+                t.err("usage: ping <host> [count]");
+                return;
+            };
+            let count = args.get(2).and_then(|c| c.parse().ok()).unwrap_or(4);
+            match rt::net::resolve(host) {
+                Ok(ip) => {
+                    t.out(&alloc::format!("PING {} ({})", host, rt::net::fmt_ip(ip)));
+                    t.ping = Some(PingJob { ip, host: host.to_string(), seq: 0, count, ok: 0 });
+                    ping_tick(t);
+                    rt::win::timer_set(1, 1000);
+                }
+                Err(e) => t.err(&alloc::format!("ping: {}: {}", host, errstr(e))),
+            }
+        }
+        "http" => {
+            let url = if args.get(1) == Some(&"get") { args.get(2) } else { args.get(1) };
+            let Some(url) = url else {
+                t.err("usage: http get <url>");
+                return;
+            };
+            t.print(&alloc::format!("GET {}", url), 3);
+            draw(win, t);
+            win.present();
+            match rt::net::http_get(url) {
+                Ok((code, head, body)) => {
+                    t.print(head.lines().next().unwrap_or(""), if code < 400 { 5 } else { 2 });
+                    let s = String::from_utf8_lossy(&body).into_owned();
+                    let lines: Vec<&str> = s.lines().collect();
+                    for l in lines.iter().take(200) {
+                        t.out(l);
+                    }
+                    if lines.len() > 200 {
+                        t.print(&alloc::format!("... ({} more lines, {} bytes total)", lines.len() - 200, body.len()), 3);
+                    }
+                }
+                Err(e) => t.err(&alloc::format!("http: {}", errstr(e))),
+            }
+        }
+        "lang" => {
+            let v = match args.get(1) {
+                Some(&"th") => 1,
+                Some(&"en") => 0,
+                _ => {
+                    t.err("usage: lang en|th");
+                    return;
+                }
+            };
+            let _ = rt::config_set(abi::config::LANGUAGE, v);
+            save_setting("language", v);
+        }
+        "theme" => {
+            let cur = rt::config_get(abi::config::THEME);
+            let v = match args.get(1) {
+                Some(&"dark") => cur | 1,
+                Some(&"light") => cur & !1,
+                _ => {
+                    t.err("usage: theme light|dark");
+                    return;
+                }
+            };
+            let _ = rt::config_set(abi::config::THEME, v);
+            save_setting("theme", v);
+        }
+        "shutdown" => rt::shutdown(),
+        "reboot" => rt::reboot(),
+        _ => {
+            // Try to run it as a program.
+            let av: Vec<&str> = args[1..].to_vec();
+            match rt::proc::spawn(cmd, &av) {
+                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", cmd, pid), 5),
+                Err(_) => t.err(&alloc::format!("{}: command not found (try 'help')", cmd)),
+            }
+        }
+    }
+}
+
+fn save_setting(k: &str, v: i64) {
+    let old = rt::fs::read_to_string("/home/settings.ini").unwrap_or_default();
+    let mut out = String::new();
+    let mut found = false;
+    for l in old.lines() {
+        if l.split('=').next().map(|x| x.trim()) == Some(k) {
+            out.push_str(&alloc::format!("{}={}\n", k, v));
+            found = true;
+        } else if !l.trim().is_empty() {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    if !found {
+        out.push_str(&alloc::format!("{}={}\n", k, v));
+    }
+    let _ = rt::fs::write("/home/settings.ini", out.as_bytes());
+}
+
+fn ping_tick(t: &mut Term) {
+    let Some(mut job) = t.ping.take() else {
+        rt::win::timer_set(1, 0);
+        return;
+    };
+    if job.seq >= job.count {
+        rt::win::timer_set(1, 0);
+        t.print(&alloc::format!("--- {} ping statistics: {} sent, {} received ---", job.host, job.count, job.ok), 1);
+        return;
+    }
+    match rt::net::ping(job.ip, job.seq, 900) {
+        Ok(us) => {
+            job.ok += 1;
+            t.out(&alloc::format!("reply from {}: seq={} time={}.{:03} ms", rt::net::fmt_ip(job.ip), job.seq, us / 1000, us % 1000));
+        }
+        Err(e) => t.err(&alloc::format!("seq={}: {}", job.seq, errstr(e))),
+    }
+    job.seq += 1;
+    t.ping = Some(job);
+}
+
+fn draw(win: &mut Window, t: &mut Term) {
+    let th = win.theme;
+    let ta = text_area(win);
+    let (w, h) = (win.width, win.height);
+    let ch = cell_h();
+    let first = first_row(win, t);
+    let vis = visible_rows(win);
+    let prompt = t.prompt();
+    let sel = t.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+    let mut c = win.canvas();
+    c.clear(color::alpha(color::hex(BG), 228));
+    let old = c.clip();
+    c.set_clip(ta.intersect(&old));
+    for i in 0..vis {
+        let row = first + i;
+        let y = ta.y + i as i32 * ch;
+        if row < t.lines.len() {
+            let l = &t.lines[row];
+            if let Some((s, e)) = sel {
+                if row >= s.0 && row <= e.0 {
+                    let a = if row == s.0 { s.1.min(l.text.len()) } else { 0 };
+                    let b = if row == e.0 { e.1.min(l.text.len()) } else { l.text.len() };
+                    let xa = fonts().x_of(&l.text, SIZE, Style::Mono, a);
+                    let xb = fonts().x_of(&l.text, SIZE, Style::Mono, b) + if row != e.0 { 6 } else { 0 };
+                    c.fill_rect(Rect::new(ta.x + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
+                }
+            }
+            fonts().draw(&mut c, ta.x, y, &l.text, SIZE, Style::Mono, palette(l.color, &th));
+        } else if row == t.lines.len() {
+            let pw = fonts().draw(&mut c, ta.x, y, &prompt, SIZE, Style::Mono, palette(1, &th));
+            let inp = &t.input;
+            if let Some((a, b)) = inp.selection() {
+                let xa = fonts().x_of(&inp.text, SIZE, Style::Mono, a);
+                let xb = fonts().x_of(&inp.text, SIZE, Style::Mono, b);
+                c.fill_rect(Rect::new(ta.x + pw + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
+            }
+            fonts().draw(&mut c, ta.x + pw, y, &inp.text, SIZE, Style::Mono, palette(0, &th));
+            let cx = fonts().x_of(&inp.text, SIZE, Style::Mono, inp.cursor);
+            c.fill_rect(Rect::new(ta.x + pw + cx, y + 2, 8, ch - 3), color::alpha(th.accent_hover, 180));
+        }
+    }
+    c.set_clip(old);
+    // scroll indicator
+    let total = rows(t);
+    if total > vis {
+        let th_h = (h - 16) * vis as i32 / total as i32;
+        let pos = (h - 16 - th_h) * first as i32 / (total - vis).max(1) as i32;
+        c.round_rect(Rect::new(w - 7, 8 + pos, 4, th_h.max(20)), 2, color::alpha(color::WHITE, 70));
+    }
+    win.invalidate_all();
+}

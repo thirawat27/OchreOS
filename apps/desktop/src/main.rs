@@ -39,7 +39,11 @@ struct Launcher {
 }
 
 const LW: i32 = 640;
-const LH: i32 = 560;
+
+fn lh() -> i32 {
+    let s = rt::win::screen_info();
+    (s.height as i32 - abi::win::TASKBAR_H - 16).min(560)
+}
 
 fn scan_apps() -> Vec<AppEntry> {
     let lang = ui::lang();
@@ -225,14 +229,14 @@ fn grid_rect(i: usize) -> Rect {
 }
 
 fn power_rect() -> Rect {
-    Rect::new(LW - 64, LH - 56, 40, 40)
+    Rect::new(LW - 64, lh() - 56, 40, 40)
 }
 
 fn open_launcher(l: &mut Launcher, apps: &[AppEntry]) {
     let s = rt::win::screen_info();
     let x = (s.width as i32 - LW) / 2;
-    let y = s.height as i32 - abi::win::TASKBAR_H - LH - 8;
-    let w = Window::with_flags(&tr("Start"), x, y, LW, LH, win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR | win::GLASS);
+    let y = s.height as i32 - abi::win::TASKBAR_H - lh() - 8;
+    let w = Window::with_flags(&tr("Start"), x, y, LW, lh(), win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR | win::GLASS);
     l.win = Some(w);
     l.search = TextBox::new(24, 24, LW - 48, 38).with_placeholder(&tr("Type to search apps"));
     l.search.focused = true;
@@ -258,7 +262,7 @@ fn render_launcher(l: &mut Launcher, apps: &[AppEntry]) {
     ui::text_styled(&mut c, 28, 78, &tr("Apps"), 13.0, Style::Bold, t.text);
     for (k, &i) in l.filtered.iter().enumerate() {
         let r = grid_rect(k);
-        if r.bottom() > LH - 70 {
+        if r.bottom() > lh() - 70 {
             break;
         }
         if l.hover == Some(k) {
@@ -277,13 +281,13 @@ fn render_launcher(l: &mut Launcher, apps: &[AppEntry]) {
         ui::text(&mut c, 28, 120, &tr("No apps match your search"), t.text2);
     }
     // footer
-    c.fill_rect(Rect::new(0, LH - 72, LW, 72), color::alpha(t.surface, if t.dark { 40 } else { 90 }));
-    c.hline(0, LH - 72, LW, t.border);
-    icons::logo(&mut c, 24, LH - 56, 40);
-    ui::text_styled(&mut c, 74, LH - 54, "Ochre", 14.0, Style::Bold, t.text);
+    c.fill_rect(Rect::new(0, lh() - 72, LW, 72), color::alpha(t.surface, if t.dark { 40 } else { 90 }));
+    c.hline(0, lh() - 72, LW, t.border);
+    icons::logo(&mut c, 24, lh() - 56, 40);
+    ui::text_styled(&mut c, 74, lh() - 54, "Ochre", 14.0, Style::Bold, t.text);
     let info = rt::sysinfo();
     let sub = alloc::format!("{} · {} CPU · {} MB", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20);
-    ui::text_styled(&mut c, 74, LH - 34, &sub, 11.0, Style::Regular, t.text2);
+    ui::text_styled(&mut c, 74, lh() - 34, &sub, 11.0, Style::Regular, t.text2);
     let pr = power_rect();
     if l.power_hover {
         c.round_rect(pr, 8, color::alpha(color::WHITE, if t.dark { 30 } else { 140 }));
@@ -328,7 +332,7 @@ fn launcher_event(l: &mut Launcher, apps: &[AppEntry], e: &Event) -> bool {
         }
         ev::MOUSE_DOWN => {
             if power_rect().contains(e.x, e.y) {
-                l.power_menu.open_at(power_rect().x - 120, power_rect().y - 80, LW, LH);
+                l.power_menu.open_at(power_rect().x - 120, power_rect().y - 80, LW, lh());
                 render_launcher(l, apps);
                 return true;
             }
