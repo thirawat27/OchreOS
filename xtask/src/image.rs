@@ -520,23 +520,24 @@ pub fn new_app(name: &str) {
 
 extern crate alloc;
 
-use ui::{{App, Button, Label, Window}};
+use ui::{{Button, Style, Window}};
 
 rt::entry!(main);
 
 fn main() -> i32 {{
-    let mut win = Window::new("{name}", 320, 160);
-    let mut label = Label::new(16, 16, "Hello from {name}!");
-    let mut button = Button::new(16, 60, 120, 28, "Click me");
-    let mut clicks = 0;
-    App::run(&mut win, |win, ev| {{
-        if button.event(ev) {{
+    let mut win = Window::new("{name}", 360, 220);
+    let mut button = Button::new(24, 120, 140, 36, "Click me").primary();
+    let mut clicks = 0u32;
+    ui::App::run(&mut win, |win, e| {{
+        if button.event(e) {{
             clicks += 1;
-            label.set_text(&alloc::format!("Clicked {{}} times", clicks));
         }}
+        let t = win.theme;
         win.clear();
-        label.draw(win);
-        button.draw(win);
+        let mut c = win.canvas();
+        ui::text_styled(&mut c, 24, 24, "Hello from {name}!", 20.0, Style::Bold, t.text);
+        ui::text(&mut c, 24, 64, &alloc::format!("Clicked {{}} times", clicks), t.text2);
+        button.draw(&mut c, &t);
         true
     }})
 }}
@@ -544,6 +545,8 @@ fn main() -> i32 {{
         ),
     )
     .unwrap();
-    println!("created apps/{name}. Build with `cargo xtask build`, then copy");
-    println!("target/<arch-target>/release/{name} to /home/apps on the Ochre disk or a USB stick.");
+    println!("created apps/{name}.");
+    println!("  * `cargo xtask build --arch <arch>` builds it and packs it into /sys/apps (it shows up in the Start menu).");
+    println!("  * To install it on a running system instead, copy target/<arch-target>/release/{name}");
+    println!("    (x86_64-unknown-linux-musl or aarch64-unknown-none) into /home/apps on the data disk or a USB stick.");
 }

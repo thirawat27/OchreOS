@@ -185,6 +185,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello"
+version = "0.1.0"
+dependencies = [
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "image"
 version = "0.1.0"
 dependencies = [
