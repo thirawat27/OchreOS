@@ -100,6 +100,19 @@ pub fn sync_all() {
     }
 }
 
+pub fn sync_all_quiet() -> FsResult<()> {
+    sync_all();
+    Ok(())
+}
+
+/// Background thread that writes dirty filesystem data every few seconds.
+pub fn flusher_main() {
+    loop {
+        crate::sched::sleep_ms(3000);
+        sync_all();
+    }
+}
+
 /// Normalise a path: absolute, no `.`/`..`/empty components.
 pub fn normalize(cwd: &str, path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();

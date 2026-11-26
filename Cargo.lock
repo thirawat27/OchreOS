@@ -103,6 +103,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "fat",
  "gfx",
  "image",
  "linked_list_allocator",

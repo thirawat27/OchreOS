@@ -316,6 +316,13 @@ pub fn replace_display(d: Box<dyn Display>) {
     kick();
 }
 
+/// Volumes were mounted or removed: tell every application.
+pub fn usb_changed() {
+    for p in proc::all() {
+        p.push_event(Event { kind: ev::APPS_CHANGED, code: 1, ..Default::default() });
+    }
+}
+
 /// Block until the window server is running (or 10 s passed).
 pub fn wait_ready() {
     for _ in 0..1000 {
