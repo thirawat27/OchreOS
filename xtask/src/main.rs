@@ -6,10 +6,17 @@
 //!           (--gpu defaults to virtio on aarch64, std on x86_64)
 //!   debug   [--arch A]                      like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--gpu ...]      headless smoke test (serial markers + screenshot)
-//!   image   [--arch A]                      only (re)build the boot image
+//!           [--board rpi4]                  ...or boot the RPi4 SD image on an RPi4-like QEMU virt
+//!   image   [--arch A] [--board rpi4]       only (re)build the boot image; `--board rpi4`
+//!                                           makes a Raspberry Pi 4 SD-card image (build/ochre-rpi4.img)
 //!   disk    [--arch A] [--force]            create the FAT32 /home data disk
 //!   new-app NAME                            scaffold an application crate
 //!   clean
+//!
+//! Environment: OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU=<model> (aarch64 QEMU machine),
+//! OCHRE_USB_HID=1, OCHRE_AUDIO=<backend>, OCHRE_AUDIO_DEV=hda|virtio|none,
+//! OCHRE_AUDIO_WAV=<file>, OCHRE_TEST_MARKERS=a,b, OCHRE_TEST_SCRIPT=<file>,
+//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>.
 
 mod image;
 mod qemu;
@@ -69,6 +76,7 @@ pub struct Opts {
     pub disk: String,
     pub force: bool,
     pub net: String,
+    pub board: String,
     pub extra: Vec<String>,
     pub positional: Vec<String>,
     pub timeout: u64,
@@ -107,6 +115,7 @@ fn parse_opts(args: &[String]) -> Opts {
         disk: String::new(),
         force: false,
         net: "user".into(),
+        board: String::new(),
         extra: vec![],
         positional: vec![],
         timeout: 120,
@@ -138,6 +147,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--gpu" => o.gpu = val(),
             "--disk" => o.disk = val(),
             "--net" => o.net = val(),
+            "--board" => o.board = val(),
             "--force" => o.force = true,
             "--timeout" => o.timeout = val().parse().unwrap_or(120),
             "--" => {
@@ -169,7 +179,14 @@ fn main() {
                 image::build_all(a, &opts);
             }
         }
+        "image" if opts.board == "rpi4" => {
+            image::make_rpi4_image(&opts);
+        }
         "image" => {
+            if !opts.board.is_empty() {
+                eprintln!("unknown board '{}' (supported: rpi4)", opts.board);
+                exit(2);
+            }
             for a in arches(&opts) {
                 image::make_boot_image(a);
             }
@@ -178,6 +195,11 @@ fn main() {
             for a in arches(&opts) {
                 image::make_data_disk(a, opts.force);
             }
+        }
+        "run" if opts.board == "rpi4" => {
+            image::build_all(Arch::Aarch64, &opts);
+            image::make_rpi4_image(&opts);
+            qemu::run(Arch::Aarch64, &opts, false);
         }
         "run" => {
             image::build_all(opts.arch, &opts);
@@ -192,10 +214,16 @@ fn main() {
         "test" => {
             let mut ok = true;
             let list = if opts.all_arch || opts.positional.iter().any(|p| p == "all") { vec![Arch::X86_64, Arch::Aarch64] } else { vec![opts.arch] };
-            for a in list {
-                image::build_all(a, &opts);
-                image::make_data_disk(a, false);
-                ok &= qemu::smoke_test(a, &opts);
+            if opts.board == "rpi4" {
+                image::build_all(Arch::Aarch64, &opts);
+                image::make_rpi4_image(&opts);
+                ok &= qemu::smoke_test(Arch::Aarch64, &opts);
+            } else {
+                for a in list {
+                    image::build_all(a, &opts);
+                    image::make_data_disk(a, false);
+                    ok &= qemu::smoke_test(a, &opts);
+                }
             }
             if !ok {
                 exit(1);

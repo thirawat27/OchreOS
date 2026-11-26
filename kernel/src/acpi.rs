@@ -247,7 +247,7 @@ fn find_s5(d: &[u8]) -> Option<(u8, u8)> {
     let lead = *d.get(i)?;
     i += 1 + ((lead >> 6) as usize);
     i += 1; // NumElements
-    let mut val = |i: &mut usize| -> Option<u8> {
+    let val = |i: &mut usize| -> Option<u8> {
         let b = *d.get(*i)?;
         *i += 1;
         match b {
