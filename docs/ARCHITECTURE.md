@@ -55,9 +55,9 @@ arguments in `rdi rsi rdx r10 r8 r9`; AArch64 `svc #0` with number in `x8`, argu
 
 | Group | Calls (number) |
 |---|---|
-| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15 |
+| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16 |
 | memory | `MMAP` 20, `MUNMAP` 21 |
-| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43 |
 | windows | `WIN_CREATE` 50, `WIN_PRESENT` 51, `WIN_DESTROY` 52, `EVENT_WAIT` 53, `WIN_SET_TITLE` 54, `WIN_MOVE` 55, `CLIP_SET` 56, `CLIP_GET` 57, `SCREEN_INFO` 58, `SCREEN_CAPTURE` 59, `WIN_RESIZE` 60, `WM_CONFIG` 61, `WIN_INFO` 62, `TIMER_SET` 63 |
 | network | `SOCKET` 70, `CONNECT` 71, `SEND` 72, `RECV` 73, `RESOLVE` 74, `NET_INFO` 75, `PING` 76 |
 | audio | `AUDIO_OPEN` 80, `AUDIO_WRITE` 81, `AUDIO_INFO` 82, `AUDIO_VOLUME` 83 |
@@ -67,6 +67,55 @@ Files, sockets and audio streams are file descriptors, so `READ` / `WRITE` / `CL
 all of them. `CONFIG_GET/SET` carries the system settings (language, theme and accent,
 wallpaper, resolution, time zone, keyboard layout, volume, mouse speed, effects); the
 Settings app persists them in `/home/settings.ini`, which the desktop re-applies at login.
+
+Pipes (`kernel/src/pipe.rs`) are descriptors too: a 64 KiB queue whose read end blocks until
+data arrives or every write end is closed (end of file); either end can be non-blocking.
+`SPAWN_EX` starts a program with three of the caller's descriptors as its 0, 1 and 2 and a
+working directory, and reports whether the program got the Linux personality.
+
+## Linux compatibility (`kernel/src/linux`)
+
+Static Linux executables run unmodified next to Ochre apps. An ELF is treated as a Linux
+program when it carries `ELFOSABI_LINUX`, is position independent (static-pie), or has any
+program header a Linux toolchain emits (`PT_GNU_STACK`, `PT_NOTE`, `PT_TLS`, `PT_PHDR`, ...);
+Ochre apps are linked by `libs/rt/link-*.ld` with exactly three `PT_LOAD` headers. Dynamically
+linked programs (`PT_INTERP`) are refused with `ENOEXEC`.
+
+- **Loading** (`elf::load_ex`, `linux::load`): fixed or static-pie (bias 0x40_0000_0000)
+  images, segments that share a page, an 8 MiB lazily mapped stack and the Linux initial
+  stack: argc, argv, envp (`HOME PATH PWD TERM LANG USER LOGNAME TZ`), auxv (`AT_PHDR`,
+  `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, `AT_ENTRY`, `AT_RANDOM` from the kernel CSPRNG,
+  `AT_HWCAP` from CPUID / the ID registers, `AT_PLATFORM`, `AT_EXECFN`, ids, ...).
+- **Dispatch**: a process with the Linux personality has its `syscall` / `svc #0` decoded with
+  the Linux numbering of the CPU (`linux/nr.rs`: x86_64's own table, the generic table on
+  AArch64) and served by `linux/fs.rs`, `mm.rs` and `task.rs`. Calls that are not implemented
+  return `ENOSYS` and are logged once (`linux: rseq (334) not supported`).
+- **Threads and TLS**: `clone` with `CLONE_VM | CLONE_THREAD` (new stack, `CLONE_SETTLS`,
+  parent/child tid, `CLONE_CHILD_CLEARTID` cleared and futex-woken at thread exit). The user
+  thread pointer (FS base set by `arch_prctl`, or TPIDR_EL0 written by the program) is saved
+  and restored by the scheduler. Linux futexes (`WAIT`, `WAKE`, bitset variants, requeue as
+  wake-all) map onto the kernel futex.
+- **Files**: the program sees the Ochre VFS directly (`/home`, `/sys`, `/tmp`, `/usb`), plus
+  `/dev/null|zero|random|urandom|tty`, generated `/proc/meminfo|mounts|cpuinfo|uptime|loadavg|version|self/cmdline`
+  and `readlink /proc/self/exe`. `stat`/`statx` synthesise modes (FAT has no permissions:
+  files are 0755, read-only volumes 0555), inode numbers are path hashes.
+- **Memory**: `brk`, anonymous `mmap` (hints, `MAP_FIXED`, `PROT_NONE` reservations),
+  private copies of file mappings, exact `munmap`, `mprotect` across areas, `MADV_DONTNEED`.
+  W^X stays enforced: a write+execute mapping fails with `EACCES`.
+- **Terminal I/O**: descriptors 0-2 default to a console device whose output goes to the
+  kernel log. The Terminal instead passes pipes created with `abi::pipe::TTY`, which Linux
+  programs see as a terminal (`TCGETS`, `TIOCGWINSZ` 80x24), so stdio is line buffered and
+  output appears live. Writing to a pipe without readers ends the program as `SIGPIPE` would.
+- **Signals** are bookkeeping only: `rt_sigaction`, `rt_sigprocmask` and `sigaltstack` are
+  remembered, `kill`/`tgkill` with a default-fatal signal ends the target (exit status
+  128 + signal), handlers never run.
+
+Works: static console programs built with musl or glibc (C, Rust std, busybox applets such
+as `ls`, `cat`, `cp`, `mv`, `rm`, `mkdir -p`, `find`, `du`, `df`, `free`, `date`, `md5sum`,
+`hexdump`, `sort`, `grep`, `tr`, `sh -c` with builtins). Does not work: dynamically linked
+programs (no `ld.so`), `fork` / `vfork` / `execve` (so a shell cannot start other programs),
+asynchronous signals and signal handlers, sockets, `/proc` beyond the files above, X11 /
+Wayland or any graphical Linux program.
 
 ## Filesystems (`kernel/src/fs`)
 

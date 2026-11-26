@@ -34,6 +34,9 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
 - **FAT32** persistent home (`/home`), USB sticks on `/usb`, read-only initrd on `/sys`,
   RAM-backed `/tmp`.
+- **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
+  personality: type their name in the Terminal; output is live and typed lines go to stdin.
+  Try `tests/linux/build.sh` to put test programs on the data disk.
 - **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
 - **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
 - **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
@@ -222,6 +225,8 @@ Not done or not verified yet:
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
 - Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
+- Linux programs: static console programs only — no dynamic linking, `fork`/`exec`, signal
+  handlers, sockets or GUI (see docs/ARCHITECTURE.md, "Linux compatibility").
 
 ## Licence
 
