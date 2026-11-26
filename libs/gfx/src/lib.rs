@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod g3d;
 pub mod icons;
+pub mod layout;
 pub mod wallpaper;
 
 pub use abi::Rect;

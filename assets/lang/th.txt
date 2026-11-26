@@ -260,3 +260,4 @@ What do you want to do? = ต้องการทำอะไร?
 Calendar = ปฏิทิน
 All apps = แอปทั้งหมด
 Best matches = ผลลัพธ์ที่ตรงที่สุด
+Core = คอร์ที่รัน
