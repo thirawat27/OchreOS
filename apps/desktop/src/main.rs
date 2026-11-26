@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 use abi::{Event, Rect, ev, key, win};
 use ui::{Icon, Style, TextBox, Window, color, icons, tr};
 
+mod panels;
+
 rt::entry!(main);
 
 /// Built-in apps shown in the launcher, in order.
@@ -89,6 +91,7 @@ fn main() -> i32 {
     let mut selected: Option<usize> = None;
     let mut launcher = Launcher { win: None, search: TextBox::new(24, 24, LW - 48, 38), hover: None, power_hover: false, power_menu: ui::Menu::new(&[]), filtered: Vec::new() };
     let mut last_apps_sig = apps_signature();
+    let mut panel: Option<panels::Panel> = None;
     rt::win::timer_set(1, 2000);
     draw_desktop(&mut desk, &icons_on_desk, selected);
     desk.present_all();
@@ -97,6 +100,23 @@ fn main() -> i32 {
     loop {
         let Some(e) = rt::win::event_wait(None) else { continue };
         let lid = launcher.win.as_ref().map(|w| w.id());
+        if e.kind == ev::QUICK_PANEL {
+            let same = matches!((&panel, e.code), (Some(panels::Panel::Quick(_)), 0) | (Some(panels::Panel::Calendar(_)), 1));
+            panel = None;
+            launcher.win = None;
+            if !same {
+                panel = Some(if e.code == 1 { panels::Panel::Calendar(panels::Calendar::open((e.x, e.y))) } else { panels::Panel::Quick(panels::Quick::open((e.x, e.y))) });
+            }
+            continue;
+        }
+        if let Some(p) = panel.as_mut() {
+            if e.window == p.window_id() || (e.kind == ev::TIMER && e.code == p.window_id()) {
+                if !p.event(&e) {
+                    panel = None;
+                }
+                continue;
+            }
+        }
         if e.kind == ev::TIMER {
             let sig = apps_signature();
             if sig != last_apps_sig {
@@ -113,6 +133,9 @@ fn main() -> i32 {
         }
         if e.kind == ev::SETTINGS_CHANGED {
             desk.track(&e);
+            if let Some(p) = panel.as_mut() {
+                p.refresh();
+            }
             apps = scan_apps();
             icons_on_desk = build_desktop_icons(&apps);
             draw_desktop(&mut desk, &icons_on_desk, selected);
@@ -123,6 +146,7 @@ fn main() -> i32 {
             continue;
         }
         if e.kind == ev::START_MENU {
+            panel = None;
             if launcher.win.is_some() {
                 launcher.win = None;
             } else {

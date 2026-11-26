@@ -1338,11 +1338,11 @@ impl Wm {
                 self.close_popups_except(None);
                 match i {
                     0 => input::set_layout(input::LAYOUT.load(Ordering::Relaxed) ^ 1),
-                    1 | 2 => {
-                        let _ = proc::spawn("/sys/apps/settings", &[String::from(if i == 1 { "network" } else { "sound" })], 0);
-                    }
                     _ => {
-                        let _ = proc::spawn("/sys/apps/settings", &[String::from("time")], 0);
+                        // Network / volume open Quick Settings, the clock opens the calendar.
+                        let tray = draw::tray_layout(self.w, self.h);
+                        let anchor = (tray[3].right() + 2, tray[0].y - 14);
+                        self.send_quick_panel(if i == 3 { 1 } else { 0 }, anchor);
                     }
                 }
                 self.damage_dock();
@@ -1453,6 +1453,14 @@ impl Wm {
             let Some(w) = self.get(id) else { return };
             let c = w.client();
             self.send(id, Event { kind: ev::MOUSE_UP, x: x - c.x, y: y - c.y, code: bit, mods: input::modifiers(), ..Default::default() });
+        }
+    }
+
+    fn send_quick_panel(&self, which: u32, anchor: (i32, i32)) {
+        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
+            if let Some(p) = proc::get(d.pid) {
+                p.push_event(Event { kind: ev::QUICK_PANEL, window: d.id, code: which, x: anchor.0, y: anchor.1, ..Default::default() });
+            }
         }
     }
 

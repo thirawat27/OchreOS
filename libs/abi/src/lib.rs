@@ -350,6 +350,9 @@ pub mod ev {
     pub const CHILD_EXIT: u16 = 17;
     /// Window was minimized (x=1) or restored (x=0).
     pub const MINIMIZE: u16 = 18;
+    /// (desktop only) A tray item was clicked: `code` 0 = quick settings,
+    /// 1 = calendar. x, y = anchor (bottom-right corner of the flyout).
+    pub const QUICK_PANEL: u16 = 19;
 }
 
 /// Modifier bits in `Event::mods`.
