@@ -342,9 +342,18 @@ static TLB_PENDING: [AtomicBool; percpu::MAX_CPUS] = [const { AtomicBool::new(fa
 static TLB_ACKS: AtomicUsize = AtomicUsize::new(0);
 static TLB_LOCK: crate::sync::SpinLock<()> = crate::sync::SpinLock::named("tlb", ());
 
+/// Called from every busy-wait loop: acknowledge pending TLB shootdowns even
+/// while interrupts are disabled, so two CPUs can never deadlock on them.
+#[inline]
+pub fn spin_hook() {
+    if PERCPU_READY.load(Ordering::Relaxed) {
+        service_tlb();
+    }
+}
+
 fn service_tlb() {
     let me = hal::cpu_id();
-    if TLB_PENDING[me].swap(false, Ordering::AcqRel) {
+    if TLB_PENDING[me].load(Ordering::Relaxed) && TLB_PENDING[me].swap(false, Ordering::AcqRel) {
         paging::flush_all();
         TLB_ACKS.fetch_sub(1, Ordering::AcqRel);
     }

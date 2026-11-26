@@ -240,7 +240,10 @@ pub fn spawn_user(p: Arc<Process>, name: &str, frame: TrapFrame) -> Option<Arc<T
     let t = new_thread(name, Some(p), None, false)?;
     unsafe {
         *t.user_frame.get() = Some(frame);
-        *t.ctx.get() = Arch::new_kernel(t.kstack.top(), user_thread_start, 0);
+        // Keep the area where the user trap frame will live out of the way of
+        // the kernel frames of `user_thread_start`.
+        let reserve = (core::mem::size_of::<TrapFrame>() + 64 + 15) & !15;
+        *t.ctx.get() = Arch::new_kernel(t.kstack.top() - reserve, user_thread_start, 0);
     }
     Some(t)
 }
@@ -298,20 +301,23 @@ fn make_runnable(t: Arc<Thread>) {
 }
 
 /// Wake a blocked thread. Returns true if it was blocked.
+///
+/// Woken threads get a priority boost (high queue) and the target CPU is
+/// asked to reschedule, so that I/O-bound and interactive threads respond
+/// quickly instead of waiting for the current time slice to expire.
 pub fn wake(t: &Arc<Thread>) -> bool {
     if t.cas_state(State::Blocked, State::Ready) {
         let t2 = t.clone();
         let cpu = pick_cpu_for(&t2);
-        let boosted = t2.pid() != 0 && t2.pid() == FOCUS_PID.load(Ordering::Relaxed);
         {
             let mut rq = CPUS[cpu].rq.lock();
-            if boosted { rq.high.push_back(t2) } else { rq.normal.push_back(t2) }
+            rq.high.push_back(t2);
         }
         if cpu != hal::cpu_id() {
-            if CPUS[cpu].in_idle.load(Ordering::Relaxed) {
+            if SCHED_READY.load(Ordering::Relaxed) {
                 hal::send_ipi(cpu, Ipi::Reschedule);
             }
-        } else if boosted {
+        } else {
             set_need_resched();
         }
         true
@@ -381,6 +387,7 @@ pub fn schedule() {
     // Wait until the next thread has fully left its previous CPU.
     while next.on_cpu.load(Ordering::Acquire) {
         core::hint::spin_loop();
+        crate::arch::spin_hook();
     }
     next.on_cpu.store(true, Ordering::Release);
     next.set_state(State::Running);

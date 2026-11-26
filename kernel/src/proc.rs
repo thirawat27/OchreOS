@@ -252,6 +252,10 @@ pub fn close_obj(pid: u32, f: FdObj) {
 /// Exit the current process.
 pub fn exit_current(code: i32) -> ! {
     if let Some(p) = current_process() {
+        // rt's panic handler exits with -(100 + fault::PANIC).
+        if code == -(100 + abi::fault::PANIC) && p.crashed.load(Ordering::Relaxed) == 0 {
+            p.crashed.store(abi::fault::PANIC, Ordering::Relaxed);
+        }
         if !p.killed.swap(true, Ordering::AcqRel) {
             p.exit_code.store(code, Ordering::Relaxed);
         }

@@ -80,6 +80,15 @@ global_asm!(
     "1:  wfi",
     "    b 1b",
     "",
+    // AP entry from Limine: switch to SP_EL1 keeping the current stack.
+    ".global ap_entry_asm",
+    "ap_entry_asm:",
+    "    mov x9, sp",
+    "    msr spsel, #1",
+    "    mov sp, x9",
+    "    mov x29, #0",
+    "    b ap_entry",
+    "",
     ".text",
     ".macro SAVE kind",
     "    sub sp, sp, #288",
@@ -545,12 +554,17 @@ pub fn start_aps() {
         if idx >= percpu::MAX_CPUS {
             break;
         }
-        cpu.start(ap_entry, idx as u64);
+        cpu.start(unsafe { core::mem::transmute::<unsafe extern "C" fn(), crate::boot::limine::GotoAddress>(ap_entry_asm) }, idx as u64);
         idx += 1;
     }
     percpu::set_count(idx);
 }
 
+unsafe extern "C" {
+    fn ap_entry_asm();
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn ap_entry(info: *const crate::boot::limine::MpInfo) -> ! {
     let idx = unsafe { (*info).extra_argument.load(Ordering::SeqCst) } as usize;
     paging::install(paging::kernel_root());
@@ -564,6 +578,10 @@ pub fn tlb_shootdown_user(_asid: u16) {
 }
 
 pub fn tlb_shootdown_kernel() {}
+
+/// Busy-wait hook (TLB maintenance is broadcast in hardware on ARM).
+#[inline]
+pub fn spin_hook() {}
 
 // ---- traps ---------------------------------------------------------------------------
 

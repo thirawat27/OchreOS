@@ -95,7 +95,7 @@ pub fn new_user_frame(entry: usize, sp: usize, arg0: usize, arg1: usize) -> Trap
         rip: entry as u64,
         cs: UCODE as u64,
         rflags: 0x202, // IF
-        rsp: sp as u64,
+        rsp: ((sp & !0xf) - 8) as u64,
         ss: UDATA as u64,
         rdi: arg0 as u64,
         rsi: arg1 as u64,

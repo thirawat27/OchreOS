@@ -4,7 +4,7 @@ members = [
     "xtask",
     "kernel",
     "libs/*",
-
+    "apps/*",
 ]
 # Members that build and test on the host (the rest are cross-compiled by xtask).
 default-members = ["xtask", "libs/abi"]

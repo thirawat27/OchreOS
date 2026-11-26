@@ -56,6 +56,7 @@ impl<T: ?Sized> SpinLock<T> {
             }
             while self.locked.load(Ordering::Relaxed) {
                 core::hint::spin_loop();
+                crate::arch::spin_hook();
                 spins += 1;
                 if cfg!(feature = "debug-checks") && spins == 2_000_000_000 {
                     panic!("deadlock: lock '{}' held by cpu {} for too long", self.name, self.owner.load(Ordering::Relaxed) as i64 - 1);

@@ -30,7 +30,12 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         sys::THREAD_EXIT => sched::exit_thread(),
         sys::SPAWN => sys_spawn(a[0], a[1], a[2], a[3]),
         sys::KILL => proc::kill(a[0] as u32).map(|_| 0),
-        sys::WAIT => proc::wait(a[0] as u32, if a[1] == usize::MAX { None } else { Some(a[1] as u64) }).map(|c| c as isize),
+        sys::WAIT => proc::wait(a[0] as u32, if a[1] == usize::MAX { None } else { Some(a[1] as u64) }).and_then(|c| {
+            if a[2] != 0 {
+                user::write_val(a[2], &c)?;
+            }
+            Ok(0)
+        }),
         sys::GETPID => Ok(proc::current_pid() as isize),
         sys::GETTID => Ok(sched::current_tid() as isize),
         sys::YIELD => {

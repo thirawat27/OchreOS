@@ -1,0 +1,154 @@
+//! Ochre userspace runtime: program entry, heap, syscall wrappers.
+//!
+//! ```ignore
+//! #![no_std]
+//! #![no_main]
+//! rt::entry!(main);
+//! fn main() -> i32 { rt::println!("hello"); 0 }
+//! ```
+#![no_std]
+
+extern crate alloc;
+
+pub mod audio;
+pub mod fs;
+pub mod heap;
+pub mod net;
+pub mod proc;
+pub mod sync;
+pub mod sys;
+pub mod thread;
+pub mod time;
+pub mod win;
+
+pub use abi;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+/// Define the program entry point. `main` must be `fn() -> i32`.
+#[macro_export]
+macro_rules! entry {
+    ($main:path) => {
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".text._start")]
+        pub extern "C" fn _start() -> ! {
+            $crate::init();
+            let f: fn() -> i32 = $main;
+            let code = f();
+            $crate::proc::exit(code)
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn init() {
+    heap::init();
+}
+
+/// Writer that sends text to the kernel log (visible in `dmesg` and on the serial port).
+pub struct LogWriter {
+    buf: String,
+}
+
+impl Write for LogWriter {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.buf.push_str(s);
+        Ok(())
+    }
+}
+
+impl Drop for LogWriter {
+    fn drop(&mut self) {
+        if !self.buf.is_empty() {
+            log(&self.buf);
+        }
+    }
+}
+
+pub fn log(s: &str) {
+    sys::call2(sys::LOG, s.as_ptr() as usize, s.len());
+}
+
+#[doc(hidden)]
+pub fn _print(args: fmt::Arguments) {
+    let mut w = LogWriter { buf: String::new() };
+    let _ = w.write_fmt(args);
+}
+
+#[macro_export]
+macro_rules! println {
+    () => { $crate::_print(format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::_print(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+#[macro_export]
+macro_rules! print {
+    ($($arg:tt)*) => { $crate::_print(format_args!($($arg)*)) };
+}
+
+/// Command line arguments (excluding the program name).
+pub fn args() -> Vec<String> {
+    let mut buf = alloc::vec![0u8; 4096];
+    let n = sys::call2(sys::GETARGS, buf.as_mut_ptr() as usize, buf.len());
+    if n <= 0 {
+        return Vec::new();
+    }
+    buf.truncate((n as usize).min(4096));
+    buf.split(|&b| b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+}
+
+/// Read a kernel configuration value (see `abi::config`).
+pub fn config_get(key: usize) -> i64 {
+    sys::call1(sys::CONFIG_GET, key) as i64
+}
+
+pub fn config_set(key: usize, value: i64) -> Result<(), isize> {
+    sys::check(sys::call2(sys::CONFIG_SET, key, value as usize)).map(|_| ())
+}
+
+pub fn sysinfo() -> abi::SysInfo {
+    let mut i = abi::SysInfo::default();
+    sys::call1(sys::SYSINFO, &mut i as *mut _ as usize);
+    i
+}
+
+pub fn cpu_stats() -> Vec<abi::CpuStat> {
+    let mut v = alloc::vec![abi::CpuStat::default(); 64];
+    let n = sys::call2(sys::CPU_STATS, v.as_mut_ptr() as usize, v.len());
+    v.truncate((n.max(0) as usize).min(64));
+    v
+}
+
+pub fn dmesg() -> String {
+    let mut buf = alloc::vec![0u8; 128 * 1024];
+    let n = sys::call2(sys::DMESG, buf.as_mut_ptr() as usize, buf.len());
+    buf.truncate(n.max(0) as usize);
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+pub fn shutdown() -> ! {
+    sys::call0(sys::SHUTDOWN);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+pub fn reboot() -> ! {
+    sys::call0(sys::REBOOT);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    let mut w = LogWriter { buf: String::new() };
+    let _ = write!(w, "panic: {}", info.message());
+    if let Some(l) = info.location() {
+        let _ = write!(w, " at {}:{}", l.file(), l.line());
+    }
+    drop(w);
+    proc::exit(-(100 + abi::fault::PANIC))
+}
