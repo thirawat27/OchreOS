@@ -229,8 +229,14 @@ fn ata_string(id: &[u8], word: usize, words: usize) -> String {
 
 impl AhciDisk {
     /// Issue one command on slot 0 and wait for it. `len` bytes of the bounce
-    /// buffer are transferred (in the direction given by `write`).
-    fn command(&self, inner: &mut Inner, cmd: u8, lba: u64, count: u16, len: usize, write: bool, timeout_ms: u64) -> Result<(), ()> {
+    /// buffer are transferred (to the device for the write commands).
+    fn command(&self, inner: &mut Inner, cmd: u8, lba: u64, count: u16, len: usize) -> Result<(), ()> {
+        let write = cmd == ATA_WRITE_DMA || cmd == ATA_WRITE_DMA_EXT;
+        let timeout_ms = match cmd {
+            ATA_FLUSH | ATA_FLUSH_EXT => 30_000,
+            ATA_IDENTIFY => 5_000,
+            _ => IO_TIMEOUT_MS,
+        };
         let pr = self.regs;
         let mem = &inner.mem;
         let prdtl = len.div_ceil(PRD_CHUNK);
@@ -336,7 +342,7 @@ impl AhciDisk {
             (false, false) => ATA_READ_DMA,
             (false, true) => ATA_WRITE_DMA,
         };
-        self.command(inner, cmd, lba, count, len, write, IO_TIMEOUT_MS)
+        self.command(inner, cmd, lba, count, len)
     }
 }
 
@@ -372,7 +378,7 @@ impl BlockDevice for AhciDisk {
     fn flush(&self) -> Result<(), ()> {
         let mut inner = self.inner.lock();
         let cmd = if self.lba48 { ATA_FLUSH_EXT } else { ATA_FLUSH };
-        self.command(&mut inner, cmd, 0, 0, 0, false, 30_000)
+        self.command(&mut inner, cmd, 0, 0, 0)
     }
 }
 
@@ -522,7 +528,7 @@ fn init_port(abar: usize, port: usize, cap: u32, irq: &'static HbaIrq, has_irq: 
     let mut id = [0u8; 512];
     {
         let mut inner = disk.inner.lock();
-        disk.command(&mut inner, ATA_IDENTIFY, 0, 0, 512, false, 5000).ok()?;
+        disk.command(&mut inner, ATA_IDENTIFY, 0, 0, 512).ok()?;
         id.copy_from_slice(&inner.data.as_slice()[..512]);
     }
     let word = |w: usize| u16::from_le_bytes([id[w * 2], id[w * 2 + 1]]);
