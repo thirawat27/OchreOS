@@ -59,8 +59,8 @@ fn describe(path: &str) -> String {
 #[cfg(not(target_arch = "x86_64"))]
 fn run(path: &str, _args: &[String]) -> i32 {
     let text = alloc::format!("{}\n\n{}\n{}", file_name(path), describe(path), tr("Windows programs need an x86-64 PC."));
-    ui::dialog::message(&tr("Cannot run Windows program"), &text, ui::Icon::Warning, &[&tr("OK")]);
     rt::println!("winrun: {}: Windows programs need an x86-64 PC", path);
+    ui::dialog::message(&tr("Cannot run Windows program"), &text, ui::Icon::Warning, &[&tr("OK")]);
     1
 }
 
