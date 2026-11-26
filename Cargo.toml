@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "xtask",
+    "kernel",
+    "libs/*",
+
+]
+# Members that build and test on the host (the rest are cross-compiled by xtask).
+default-members = ["xtask", "libs/abi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+abi = { path = "libs/abi" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+opt-level = 3
+debug = 1
+codegen-units = 16

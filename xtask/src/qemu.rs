@@ -1,0 +1,511 @@
+//! Running Ochre in QEMU and the automated smoke test.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::image::data_disk_path;
+use crate::{Arch, Opts, build_dir};
+
+fn firmware(arch: Arch) -> (PathBuf, PathBuf) {
+    let b = build_dir();
+    match arch {
+        Arch::X86_64 => {
+            let code = find_first(&["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/qemu/edk2-x86_64-code.fd"]);
+            let vars_src = find_first(&["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd", "/usr/share/qemu/edk2-i386-vars.fd"]);
+            let vars = b.join("ovmf-vars.fd");
+            if !vars.exists() {
+                fs::copy(&vars_src, &vars).unwrap();
+            }
+            (code, vars)
+        }
+        Arch::Aarch64 => {
+            let code = find_first(&["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw", "/usr/share/qemu/edk2-aarch64-code.fd"]);
+            let vars = b.join("aavmf-vars.fd");
+            if !vars.exists() {
+                let src = find_first(&["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw", "/usr/share/qemu/edk2-arm-vars.fd"]);
+                fs::copy(&src, &vars).unwrap();
+            }
+            // pflash images must be exactly 64 MiB.
+            let code64 = b.join("aavmf-code.fd");
+            if !code64.exists() {
+                let mut d = fs::read(&code).unwrap();
+                d.resize(64 << 20, 0);
+                fs::write(&code64, d).unwrap();
+            }
+            (code64, vars)
+        }
+    }
+}
+
+fn find_first(c: &[&str]) -> PathBuf {
+    for p in c {
+        if Path::new(p).exists() {
+            return PathBuf::from(p);
+        }
+    }
+    eprintln!("UEFI firmware not found (install ovmf / qemu-efi-aarch64). Tried: {c:?}");
+    std::process::exit(1)
+}
+
+fn audio_backend(headless: bool) -> &'static str {
+    if headless {
+        return "none";
+    }
+    if let Ok(v) = std::env::var("OCHRE_AUDIO") {
+        return Box::leak(v.into_boxed_str());
+    }
+    if cfg!(target_os = "macos") {
+        "coreaudio"
+    } else if cfg!(target_os = "windows") {
+        "dsound"
+    } else {
+        "pa"
+    }
+}
+
+pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) {
+    let b = build_dir();
+    let (code, vars) = firmware(arch);
+    let mut a: Vec<String> = Vec::new();
+    let mut push = |s: &str| a.push(s.to_string());
+    let bin;
+    let disk = if o.disk.is_empty() { "virtio" } else { o.disk.as_str() };
+    match arch {
+        Arch::X86_64 => {
+            bin = "qemu-system-x86_64".to_string();
+            for s in ["-machine", "q35", "-cpu", "max"] {
+                push(s);
+            }
+        }
+        Arch::Aarch64 => {
+            bin = "qemu-system-aarch64".to_string();
+            for s in ["-machine", "virt,gic-version=3", "-cpu", "cortex-a76"] {
+                push(s);
+            }
+        }
+    }
+    push("-smp");
+    push(&o.smp.to_string());
+    push("-m");
+    push(&o.mem);
+    push("-drive");
+    push(&format!("if=pflash,format=raw,unit=0,file={},readonly=on", code.display()));
+    push("-drive");
+    push(&format!("if=pflash,format=raw,unit=1,file={}", vars.display()));
+    // boot media
+    match arch {
+        Arch::X86_64 => {
+            push("-drive");
+            push(&format!("file={},media=cdrom,if=none,id=cd0,format=raw", b.join("ochre-x86_64.iso").display()));
+            push("-device");
+            push("ide-cd,drive=cd0,bus=ide.2,bootindex=0");
+        }
+        Arch::Aarch64 => {
+            push("-drive");
+            push(&format!("file={},format=raw,if=none,id=boot0", b.join("ochre-aarch64.img").display()));
+            push("-device");
+            push("virtio-blk-pci,drive=boot0,bootindex=0");
+        }
+    }
+    // data disk for /home
+    let home = data_disk_path(arch);
+    push("-drive");
+    push(&format!("file={},format=raw,if=none,id=hd0", home.display()));
+    match disk {
+        "ahci" | "sata" => {
+            if arch == Arch::Aarch64 {
+                push("-device");
+                push("ich9-ahci,id=ahci0");
+                push("-device");
+                push("ide-hd,drive=hd0,bus=ahci0.0");
+            } else {
+                push("-device");
+                push("ide-hd,drive=hd0,bus=ide.0");
+            }
+        }
+        "nvme" => {
+            push("-device");
+            push("nvme,drive=hd0,serial=ochre0");
+        }
+        _ => {
+            push("-device");
+            push("virtio-blk-pci,drive=hd0");
+        }
+    }
+    // display
+    match o.gpu.as_str() {
+        "virtio" => {
+            if arch == Arch::X86_64 {
+                push("-vga");
+                push("none");
+            }
+            push("-device");
+            push("virtio-gpu-pci,xres=1280,yres=800");
+        }
+        _ => match arch {
+            Arch::X86_64 => {
+                push("-vga");
+                push("std");
+            }
+            Arch::Aarch64 => {
+                push("-device");
+                push("ramfb");
+            }
+        },
+    }
+    // input
+    match arch {
+        Arch::X86_64 => {}
+        Arch::Aarch64 => {
+            push("-device");
+            push("virtio-keyboard-pci");
+            push("-device");
+            push("virtio-tablet-pci");
+        }
+    }
+    // USB controller with keyboard, tablet and (optionally) a flash drive
+    let usb = b.join(format!("usb-{}.img", arch.name()));
+    push("-device");
+    push("qemu-xhci,id=xhci");
+    if std::env::var("OCHRE_USB_HID").is_ok() {
+        push("-device");
+        push("usb-kbd,bus=xhci.0");
+        push("-device");
+        push("usb-tablet,bus=xhci.0");
+    }
+    if usb.exists() {
+        push("-drive");
+        push(&format!("file={},format=raw,if=none,id=usb0", usb.display()));
+        push("-device");
+        push("usb-storage,drive=usb0,bus=xhci.0");
+    }
+    // network
+    if o.net != "none" {
+        push("-netdev");
+        push("user,id=net0");
+        push("-device");
+        push(if arch == Arch::X86_64 && o.net != "virtio" { "e1000,netdev=net0" } else { "virtio-net-pci,netdev=net0" });
+    }
+    // audio
+    push("-audiodev");
+    push(&format!("{},id=snd0", audio_backend(headless)));
+    match arch {
+        Arch::X86_64 => {
+            push("-device");
+            push("intel-hda");
+            push("-device");
+            push("hda-output,audiodev=snd0");
+        }
+        Arch::Aarch64 => {
+            push("-device");
+            push("virtio-sound-pci,audiodev=snd0");
+        }
+    }
+    push("-rtc");
+    push("base=utc");
+    if headless {
+        push("-display");
+        push("none");
+    }
+    a.extend(o.extra.iter().cloned());
+    (bin, a)
+}
+
+pub fn run(arch: Arch, o: &Opts, debug: bool) {
+    let (bin, mut args) = qemu_args(arch, o, o.headless);
+    args.push("-serial".into());
+    args.push("mon:stdio".into());
+    if debug {
+        args.push("-s".into());
+        args.push("-S".into());
+        let k = build_dir().join(format!("kernel-{}", arch.name()));
+        println!("QEMU is waiting for GDB on localhost:1234. In another terminal run:");
+        println!("  gdb {} -ex 'target remote :1234'", k.display());
+    }
+    println!("{} {}", bin, args.join(" "));
+    let st = Command::new(&bin).args(&args).status().expect("failed to start qemu");
+    std::process::exit(st.code().unwrap_or(1));
+}
+
+// ---- QMP --------------------------------------------------------------------------
+
+pub struct Qmp {
+    s: BufReader<UnixStream>,
+}
+
+impl Qmp {
+    pub fn connect(path: &Path) -> Option<Qmp> {
+        for _ in 0..100 {
+            if let Ok(s) = UnixStream::connect(path) {
+                s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+                let mut q = Qmp { s: BufReader::new(s) };
+                q.line();
+                q.cmd(r#"{"execute":"qmp_capabilities"}"#);
+                return Some(q);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    }
+    fn line(&mut self) -> String {
+        let mut l = String::new();
+        let _ = self.s.read_line(&mut l);
+        l
+    }
+    pub fn cmd(&mut self, c: &str) -> String {
+        let _ = self.s.get_mut().write_all(c.as_bytes());
+        let _ = self.s.get_mut().write_all(b"\n");
+        loop {
+            let l = self.line();
+            if l.is_empty() || l.contains("\"return\"") || l.contains("\"error\"") {
+                return l;
+            }
+        }
+    }
+    pub fn send_key(&mut self, keys: &[&str]) {
+        let k: Vec<String> = keys.iter().map(|k| format!(r#"{{"type":"qcode","data":"{k}"}}"#)).collect();
+        self.cmd(&format!(r#"{{"execute":"send-key","arguments":{{"keys":[{}]}}}}"#, k.join(",")));
+    }
+    pub fn type_text(&mut self, s: &str) {
+        for c in s.chars() {
+            let (k, shift) = qcode(c);
+            if shift {
+                self.send_key(&["shift", k]);
+            } else {
+                self.send_key(&[k]);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+    pub fn mouse_move_abs(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        let ax = x * 32767 / w;
+        let ay = y * 32767 / h;
+        self.cmd(&format!(
+            r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"abs","data":{{"axis":"x","value":{ax}}}}},{{"type":"abs","data":{{"axis":"y","value":{ay}}}}}]}}}}"#
+        ));
+    }
+    pub fn mouse_rel(&mut self, dx: i32, dy: i32) {
+        self.cmd(&format!(
+            r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"rel","data":{{"axis":"x","value":{dx}}}}},{{"type":"rel","data":{{"axis":"y","value":{dy}}}}}]}}}}"#
+        ));
+    }
+    pub fn mouse_button(&mut self, down: bool) {
+        self.cmd(&format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"btn","data":{{"down":{down},"button":"left"}}}}]}}}}"#));
+    }
+    pub fn screendump(&mut self, file: &Path) {
+        self.cmd(&format!(r#"{{"execute":"screendump","arguments":{{"filename":"{}"}}}}"#, file.display()));
+    }
+    pub fn quit(&mut self) {
+        let _ = self.s.get_mut().write_all(b"{\"execute\":\"quit\"}\n");
+    }
+}
+
+fn qcode(c: char) -> (&'static str, bool) {
+    const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+    if c.is_ascii_lowercase() || c.is_ascii_uppercase() {
+        let i = LOWER.find(c.to_ascii_lowercase()).unwrap();
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"];
+        return (names[i], c.is_ascii_uppercase());
+    }
+    match c {
+        '0'..='9' => (["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"][(c as u8 - b'0') as usize], false),
+        ' ' => ("spc", false),
+        '\n' => ("ret", false),
+        '-' => ("minus", false),
+        '=' => ("equal", false),
+        '+' => ("equal", true),
+        '*' => ("8", true),
+        '/' => ("slash", false),
+        '.' => ("dot", false),
+        ',' => ("comma", false),
+        ':' => ("semicolon", true),
+        ';' => ("semicolon", false),
+        '_' => ("minus", true),
+        _ => ("spc", false),
+    }
+}
+
+/// Analyse a PPM screenshot: (width, height, distinct colour count, fraction of teal-ish pixels).
+pub fn analyse_ppm(p: &Path) -> Option<(usize, usize, usize, f32)> {
+    let mut f = fs::File::open(p).ok()?;
+    let mut d = Vec::new();
+    f.read_to_end(&mut d).ok()?;
+    // header: P6\n<w> <h>\n<max>\n
+    let mut fields = Vec::new();
+    let mut i = 0;
+    while fields.len() < 4 && i < d.len() {
+        while i < d.len() && d[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let s = i;
+        while i < d.len() && !d[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        fields.push(String::from_utf8_lossy(&d[s..i]).to_string());
+    }
+    i += 1;
+    let w: usize = fields.get(1)?.parse().ok()?;
+    let h: usize = fields.get(2)?.parse().ok()?;
+    let px = &d[i..];
+    let mut colors = std::collections::HashSet::new();
+    let mut teal = 0usize;
+    for c in px.chunks_exact(3).step_by(7) {
+        colors.insert((c[0], c[1], c[2]));
+        if c[0] < 40 && (100..150).contains(&c[1]) && (100..150).contains(&c[2]) {
+            teal += 1;
+        }
+    }
+    let total = px.len() / 3 / 7;
+    Some((w, h, colors.len(), teal as f32 / total.max(1) as f32))
+}
+
+fn wait_for(log: &Path, markers: &[&str], child: &mut Child, timeout: Duration) -> (bool, String) {
+    let start = Instant::now();
+    loop {
+        let s = fs::read_to_string(log).unwrap_or_default();
+        if s.contains("KERNEL PANIC") {
+            return (false, s);
+        }
+        if markers.iter().all(|m| s.contains(m)) {
+            return (true, s);
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            return (false, s);
+        }
+        if start.elapsed() > timeout {
+            return (false, s);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Boot headless, check the serial log and take a screenshot.
+pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
+    let b = build_dir();
+    let log = b.join(format!("serial-{}.log", arch.name()));
+    let sock = b.join(format!("qmp-{}.sock", arch.name()));
+    let shot = b.join(format!("screen-{}.ppm", arch.name()));
+    let _ = fs::remove_file(&log);
+    let _ = fs::remove_file(&sock);
+    let _ = fs::remove_file(&shot);
+    let (bin, mut args) = qemu_args(arch, o, true);
+    args.extend(["-serial".into(), format!("file:{}", log.display()), "-qmp".into(), format!("unix:{},server,nowait", sock.display())]);
+    let mut child = Command::new(&bin).args(&args).stdin(Stdio::null()).spawn().expect("failed to start qemu");
+    let timeout = Duration::from_secs(o.timeout);
+    let mut markers: Vec<&str> = vec!["Ochre boot OK"];
+    let have_desktop = crate::image::app_names().iter().any(|a| a == "desktop");
+    if have_desktop {
+        markers.push("desktop: ready");
+    }
+    let extra: Vec<String> = std::env::var("OCHRE_TEST_MARKERS").map(|s| s.split(',').map(String::from).collect()).unwrap_or_default();
+    for e in &extra {
+        markers.push(e);
+    }
+    let (ok, text) = wait_for(&log, &markers, &mut child, timeout);
+    let mut qmp = Qmp::connect(&sock);
+    let mut pass = ok;
+    if let Some(q) = qmp.as_mut() {
+        if ok {
+            // Interactive checks: open the Start menu etc. are done by scripts in tests/.
+            if let Ok(script) = std::env::var("OCHRE_TEST_SCRIPT") {
+                run_script(q, &script, &log);
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        q.screendump(&shot);
+        std::thread::sleep(Duration::from_millis(500));
+        q.quit();
+    }
+    let _ = child.wait();
+    let text2 = fs::read_to_string(&log).unwrap_or(text);
+    if text2.contains("KERNEL PANIC") {
+        pass = false;
+    }
+    match analyse_ppm(&shot) {
+        Some((w, h, colors, teal)) => {
+            println!("[{}] screenshot {}x{}, {} colours, {:.0}% desktop teal -> {}", arch.name(), w, h, colors, teal * 100.0, shot.display());
+            if colors < 2 {
+                println!("[{}] screen is blank", arch.name());
+                pass = false;
+            }
+        }
+        None => println!("[{}] no screenshot", arch.name()),
+    }
+    for m in &markers {
+        println!("[{}] {} '{}'", arch.name(), if text2.contains(m) { "found  " } else { "MISSING" }, m);
+    }
+    if !pass {
+        println!("---- serial log ({}) ----", log.display());
+        let lines: Vec<&str> = text2.lines().collect();
+        for l in lines.iter().skip(lines.len().saturating_sub(60)) {
+            println!("{l}");
+        }
+    }
+    println!("[{}] smoke test {}", arch.name(), if pass { "PASSED" } else { "FAILED" });
+    pass
+}
+
+/// Tiny scripting language for interactive tests:
+/// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`
+pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
+    let text = fs::read_to_string(script).unwrap_or_else(|_| script.replace(';', "\n"));
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match cmd {
+            "key" => q.send_key(&rest.split('+').collect::<Vec<_>>()),
+            "type" => q.type_text(rest),
+            "move" => {
+                let v: Vec<i32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() >= 2 {
+                    q.mouse_move_abs(v[0], v[1], 1280, 800);
+                }
+            }
+            "rel" => {
+                let v: Vec<i32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() >= 2 {
+                    q.mouse_rel(v[0], v[1]);
+                }
+            }
+            "down" => q.mouse_button(true),
+            "up" => q.mouse_button(false),
+            "click" => {
+                q.mouse_button(true);
+                std::thread::sleep(Duration::from_millis(60));
+                q.mouse_button(false);
+            }
+            "dclick" => {
+                for _ in 0..2 {
+                    q.mouse_button(true);
+                    std::thread::sleep(Duration::from_millis(40));
+                    q.mouse_button(false);
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+            }
+            "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(500))),
+            "shot" => {
+                let p = build_dir().join(format!("{}.ppm", rest));
+                q.screendump(&p);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            "wait" => {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(30) {
+                    if fs::read_to_string(log).unwrap_or_default().contains(rest) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+            _ => eprintln!("unknown script command {cmd}"),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

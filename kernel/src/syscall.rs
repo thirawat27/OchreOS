@@ -1,0 +1,344 @@
+//! System call dispatch.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::hal::TrapFrame;
+use crate::mm::paging::flags;
+use crate::mm::user::{self, Fault};
+use crate::proc::{self, FdObj};
+use crate::{fs, sched};
+use abi::{err, sys};
+
+pub type SysResult = Result<isize, isize>;
+
+impl From<Fault> for isize {
+    fn from(_: Fault) -> isize {
+        -err::EFAULT
+    }
+}
+
+fn fault() -> isize {
+    // A bad pointer passed to the kernel: the design kills the process.
+    -err::EFAULT
+}
+
+pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
+    let r = match num {
+        // ---- process
+        sys::EXIT => proc::exit_current(a[0] as i32),
+        sys::THREAD_EXIT => sched::exit_thread(),
+        sys::SPAWN => sys_spawn(a[0], a[1], a[2], a[3]),
+        sys::KILL => proc::kill(a[0] as u32).map(|_| 0),
+        sys::WAIT => proc::wait(a[0] as u32, if a[1] == usize::MAX { None } else { Some(a[1] as u64) }).map(|c| c as isize),
+        sys::GETPID => Ok(proc::current_pid() as isize),
+        sys::GETTID => Ok(sched::current_tid() as isize),
+        sys::YIELD => {
+            sched::yield_now();
+            Ok(0)
+        }
+        sys::SLEEP => {
+            sched::sleep_ms(a[0] as u64);
+            Ok(0)
+        }
+        sys::THREAD_CREATE => proc::thread_create(a[0], a[1], a[2]).map(|t| t as isize),
+        sys::PS => sys_ps(a[0], a[1]),
+        sys::GETARGS => sys_getargs(a[0], a[1]),
+        sys::FUTEX_WAIT => crate::futex::wait(a[0], a[1] as u32, a[2]),
+        sys::FUTEX_WAKE => crate::futex::wake(a[0], a[1]),
+        // ---- memory
+        sys::MMAP => sys_mmap(a[0], a[1]),
+        sys::MUNMAP => sys_munmap(a[0], a[1]),
+        // ---- files
+        sys::OPEN => sys_open(a[0], a[1], a[2]),
+        sys::READ => sys_read(a[0], a[1], a[2]),
+        sys::WRITE => sys_write(a[0], a[1], a[2]),
+        sys::CLOSE => sys_close(a[0]),
+        sys::SEEK => sys_seek(a[0], a[1] as i64, a[2]),
+        sys::READDIR => sys_readdir(a[0], a[1], a[2]),
+        sys::MKDIR => path_arg(a[0], a[1]).and_then(|p| fs::mkdir(&p).map(|_| 0)),
+        sys::UNLINK => path_arg(a[0], a[1]).and_then(|p| fs::unlink(&p).map(|_| 0)),
+        sys::RENAME => sys_rename(a[0], a[1], a[2], a[3]),
+        sys::STAT => sys_stat(a[0], a[1], a[2]),
+        sys::FSYNC => sys_fsync(a[0]),
+        sys::MOUNTS => sys_mounts(a[0], a[1]),
+        // ---- windows
+        sys::WIN_CREATE..=sys::TIMER_SET => crate::wm::syscall(num, a),
+        // ---- network
+        sys::SOCKET..=sys::PING => crate::net::syscall(num, a),
+        // ---- audio
+        sys::AUDIO_OPEN..=sys::AUDIO_VOLUME => crate::audio::syscall(num, a),
+        // ---- system
+        sys::TIME => Ok(crate::time::unix_ms() as isize),
+        sys::UPTIME => Ok(crate::hal::now_ns() as isize),
+        sys::SYSINFO => sys_sysinfo(a[0]),
+        sys::CPU_STATS => sys_cpu_stats(a[0], a[1]),
+        sys::SHUTDOWN => {
+            klog!("system: shutdown requested by pid {}", proc::current_pid());
+            fs::sync_all();
+            crate::power::shutdown()
+        }
+        sys::REBOOT => {
+            klog!("system: reboot requested by pid {}", proc::current_pid());
+            fs::sync_all();
+            crate::power::reboot()
+        }
+        sys::DMESG => sys_dmesg(a[0], a[1]),
+        sys::LOG => sys_log(a[0], a[1]),
+        sys::SET_TIME => {
+            crate::time::set_unix(a[0] as i64);
+            Ok(0)
+        }
+        sys::CONFIG_GET => Ok(crate::config::get(a[0]) as isize),
+        sys::CONFIG_SET => crate::config::set(a[0], a[1] as i64).map(|_| 0),
+        _ => Err(-err::ENOSYS),
+    };
+    match r {
+        Ok(v) => v,
+        Err(e) => {
+            if e == fault() {
+                // Passing a bad pointer is treated like a fault in the app.
+                proc::user_fault(abi::fault::BAD_SYSCALL_POINTER, 0, 0);
+            }
+            e
+        }
+    }
+}
+
+fn cur() -> alloc::sync::Arc<proc::Process> {
+    proc::current_process().expect("syscall without process")
+}
+
+/// Read a path argument and make it absolute relative to the cwd.
+pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
+    if len > 1024 {
+        return Err(-err::ENAMETOOLONG);
+    }
+    let s = user::read_str(ptr, len)?;
+    let cwd = cur().cwd.lock().clone();
+    Ok(fs::normalize(&cwd, &s))
+}
+
+fn sys_spawn(path: usize, plen: usize, args: usize, alen: usize) -> SysResult {
+    let p = path_arg(path, plen)?;
+    let argv: Vec<String> = if alen > 0 {
+        let s = user::read_str(args, alen.min(4096))?;
+        s.split('\0').filter(|x| !x.is_empty()).map(String::from).collect()
+    } else {
+        Vec::new()
+    };
+    let resolved = if fs::stat(&p).is_ok() {
+        p
+    } else {
+        // Search /sys/apps and /home/apps for bare names.
+        let name = p.rsplit('/').next().unwrap_or("");
+        ["/sys/apps/", "/home/apps/"]
+            .iter()
+            .map(|d| alloc::format!("{}{}", d, name))
+            .find(|c| fs::stat(c).is_ok())
+            .ok_or(-err::ENOENT)?
+    };
+    proc::spawn(&resolved, &argv, proc::current_pid()).map(|pid| pid as isize)
+}
+
+fn sys_getargs(buf: usize, len: usize) -> SysResult {
+    let p = cur();
+    let mut s = String::new();
+    for a in &p.args {
+        s.push_str(a);
+        s.push('\0');
+    }
+    let b = s.as_bytes();
+    let n = b.len().min(len);
+    user::copy_to_user(buf, &b[..n])?;
+    Ok(b.len() as isize)
+}
+
+fn sys_ps(buf: usize, max: usize) -> SysResult {
+    let infos = proc::infos();
+    let n = infos.len().min(max);
+    user::write_slice(buf, &infos[..n])?;
+    Ok(infos.len() as isize)
+}
+
+fn sys_mmap(len: usize, prot: usize) -> SysResult {
+    if len == 0 || len > (1usize << 40) {
+        return Err(-err::EINVAL);
+    }
+    let mut fl = 0;
+    if prot & abi::mmap::WRITE != 0 {
+        fl |= flags::WRITE;
+    }
+    if prot & abi::mmap::EXEC != 0 {
+        fl |= flags::EXEC;
+    }
+    if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
+        return Err(-err::EINVAL); // W^X
+    }
+    let p = cur();
+    let mut a = p.aspace.lock();
+    a.mmap_anon(len, fl).map(|v| v as isize).map_err(|_| -err::ENOMEM)
+}
+
+fn sys_munmap(addr: usize, len: usize) -> SysResult {
+    let p = cur();
+    let mut a = p.aspace.lock();
+    // Window buffers must be released with win_destroy.
+    if let Some(v) = a.find(addr) {
+        if v.kind != crate::mm::vmm::VmaKind::Anon {
+            return Err(-err::EINVAL);
+        }
+    }
+    a.unmap(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
+}
+
+fn sys_open(path: usize, len: usize, flags: usize) -> SysResult {
+    let p = path_arg(path, len)?;
+    let f = fs::open(&p, flags)?;
+    cur().alloc_fd(FdObj::File(f)).map(|fd| fd as isize)
+}
+
+const CHUNK: usize = 64 * 1024;
+
+fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) => {
+            let mut tmp = alloc::vec![0u8; len.min(CHUNK)];
+            let n = f.read(&mut tmp)?;
+            user::copy_to_user(buf, &tmp[..n])?;
+            Ok(n as isize)
+        }
+        FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
+        FdObj::Audio(_) => Err(-err::EINVAL),
+    }
+}
+
+fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) => {
+            let mut done = 0;
+            while done < len {
+                let n = (len - done).min(CHUNK);
+                let data = user::read_bytes(buf + done, n)?;
+                let w = f.write(&data)?;
+                done += w;
+                if w < n {
+                    break;
+                }
+            }
+            Ok(done as isize)
+        }
+        FdObj::Socket(id) => crate::net::send(id, buf, len),
+        FdObj::Audio(id) => crate::audio::write(id, buf, len),
+    }
+}
+
+fn sys_close(fd: usize) -> SysResult {
+    let p = cur();
+    let o = p.take_fd(fd)?;
+    if let FdObj::File(f) = &o {
+        if f.flags & abi::open::WRITE != 0 {
+            let _ = f.inode.sync();
+        }
+    }
+    proc::close_obj(p.pid, o);
+    Ok(0)
+}
+
+fn sys_seek(fd: usize, off: i64, whence: usize) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) => f.seek(off, whence).map(|o| o as isize),
+        _ => Err(-err::ESPIPE),
+    }
+}
+
+fn sys_readdir(fd: usize, buf: usize, max: usize) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) => {
+            let ents = f.readdir(max.min(256))?;
+            user::write_slice(buf, &ents)?;
+            Ok(ents.len() as isize)
+        }
+        _ => Err(-err::ENOTDIR),
+    }
+}
+
+fn sys_rename(a: usize, al: usize, b: usize, bl: usize) -> SysResult {
+    let pa = path_arg(a, al)?;
+    let pb = path_arg(b, bl)?;
+    fs::rename(&pa, &pb).map(|_| 0)
+}
+
+fn sys_stat(path: usize, len: usize, out: usize) -> SysResult {
+    let p = path_arg(path, len)?;
+    let st = fs::stat(&p)?;
+    user::write_val(out, &st)?;
+    Ok(0)
+}
+
+fn sys_fsync(fd: usize) -> SysResult {
+    match cur().get_fd(fd)? {
+        FdObj::File(f) => f.inode.sync().map(|_| 0),
+        _ => Ok(0),
+    }
+}
+
+fn sys_mounts(buf: usize, len: usize) -> SysResult {
+    let mut s = String::new();
+    for (path, src, kind) in fs::mounts() {
+        s.push_str(&alloc::format!("{} {} {}\n", path, src, kind));
+    }
+    let b = s.as_bytes();
+    let n = b.len().min(len);
+    user::copy_to_user(buf, &b[..n])?;
+    Ok(n as isize)
+}
+
+fn sys_sysinfo(out: usize) -> SysResult {
+    let (total, free) = crate::mm::frame::stats();
+    let mut i = abi::SysInfo {
+        total_mem: total as u64,
+        free_mem: free as u64,
+        kernel_heap: crate::mm::heap::used_bytes() as u64,
+        uptime_ms: crate::hal::now_ms(),
+        ncpu: crate::percpu::online_count() as u32,
+        nproc: proc::all().len() as u32,
+        arch: crate::arch::ABI_ARCH,
+        ..Default::default()
+    };
+    let v = abi::VERSION.as_bytes();
+    i.version[..v.len()].copy_from_slice(v);
+    user::write_val(out, &i)?;
+    Ok(0)
+}
+
+fn sys_cpu_stats(buf: usize, max: usize) -> SysResult {
+    let n = crate::percpu::count();
+    let mut v = Vec::new();
+    for c in 0..n.min(max) {
+        let p = crate::percpu::get(c);
+        v.push(abi::CpuStat {
+            busy_ms: p.busy_ns.load(core::sync::atomic::Ordering::Relaxed) / 1_000_000,
+            idle_ms: p.idle_ns.load(core::sync::atomic::Ordering::Relaxed) / 1_000_000,
+            runnable: sched::runnable_on(c) as u32,
+            _pad: 0,
+        });
+    }
+    user::write_slice(buf, &v)?;
+    Ok(n as isize)
+}
+
+fn sys_dmesg(buf: usize, len: usize) -> SysResult {
+    let mut tmp = alloc::vec![0u8; len.min(128 * 1024)];
+    let n = crate::log::read(&mut tmp);
+    user::copy_to_user(buf, &tmp[..n])?;
+    Ok(n as isize)
+}
+
+fn sys_log(buf: usize, len: usize) -> SysResult {
+    let s = user::read_bytes(buf, len.min(4096))?;
+    let p = cur();
+    let text = core::str::from_utf8(&s).unwrap_or("<invalid utf-8>");
+    klog!("[{}:{}] {}", p.name, p.pid, text.trim_end());
+    Ok(len as isize)
+}

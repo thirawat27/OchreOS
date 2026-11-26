@@ -1,0 +1,86 @@
+//! Ochre kernel.
+#![no_std]
+#![no_main]
+#![allow(dead_code)]
+
+extern crate alloc;
+
+#[macro_use]
+mod log;
+
+mod acpi;
+mod arch;
+mod audio;
+mod boot;
+mod config;
+mod console;
+mod drivers;
+mod elf;
+mod fs;
+mod futex;
+mod hal;
+mod input;
+mod irq;
+mod mm;
+mod net;
+mod panic;
+mod percpu;
+mod power;
+mod proc;
+mod sched;
+mod smp;
+mod sync;
+mod syscall;
+mod time;
+mod wm;
+
+use alloc::sync::Arc;
+
+#[unsafe(no_mangle)]
+extern "C" fn kmain() -> ! {
+    arch::early_init();
+    let boot = boot::init();
+    arch::post_mm_init(&boot);
+    if let Some(fb) = &boot.fb {
+        console::init(fb.virt as *mut u32, fb.width, fb.height, fb.pitch / 4);
+    }
+    time::init(boot.boot_unix);
+    config::init();
+    klog!("{} ({}) starting, cmdline '{}'", abi::VERSION, arch::NAME, boot.cmdline);
+    if let Some(r) = boot.rsdp {
+        acpi::init(r);
+    }
+    arch::init_bsp();
+    let (total, free) = mm::frame::stats();
+    klog!("memory: {} MiB total, {} MiB free, heap {} MiB", total >> 20, free >> 20, mm::heap::total_bytes() >> 20);
+    klog!("security: {}", arch::security_features());
+    if let Some(fb) = &boot.fb {
+        klog!("display: {}x{} {}bpp (pitch {})", fb.width, fb.height, fb.bpp, fb.pitch);
+    }
+    kprintln!("Ochre boot OK");
+
+    // Filesystems
+    if let Some(data) = boot.initrd {
+        fs::mount("/sys", Arc::new(fs::initrd::parse(data)), "initrd");
+    } else {
+        klog!("warning: no initrd module");
+    }
+    fs::mount("/tmp", Arc::new(fs::ramfs::RamFs::new()), "ramfs");
+
+    drivers::init();
+    smp::start();
+
+    sched::spawn_kernel("reaper", proc::reaper_main);
+    sched::spawn_kernel("input", wm::input_echo_main);
+    sched::spawn_kernel("init", init_main);
+    sched::run_cpu(0)
+}
+
+fn init_main() {
+    klog!("init: scheduler running on {} CPUs", percpu::online_count());
+    if fs::stat("/sys/apps/desktop").is_ok() {
+        if let Err(e) = proc::spawn("/sys/apps/desktop", &[], 0) {
+            klog!("init: cannot start desktop: {}", abi::err::name(e));
+        }
+    }
+}

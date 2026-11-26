@@ -1,0 +1,20 @@
+[package]
+name = "kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+default = []
+# Extra runtime checks (deadlock detection, poisoning) — enabled by `cargo xtask build --debug`.
+debug-checks = []
+
+[dependencies]
+abi = { workspace = true }
+linked_list_allocator = { version = "0.10.6", default-features = false, features = ["const_mut_refs"] }
