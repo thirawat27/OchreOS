@@ -294,9 +294,9 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
     }
 }
 
-const COMMANDS: [&str; 33] = [
+const COMMANDS: [&str; 34] = [
     "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write",
-    "date", "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz",
+    "date", "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res",
 ];
 
 fn complete(t: &mut Term) {
@@ -365,6 +365,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("date, tz <+7>", "date and time zone"),
                 ("ip, ping <host>, http get <url>", "networking"),
                 ("lang en|th, theme light|dark", "appearance"),
+                ("res [WxH]", "show or set the screen resolution"),
                 ("echo, clear, history", ""),
                 ("shutdown, reboot, exit", ""),
             ] {
@@ -665,6 +666,22 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             };
             let _ = rt::config_set(abi::config::THEME, v);
             save_setting("theme", v);
+        }
+        "res" => {
+            let cur = rt::config_get(abi::config::RESOLUTION);
+            let Some(arg) = args.get(1) else {
+                t.out(&alloc::format!("{}x{}", cur >> 16, cur & 0xffff));
+                return;
+            };
+            let parsed = arg.split_once('x').and_then(|(w, h)| Some((w.parse::<i64>().ok()?, h.parse::<i64>().ok()?)));
+            let Some((w, h)) = parsed else {
+                t.err("usage: res <width>x<height>, e.g. res 1024x768");
+                return;
+            };
+            match rt::config_set(abi::config::RESOLUTION, (w << 16) | h) {
+                Ok(()) => t.out(&alloc::format!("resolution set to {}x{}", w, h)),
+                Err(e) => t.err(&alloc::format!("res: {}x{}: {}", w, h, errstr(e))),
+            }
         }
         "shutdown" => rt::shutdown(),
         "reboot" => rt::reboot(),
