@@ -346,11 +346,11 @@ pub fn group_has_super(sb: &Superblock, g: u32) -> bool {
     if g <= 1 || !sb.has_ro_compat(RO_COMPAT_SPARSE_SUPER) {
         return true;
     }
-    if g % 2 == 0 {
+    if g.is_multiple_of(2) {
         return false;
     }
     let is_pow = |mut n: u32, b: u32| {
-        while n % b == 0 {
+        while n.is_multiple_of(b) {
             n /= b;
         }
         n == 1

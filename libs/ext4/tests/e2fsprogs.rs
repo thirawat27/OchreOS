@@ -228,12 +228,10 @@ fn many_ops_variant(name: &str, args: &[&str]) {
     }
     unmount(fs, &img);
     fsck_clean(&img);
-    let mut checked = 0;
-    for (p, d) in &expect {
-        if checked % 25 == 0 || d.len() > 100_000 {
+    for (i, (p, d)) in expect.iter().enumerate() {
+        if i % 25 == 0 || d.len() > 100_000 {
             assert!(debugfs_cat(&img, p) == *d, "debugfs {p} differs");
         }
-        checked += 1;
     }
     // Remount and verify again.
     let mut fs = mount(&img);

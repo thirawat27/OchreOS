@@ -610,7 +610,7 @@ impl<D: BlockDev> Ext4Fs<D> {
                 return Err(Error::Unsupported);
             }
             // Zero the tail of the new last block.
-            if size % bs != 0
+            if !size.is_multiple_of(bs)
                 && let Map::Mapped { pblk, unwritten: false, .. } = self.map_block(&ind, (size / bs) as u32)?
             {
                 let b = self.cache.get_mut(&self.dev, pblk, Kind::Data)?;

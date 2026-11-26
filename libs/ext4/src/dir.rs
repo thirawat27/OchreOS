@@ -78,7 +78,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             let rec_len = self.rec_len_from_disk(le16(b, off + 4));
             let name_len = b[off + 6] as usize;
             let ftype = b[off + 7];
-            if rec_len < 8 || rec_len % 4 != 0 || off + rec_len > bs || (ino != 0 && 8 + name_len > rec_len) {
+            if rec_len < 8 || !rec_len.is_multiple_of(4) || off + rec_len > bs || (ino != 0 && 8 + name_len > rec_len) {
                 return Err(Error::Corrupt);
             }
             let is_tail = ino == 0 && rec_len == 12 && name_len == 0 && ftype == FT_TAIL && off + 12 == bs;

@@ -28,7 +28,7 @@ fn clear_bit(b: &mut [u8], i: usize) {
 fn find_zero(b: &[u8], from: usize, end: usize) -> Option<usize> {
     let mut i = from;
     while i < end {
-        if i % 8 == 0 && i + 8 <= end && b[i / 8] == 0xFF {
+        if i.is_multiple_of(8) && i + 8 <= end && b[i / 8] == 0xFF {
             i += 8;
             continue;
         }
