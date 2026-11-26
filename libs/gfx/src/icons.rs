@@ -34,6 +34,16 @@ pub enum Icon {
     Usb,
     Disk,
     Camera,
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    Plus,
+    Close,
+    Play,
+    Pause,
+    Stop,
+    Cube,
 }
 
 /// Icon for an application name (the ELF file name).
@@ -80,16 +90,35 @@ fn tile(icon: Icon) -> (u32, u32) {
         Icon::Error => (0xf06a6a, 0xc0392b),
         Icon::Warning => (0xffcf4a, 0xe39a12),
         Icon::Info => (0x5aa9ff, 0x2f6fe0),
+        Icon::Cube => (0x6ee7f9, 0x6d4bd6),
         _ => (0xb08cff, 0x6d4bd6),
     }
 }
 
 /// Draw `icon` in a `size` x `size` box at (x, y).
 pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32) {
+    draw_impl(c, icon, x, y, size, None)
+}
+
+/// Monochrome glyphs (toolbar arrows, media controls, ...) that are drawn
+/// without a tile.
+pub fn is_glyph(icon: Icon) -> bool {
+    matches!(
+        icon,
+        Icon::Search | Icon::Network | Icon::Volume | Icon::Power | Icon::Restart | Icon::Back | Icon::Forward | Icon::Up | Icon::Refresh | Icon::Plus | Icon::Close | Icon::Play | Icon::Pause | Icon::Stop
+    )
+}
+
+/// Draw an icon as a single-colour glyph (no tile), e.g. for toolbars.
+pub fn draw_tinted(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32, col: crate::Px) {
+    draw_impl(c, icon, x, y, size, Some(col))
+}
+
+fn draw_impl(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32, tint: Option<crate::Px>) {
     let s = size;
-    let w = hex(0xffffff);
     let (top, bot) = tile(icon);
-    let bare = matches!(icon, Icon::Search | Icon::Network | Icon::Volume | Icon::Power | Icon::Restart);
+    let bare = tint.is_some() || is_glyph(icon);
+    let w = if tint.is_some() && !is_glyph(icon) { tint.unwrap() } else { hex(0xffffff) };
     if icon == Icon::Logo {
         logo(c, x, y, s);
         return;
@@ -116,7 +145,7 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32) {
     let u = |v: i32| v * s / 48; // design grid 48x48
     let gx = |v: i32| x + u(v);
     let gy = |v: i32| y + u(v);
-    let glyph = if bare { hex(0x3a3a3a) } else { w };
+    let glyph = if bare { tint.unwrap_or(hex(0x3a3a3a)) } else { w };
     match icon {
         Icon::Files | Icon::Folder => {
             c.round_rect(Rect::new(gx(9), gy(14), u(14), u(8)), u(2), alpha(w, 230));
@@ -221,6 +250,60 @@ pub fn draw(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32) {
             c.ring(gx(24), gy(25), u(13), u(3).max(2), col);
             c.round_rect(Rect::new(gx(22), gy(7), u(4), u(16)), u(2), if bare { hex(0xffffff) } else { hex(0xc0392b) });
             c.round_rect(Rect::new(gx(22) + u(1) / 2, gy(9), u(3).max(2), u(14)), u(1), col);
+        }
+        Icon::Back | Icon::Forward => {
+            let d = if icon == Icon::Back { -1 } else { 1 };
+            let cx = gx(24);
+            let t = u(4).max(2);
+            c.line(cx - d * u(10), gy(24), cx + d * u(10), gy(24), glyph, t);
+            c.line(cx - d * u(10), gy(24), cx - d * u(1), gy(15), glyph, t);
+            c.line(cx - d * u(10), gy(24), cx - d * u(1), gy(33), glyph, t);
+        }
+        Icon::Up => {
+            let t = u(4).max(2);
+            c.line(gx(24), gy(14), gx(24), gy(35), glyph, t);
+            c.line(gx(24), gy(14), gx(15), gy(23), glyph, t);
+            c.line(gx(24), gy(14), gx(33), gy(23), glyph, t);
+        }
+        Icon::Refresh => {
+            c.ring(gx(24), gy(24), u(11), u(3).max(2), glyph);
+            c.fill_rect(Rect::new(gx(26), gy(10), u(10), u(10)), crate::color::TRANSPARENT);
+            c.line(gx(30), gy(12), gx(36), gy(14), glyph, u(3).max(2));
+            c.line(gx(36), gy(14), gx(34), gy(21), glyph, u(3).max(2));
+        }
+        Icon::Plus => {
+            let t = u(4).max(2);
+            c.line(gx(24), gy(12), gx(24), gy(36), glyph, t);
+            c.line(gx(12), gy(24), gx(36), gy(24), glyph, t);
+        }
+        Icon::Close => {
+            let t = u(4).max(2);
+            c.line(gx(14), gy(14), gx(34), gy(34), glyph, t);
+            c.line(gx(34), gy(14), gx(14), gy(34), glyph, t);
+        }
+        Icon::Play => {
+            for i in 0..u(22) {
+                let hh = u(24) - i * u(24) / u(22).max(1);
+                c.vline(gx(16) + i, gy(24) - hh / 2, hh, glyph);
+            }
+        }
+        Icon::Pause => {
+            c.round_rect(Rect::new(gx(14), gy(12), u(7), u(24)), u(2), glyph);
+            c.round_rect(Rect::new(gx(27), gy(12), u(7), u(24)), u(2), glyph);
+        }
+        Icon::Stop => {
+            c.round_rect(Rect::new(gx(13), gy(13), u(22), u(22)), u(3), glyph);
+        }
+        Icon::Cube => {
+            let t = u(3).max(2);
+            let p = [(24, 9), (38, 16), (38, 32), (24, 39), (10, 32), (10, 16)];
+            for i in 0..6 {
+                let (a, b) = (p[i], p[(i + 1) % 6]);
+                c.line(gx(a.0), gy(a.1), gx(b.0), gy(b.1), w, t);
+            }
+            c.line(gx(10), gy(16), gx(24), gy(23), w, t);
+            c.line(gx(38), gy(16), gx(24), gy(23), w, t);
+            c.line(gx(24), gy(23), gx(24), gy(39), w, t);
         }
         Icon::Search => {
             c.ring(gx(21), gy(21), u(11), u(3).max(2), glyph);

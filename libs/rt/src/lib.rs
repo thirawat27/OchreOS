@@ -17,6 +17,7 @@ pub mod heap;
 mod mem;
 pub mod net;
 pub mod proc;
+pub mod settings;
 pub mod sync;
 pub mod sys;
 pub mod thread;

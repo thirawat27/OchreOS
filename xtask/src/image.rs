@@ -84,6 +84,19 @@ fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {
     }
 }
 
+/// Strip debug info from an app (they are ~10x smaller without it). Uses
+/// rust-objcopy/llvm-objcopy if available; returns None otherwise.
+fn strip(path: &Path) -> Option<Vec<u8>> {
+    let out = path.with_extension("stripped");
+    for tool in ["rust-objcopy", "llvm-objcopy", "objcopy"] {
+        let ok = Command::new(tool).arg("--strip-debug").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        if ok {
+            return fs::read(&out).ok();
+        }
+    }
+    None
+}
+
 pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     let mut tar = Tar::new();
     tar.add_dir("apps");
@@ -91,7 +104,7 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
         if name == "doom" && !path.exists() {
             continue;
         }
-        let data = fs::read(path).unwrap_or_else(|e| panic!("missing app binary {}: {e}", path.display()));
+        let data = strip(path).unwrap_or_else(|| fs::read(path).unwrap_or_else(|e| panic!("missing app binary {}: {e}", path.display())));
         tar.add_file(&format!("apps/{name}"), &data);
     }
     // Static assets (fonts, icons, sounds, dictionaries, translations).

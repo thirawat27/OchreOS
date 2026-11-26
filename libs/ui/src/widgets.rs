@@ -124,13 +124,21 @@ impl Button {
         match self.icon {
             Some(icon) if self.label.is_empty() => {
                 let s = (r.h - 12).min(20);
-                crate::icons::draw(c, icon, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2 + off, s);
+                if crate::icons::is_glyph(icon) {
+                    crate::icons::draw_tinted(c, icon, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2 + off, s, fg);
+                } else {
+                    crate::icons::draw(c, icon, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2 + off, s);
+                }
             }
             Some(icon) => {
                 let s = (r.h - 14).min(18);
                 let total = s + 8 + tw;
                 let x0 = r.x + (r.w - total) / 2;
-                crate::icons::draw(c, icon, x0, r.y + (r.h - s) / 2 + off, s);
+                if crate::icons::is_glyph(icon) {
+                    crate::icons::draw_tinted(c, icon, x0, r.y + (r.h - s) / 2 + off, s, fg);
+                } else {
+                    crate::icons::draw(c, icon, x0, r.y + (r.h - s) / 2 + off, s);
+                }
                 fonts().draw(c, x0 + s + 8, r.y + (r.h - lh) / 2 + off, &self.label, crate::FONT_SIZE, style, fg);
             }
             None => {
@@ -537,6 +545,12 @@ impl TextArea {
             h = h.wrapping_mul(0x100_0000_01b3);
         }
         h
+    }
+
+    /// Force a new layout (after changing font size or wrap mode).
+    pub fn relayout_force(&mut self) {
+        self.layout_w = -1;
+        self.relayout();
     }
 
     pub fn relayout(&mut self) {

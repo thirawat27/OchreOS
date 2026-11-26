@@ -7,7 +7,10 @@
 //! AArch64 when available (applications); the kernel uses the scalar path.
 #![no_std]
 
+extern crate alloc;
+
 pub mod icons;
+pub mod wallpaper;
 
 pub use abi::Rect;
 

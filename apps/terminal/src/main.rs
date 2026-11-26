@@ -680,22 +680,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
 }
 
 fn save_setting(k: &str, v: i64) {
-    let old = rt::fs::read_to_string("/home/settings.ini").unwrap_or_default();
-    let mut out = String::new();
-    let mut found = false;
-    for l in old.lines() {
-        if l.split('=').next().map(|x| x.trim()) == Some(k) {
-            out.push_str(&alloc::format!("{}={}\n", k, v));
-            found = true;
-        } else if !l.trim().is_empty() {
-            out.push_str(l);
-            out.push('\n');
-        }
-    }
-    if !found {
-        out.push_str(&alloc::format!("{}={}\n", k, v));
-    }
-    let _ = rt::fs::write("/home/settings.ini", out.as_bytes());
+    rt::settings::store(k, v);
 }
 
 fn ping_tick(t: &mut Term) {

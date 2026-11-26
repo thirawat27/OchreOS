@@ -139,6 +139,9 @@ pub struct Window {
     last_click: (u64, i32, i32),
     pub click_count: u32,
     glass: bool,
+    /// Set by an event handler on `CLOSE` to keep the window open (e.g. the
+    /// user cancelled a "save changes?" prompt).
+    pub cancel_close: bool,
 }
 
 impl Window {
@@ -172,6 +175,7 @@ impl Window {
             last_click: (0, 0, 0),
             click_count: 1,
             glass: flags & abi::win::GLASS != 0,
+            cancel_close: false,
         }
     }
 
@@ -282,7 +286,7 @@ impl App {
     /// Run an event loop. The handler is called with every event for this
     /// window (and with a synthetic `ev::NONE` event first, for the initial
     /// paint). Return `false` to quit. `CLOSE` quits unless the handler
-    /// returns true for it.
+    /// sets `win.cancel_close`.
     pub fn run(win: &mut Window, mut handler: impl FnMut(&mut Window, &Event) -> bool) -> i32 {
         let first = Event::default();
         if !handler(win, &first) {
@@ -298,7 +302,7 @@ impl App {
             win.track(&e);
             let keep = handler(win, &e);
             win.present();
-            if !keep || (e.kind == ev::CLOSE && e.window == win.id()) {
+            if !keep || (e.kind == ev::CLOSE && e.window == win.id() && !core::mem::take(&mut win.cancel_close)) {
                 return 0;
             }
         }

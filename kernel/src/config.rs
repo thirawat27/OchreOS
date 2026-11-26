@@ -11,6 +11,7 @@ pub fn init() {
     VALUES[config::TZ_OFFSET].store(7 * 60, Ordering::Relaxed); // Asia/Bangkok
     VALUES[config::VOLUME].store(80, Ordering::Relaxed);
     VALUES[config::MOUSE_SPEED].store(5, Ordering::Relaxed);
+    VALUES[config::EFFECTS].store(1, Ordering::Relaxed);
 }
 
 pub fn get(key: usize) -> i64 {

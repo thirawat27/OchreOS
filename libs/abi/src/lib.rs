@@ -306,6 +306,14 @@ impl Rect {
         let y1 = self.bottom().max(o.bottom());
         Rect::new(x0, y0, x1 - x0, y1 - y0)
     }
+    /// Grow by `dw` x `dh` keeping the origin (use with `offset` to inflate).
+    pub fn grow(&self, dw: i32, dh: i32) -> Rect {
+        Rect::new(self.x, self.y, self.w + dw, self.h + dh)
+    }
+    /// Shrink by `d` on every side.
+    pub fn inset(&self, d: i32) -> Rect {
+        Rect::new(self.x + d, self.y + d, self.w - 2 * d, self.h - 2 * d)
+    }
     pub fn offset(&self, dx: i32, dy: i32) -> Rect {
         Rect::new(self.x + dx, self.y + dy, self.w, self.h)
     }

@@ -66,23 +66,7 @@ fn scan_apps() -> Vec<AppEntry> {
 }
 
 fn apply_settings() {
-    let Ok(s) = rt::fs::read_to_string("/home/settings.ini") else { return };
-    for line in s.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
-        let v: i64 = v.trim().parse().unwrap_or(0);
-        let key = match k.trim() {
-            "language" => abi::config::LANGUAGE,
-            "theme" => abi::config::THEME,
-            "timezone" => abi::config::TZ_OFFSET,
-            "wallpaper" => abi::config::WALLPAPER,
-            "resolution" => abi::config::RESOLUTION,
-            "volume" => abi::config::VOLUME,
-            "mouse_speed" => abi::config::MOUSE_SPEED,
-            "effects" => abi::config::EFFECTS,
-            _ => continue,
-        };
-        let _ = rt::config_set(key, v);
-    }
+    rt::settings::apply_all();
 }
 
 fn launch(e: &AppEntry) {

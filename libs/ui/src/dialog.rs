@@ -270,3 +270,31 @@ pub fn human_size(s: u64) -> String {
 
 #[allow(dead_code)]
 fn _unused(_: &Event) {}
+
+/// The application that opens a file, by extension.
+pub fn app_for(path: &str) -> Option<&'static str> {
+    let n = path.to_ascii_lowercase();
+    let ext = n.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    Some(match ext {
+        "png" | "bmp" => "imageview",
+        "wav" => "wavplay",
+        "htm" | "html" => "browser",
+        "wad" => "doom",
+        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "notepad",
+        _ => return None,
+    })
+}
+
+/// Open a file with the right application (or run it when it is a program).
+/// Returns false if nothing could open it.
+pub fn open_path(path: &str) -> bool {
+    if let Some(app) = app_for(path) {
+        return rt::proc::spawn(app, &[path]).is_ok();
+    }
+    let mut magic = [0u8; 4];
+    let is_program = rt::fs::File::open_read(path).and_then(|f| f.read(&mut magic)).map(|n| n == 4 && &magic == b"\x7fELF").unwrap_or(false);
+    if is_program {
+        return rt::proc::spawn(path, &[]).is_ok();
+    }
+    rt::proc::spawn("notepad", &[path]).is_ok()
+}
