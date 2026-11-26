@@ -42,6 +42,9 @@ const DOUBLE_CLICK_NS: u64 = 400_000_000;
 /// Margin around windows reserved for the drop shadow.
 const SHADOW: i32 = 24;
 
+/// Largest window corner radius (bounds the corner anti-aliasing buffer).
+const MAX_RADIUS: usize = 24;
+
 /// Space above the dock used by magnified icons and tooltips.
 const DOCK_EXTRA: i32 = 84;
 
@@ -106,7 +109,7 @@ impl Window {
         } else if self.framed() {
             RADIUS
         } else if self.flags & win::GLASS != 0 {
-            RADIUS + 4
+            20
         } else {
             0
         }
@@ -1894,7 +1897,7 @@ impl Wm {
         if !vis.is_empty() {
             let px = win.pixels();
             let blend = glass || !win.framed();
-            let crad = if win.framed() || glass { rad } else { 0 };
+            let crad = (if win.framed() || glass { rad } else { 0 }).min(MAX_RADIUS as i32);
             for y in vis.y..vis.bottom() {
                 let sy = y - cl.y;
                 let so = (sy * win.stride + (vis.x - cl.x)) as usize;
@@ -1910,7 +1913,8 @@ impl Wm {
                     None
                 };
                 // Keep what is under the corner pixels to anti-alias them.
-                let mut under = [0u64; 2 * (RADIUS as usize + 4)];
+                // Room for the largest corner radius used by any window (glass popups: 20).
+                let mut under = [0u64; 2 * MAX_RADIUS];
                 if let Some(_) = corner_dy {
                     for i in 0..crad as usize {
                         for (j, xx) in [cl.x + i as i32, cl.right() - 1 - i as i32].into_iter().enumerate() {

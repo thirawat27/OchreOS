@@ -40,12 +40,15 @@ struct Launcher {
     filtered: Vec<usize>,
 }
 
-const LW: i32 = 640;
+const LW: i32 = 680;
 
 fn lh() -> i32 {
     let s = rt::win::screen_info();
-    (s.height as i32 - abi::win::TASKBAR_H - 16).min(560)
+    (s.height as i32 - abi::win::TASKBAR_H - 24).min(600)
 }
+
+const SEARCH: Rect = Rect::new(24, 24, LW - 48, 44);
+const FOOTER_H: i32 = 72;
 
 /// Programs that are not shown in the launcher.
 const HIDDEN: [&str; 3] = ["desktop", "selftest", "shot"];
@@ -89,7 +92,7 @@ fn main() -> i32 {
     let mut apps = scan_apps();
     let mut icons_on_desk = build_desktop_icons(&apps);
     let mut selected: Option<usize> = None;
-    let mut launcher = Launcher { win: None, search: TextBox::new(24, 24, LW - 48, 38), hover: None, power_hover: false, power_menu: ui::Menu::new(&[]), filtered: Vec::new() };
+    let mut launcher = Launcher { win: None, search: search_box(), hover: None, power_hover: false, power_menu: ui::Menu::new(&[]), filtered: Vec::new() };
     let mut last_apps_sig = apps_signature();
     let mut panel: Option<panels::Panel> = None;
     rt::win::timer_set(1, 2000);
@@ -238,12 +241,19 @@ fn draw_desktop(desk: &mut Window, icons_v: &[DeskIcon], selected: Option<usize>
 
 fn grid_rect(i: usize) -> Rect {
     let cols = 6;
-    let cw = (LW - 48) / cols;
-    Rect::new(24 + (i as i32 % cols) * cw, 110 + (i as i32 / cols) * 96, cw, 90)
+    let cw = (LW - 40) / cols;
+    Rect::new(20 + (i as i32 % cols) * cw, 116 + (i as i32 / cols) * 104, cw, 98)
 }
 
 fn power_rect() -> Rect {
-    Rect::new(LW - 64, lh() - 56, 40, 40)
+    Rect::new(LW - 64, lh() - FOOTER_H + 16, 40, 40)
+}
+
+/// The search field drawn inside the launcher's search pill.
+fn search_box() -> TextBox {
+    let mut t = TextBox::new(SEARCH.x + 40, SEARCH.y + 3, SEARCH.w - 52, SEARCH.h - 6).with_placeholder(&tr("Type to search apps"));
+    t.flat = true;
+    t
 }
 
 fn open_launcher(l: &mut Launcher, apps: &[AppEntry]) {
@@ -252,7 +262,7 @@ fn open_launcher(l: &mut Launcher, apps: &[AppEntry]) {
     let y = s.height as i32 - abi::win::TASKBAR_H - lh() - 8;
     let w = Window::with_flags(&tr("Start"), x, y, LW, lh(), win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR | win::GLASS);
     l.win = Some(w);
-    l.search = TextBox::new(24, 24, LW - 48, 38).with_placeholder(&tr("Type to search apps"));
+    l.search = search_box();
     l.search.focused = true;
     l.hover = None;
     l.power_menu = ui::Menu::new(&[&tr("Restart"), &tr("Shut down")]);
@@ -268,45 +278,55 @@ fn render_launcher(l: &mut Launcher, apps: &[AppEntry]) {
     filter(l, apps);
     let Some(w) = l.win.as_mut() else { return };
     let t = w.theme;
+    let (lw, lhh) = (LW, lh());
     let mut c = w.canvas();
-    // translucent tint over the frosted backdrop
-    c.clear(color::alpha(t.bg, if t.dark { 150 } else { 120 }));
+    // Frosted panel (the window server blurs what is behind it).
+    c.clear(color::TRANSPARENT);
+    let panel = Rect::new(0, 0, lw, lhh);
+    c.round_rect(panel, 20, if t.dark { color::alpha(color::hex(0x1b1c21), 200) } else { color::alpha(color::hex(0xf7f5f2), 214) });
+    c.round_rect_outline(panel, 20, if t.dark { color::alpha(color::WHITE, 30) } else { color::alpha(color::WHITE, 190) });
+    // Search pill
+    c.round_rect(SEARCH, 22, if t.dark { color::alpha(color::WHITE, 18) } else { color::alpha(color::WHITE, 230) });
+    c.round_rect_outline(SEARCH, 22, if t.dark { color::alpha(color::WHITE, 36) } else { color::alpha(color::BLACK, 26) });
+    ui::icons::draw_tinted(&mut c, Icon::Search, SEARCH.x + 16, SEARCH.y + 12, 20, t.text2);
     l.search.draw(&mut c, &t);
-    icons::draw(&mut c, Icon::Search, LW - 60, 32, 22);
-    ui::text_styled(&mut c, 28, 78, &tr("Apps"), 13.0, Style::Bold, t.text);
+    let header = if l.search.text().is_empty() { tr("All apps") } else { tr("Best matches") };
+    ui::text_styled(&mut c, 30, 88, &header, 13.0, Style::Bold, t.text);
+    let grid_bottom = lhh - FOOTER_H - 6;
     for (k, &i) in l.filtered.iter().enumerate() {
         let r = grid_rect(k);
-        if r.bottom() > lh() - 70 {
+        if r.bottom() > grid_bottom {
             break;
         }
         if l.hover == Some(k) {
-            c.round_rect(r, 8, color::alpha(color::WHITE, if t.dark { 30 } else { 120 }));
+            c.round_rect(r.inset(4), 14, if t.dark { color::alpha(color::WHITE, 20) } else { color::alpha(color::WHITE, 190) });
         }
         let a = &apps[i];
-        icons::draw(&mut c, a.icon, r.x + (r.w - 44) / 2, r.y + 8, 44);
+        icons::draw(&mut c, a.icon, r.x + (r.w - 56) / 2, r.y + 8, 56);
         let title = &a.title;
-        let tw = ui::measure(title).min(r.w - 4);
+        let tw = ui::measure(title).min(r.w - 8);
         let old = c.clip();
-        c.set_clip(Rect::new(r.x + 2, r.y, r.w - 4, r.h).intersect(&old));
-        ui::text(&mut c, r.x + (r.w - tw) / 2, r.y + 60, title, t.text);
+        c.set_clip(Rect::new(r.x + 4, r.y, r.w - 8, r.h).intersect(&old));
+        ui::text(&mut c, r.x + (r.w - tw) / 2, r.y + 70, title, t.text);
         c.set_clip(old);
     }
     if l.filtered.is_empty() {
-        ui::text(&mut c, 28, 120, &tr("No apps match your search"), t.text2);
+        let msg = tr("No apps match your search");
+        ui::text_center(&mut c, Rect::new(0, 120, lw, 60), &msg, t.text2);
     }
-    // footer
-    c.fill_rect(Rect::new(0, lh() - 72, LW, 72), color::alpha(t.surface, if t.dark { 40 } else { 90 }));
-    c.hline(0, lh() - 72, LW, t.border);
-    icons::logo(&mut c, 24, lh() - 56, 40);
-    ui::text_styled(&mut c, 74, lh() - 54, "Ochre", 14.0, Style::Bold, t.text);
+    // Footer: account + power
+    let fy = lhh - FOOTER_H;
+    c.hline(20, fy, lw - 40, if t.dark { color::alpha(color::WHITE, 22) } else { color::alpha(color::BLACK, 18) });
+    icons::draw(&mut c, Icon::Logo, 24, fy + 16, 40);
+    ui::text_styled(&mut c, 74, fy + 18, "Ochre", 14.0, Style::Bold, t.text);
     let info = rt::sysinfo();
     let sub = alloc::format!("{} · {} CPU · {} MB", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20);
-    ui::text_styled(&mut c, 74, lh() - 34, &sub, 11.0, Style::Regular, t.text2);
+    ui::text_styled(&mut c, 74, fy + 40, &sub, 11.0, Style::Regular, t.text2);
     let pr = power_rect();
     if l.power_hover {
-        c.round_rect(pr, 8, color::alpha(color::WHITE, if t.dark { 30 } else { 140 }));
+        c.circle(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w / 2, if t.dark { color::alpha(color::WHITE, 24) } else { color::alpha(color::BLACK, 16) });
     }
-    icons::draw(&mut c, Icon::Power, pr.x + 8, pr.y + 8, 24);
+    ui::icons::draw_tinted(&mut c, Icon::Power, pr.x + 10, pr.y + 10, 20, t.text);
     l.power_menu.draw(&mut c, &t);
     w.invalidate_all();
     w.present();

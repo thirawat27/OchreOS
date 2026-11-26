@@ -380,12 +380,15 @@ pub struct TextBox {
     pub scroll: i32,
     pub hover: bool,
     pub password: bool,
+    /// Draw only the text (the caller draws the field, e.g. a search pill);
+    /// the placeholder stays visible while the empty field is focused.
+    pub flat: bool,
     dragging: bool,
 }
 
 impl TextBox {
     pub fn new(x: i32, y: i32, w: i32, h: i32) -> TextBox {
-        TextBox { rect: Rect::new(x, y, w, h), buf: EditBuf::default(), focused: false, placeholder: String::new(), scroll: 0, hover: false, password: false, dragging: false }
+        TextBox { rect: Rect::new(x, y, w, h), buf: EditBuf::default(), focused: false, placeholder: String::new(), scroll: 0, hover: false, password: false, flat: false, dragging: false }
     }
     pub fn with_placeholder(mut self, p: &str) -> TextBox {
         self.placeholder = p.to_string();
@@ -447,9 +450,11 @@ impl TextBox {
 
     pub fn draw(&mut self, c: &mut Canvas, t: &Theme) {
         let r = self.rect;
-        c.round_rect(r, 6, if self.hover && !self.focused { t.surface_hover } else { t.surface });
-        c.round_rect_outline(r, 6, t.border_strong);
-        if self.focused {
+        if !self.flat {
+            c.round_rect(r, 6, if self.hover && !self.focused { t.surface_hover } else { t.surface });
+            c.round_rect_outline(r, 6, t.border_strong);
+        }
+        if self.focused && !self.flat {
             let old = c.clip();
             c.set_clip(Rect::new(r.x, r.bottom() - 2, r.w, 2).intersect(&old));
             c.round_rect(r, 6, t.accent);
@@ -470,7 +475,7 @@ impl TextBox {
             self.scroll = cx;
         }
         let x0 = r.x + 10 - self.scroll;
-        if s.is_empty() && !self.focused {
+        if s.is_empty() && (!self.focused || self.flat) {
             text(c, r.x + 10, ty, &self.placeholder, t.text2);
         }
         if let Some((a, b)) = self.buf.selection() {

@@ -51,8 +51,8 @@ fn popup(title: &str, anchor: (i32, i32), w: i32, h: i32) -> Window {
 fn panel_bg(c: &mut gfx::Canvas, t: &gfx::Theme, w: i32, h: i32) {
     let r = Rect::new(0, 0, w, h);
     c.clear(color::TRANSPARENT);
-    c.round_rect(r, 18, color::alpha(t.bg, if t.dark { 196 } else { 212 }));
-    c.round_rect_outline(r, 18, t.glass_edge);
+    c.round_rect(r, 20, color::alpha(t.bg, if t.dark { 196 } else { 212 }));
+    c.round_rect_outline(r, 20, t.glass_edge);
 }
 
 // ---- Quick Settings ----------------------------------------------------------------------
