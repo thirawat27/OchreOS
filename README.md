@@ -54,6 +54,7 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 | **Calculator**, **Mines**, **Snake** | |
 | **Screenshot** | <kbd>PrintScreen</kbd> → 16-bit PNG in `/home/Pictures`, with a toast |
 | **3D Studio** | Software 3D renderer (z-buffer, Blinn-Phong): torus knot, planet, cubes |
+| **DOOM** | [doomgeneric](https://github.com/ozkl/doomgeneric) port with its own small libc, sound effects and a friendly "WAD not found" screen (you supply the WAD, see below) |
 
 Keyboard: <kbd>Win</kbd> Start · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
 Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / English · <kbd>PrintScreen</kbd> screenshot.
@@ -101,11 +102,27 @@ Useful options for `run` / `test`:
 QEMU without KVM is slow (software emulation); the 3D app especially. With KVM on an x86 host
 everything is much faster.
 
+### DOOM
+
+DOOM is GPL-2.0 and is built as a separate program; no game data is shipped. Put a WAD
+(`doom1.wad`, `freedoom1.wad`, `doom.wad`, …) in `/home/Games` (or `/home`, `/usb`), or run
+`OCHRE_DOOM_WAD=/path/to/doom1.wad cargo xtask disk --force` to copy one onto the data disk.
+On Debian / Ubuntu, `sudo apt-get install doom-wad-shareware` (or `freedoom`) provides one that
+`xtask` picks up automatically.
+
 ### Real hardware
 
 `cargo xtask image --arch x86_64` produces a hybrid BIOS/UEFI ISO (Limine). Write it to a USB
-stick with `dd` and boot an x86-64 PC with UEFI. A Raspberry Pi 4 port is in progress
-(see Status). **Back up your data and use a spare machine** — this is a young OS.
+stick with `dd` and boot an x86-64 PC with UEFI. **Back up your data and use a spare
+machine** — this is a young OS.
+
+**Raspberry Pi 4** (experimental, untested on a real board): `cargo xtask image --board rpi4`
+writes `build/ochre-rpi4.img` (FAT32 boot partition with Limine, kernel and initrd) and a
+`README-RPI4.txt` explaining how to add the [pftf/RPi4 UEFI firmware](https://github.com/pftf/RPi4/releases)
+(not included). The kernel boots from ACPI or a device tree, supports the GIC-400 (GICv2),
+PL011 console and PSCI over `smc`; it is exercised in QEMU with `cargo xtask test --board rpi4`
+and the `OCHRE_GIC=2` / `OCHRE_ACPI=off` switches. The Pi's USB 3 controller, Ethernet and SD
+card have no drivers yet, so there is no persistent `/home` there.
 
 ## Writing an app (SDK)
 
@@ -163,12 +180,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
 Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, FAT32
 persistence (settings survive a reboot), USB HID and storage with hot-plug, networking
 (DHCP, ping, HTTP against a local server), audio (clean 440 Hz capture), virtio-gpu with
-hardware cursor and run-time resolution change, all apps.
+hardware cursor and run-time resolution change, all apps, DOOM (shareware WAD).
 
 Not done or not verified yet:
 
 - Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
-- Raspberry Pi 4 and the DOOM port are in progress on separate branches.
+- Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
+- DOOM has sound effects but no music (no MIDI / OPL synth).
 - HTTPS (the browser is HTTP only), IPv6, USB hubs, Wi-Fi, Bluetooth.
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
@@ -193,11 +211,11 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
 (กดปุ่ม <kbd>~</kbd> เพื่อสลับภาษา)
 
 - **แอปในตัว**: ไฟล์ แผ่นจดบันทึก เทอร์มินัล เบราว์เซอร์ รูปภาพ วาดภาพ เพลง ตัวจัดการงาน
-  ตั้งค่า เครื่องคิดเลข เกม และ 3D Studio
+  ตั้งค่า เครื่องคิดเลข เกม 3D Studio และ DOOM
 - **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
 - **ทดลองรัน**: `cargo xtask run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
-- **สถานะ**: ทดสอบบน QEMU เท่านั้น ยังไม่ได้ทดสอบบนเครื่องจริง ส่วน Raspberry Pi 4 และ DOOM
-  อยู่ระหว่างทำ
+- **สถานะ**: ทดสอบบน QEMU เท่านั้น ยังไม่ได้ทดสอบบนเครื่องจริง ส่วน Raspberry Pi 4 ทดสอบได้เฉพาะ
+  ใน QEMU (มีไฟล์ image สำหรับ SD card แต่ยังไม่มีไดรเวอร์ USB/Ethernet/SD ของบอร์ด)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)
