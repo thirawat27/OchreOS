@@ -914,3 +914,14 @@ fn encoded_files_are_readable_by_pil() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn png16_roundtrip_via_decoder() {
+    // 16-bit encode, decode keeps the high byte of every sample.
+    let px: [u64; 4] = [0xffff_1234_5678_9abc, 0xffff_ffff_0000_8000, 0, 0xffff_0101_0202_0303];
+    let png = crate::encode_png16(2, 2, &px);
+    let img = crate::decode_png(&png).unwrap();
+    assert_eq!(img.width, 2);
+    assert_eq!(img.pixels[0], 0xff12_569a);
+    assert_eq!(img.pixels[1], 0xffff_0080);
+}

@@ -597,6 +597,58 @@ pub fn encode_png(width: u32, height: u32, pixels_xrgb: &[u32]) -> Vec<u8> {
     out
 }
 
+/// Encodes 64-bit pixels (`0xAAAA_RRRR_GGGG_BBBB`, alpha ignored) as a
+/// 16-bit-per-channel RGB PNG, preserving the full colour depth.
+pub fn encode_png16(width: u32, height: u32, pixels: &[u64]) -> Vec<u8> {
+    if width == 0 || height == 0 || width > 0x7FFF_FFFF || height > 0x7FFF_FFFF {
+        return Vec::new();
+    }
+    let w = width as usize;
+    let row_bytes = w * 6;
+    let mut raw = Vec::with_capacity((row_bytes + 1) * height as usize);
+    let mut prev = vec![0u8; row_bytes];
+    let mut cur = vec![0u8; row_bytes];
+    let mut trial = vec![0u8; row_bytes];
+    let mut best = vec![0u8; row_bytes];
+    for y in 0..height as usize {
+        for x in 0..w {
+            let p = pixels.get(y * w + x).copied().unwrap_or(0);
+            let o = x * 6;
+            cur[o..o + 2].copy_from_slice(&(((p >> 32) & 0xffff) as u16).to_be_bytes());
+            cur[o + 2..o + 4].copy_from_slice(&(((p >> 16) & 0xffff) as u16).to_be_bytes());
+            cur[o + 4..o + 6].copy_from_slice(&((p & 0xffff) as u16).to_be_bytes());
+        }
+        let mut best_filter = 0;
+        let mut best_cost = u64::MAX;
+        for filter in 0..5u8 {
+            apply_filter(filter, &cur, &prev, 6, &mut trial);
+            let cost: u64 = trial.iter().map(|&b| u64::from((b as i8).unsigned_abs())).sum();
+            if cost < best_cost {
+                best_cost = cost;
+                best_filter = filter;
+                core::mem::swap(&mut best, &mut trial);
+            }
+        }
+        raw.push(best_filter);
+        raw.extend_from_slice(&best);
+        core::mem::swap(&mut prev, &mut cur);
+    }
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, COMPRESSION_LEVEL);
+    let mut out = Vec::with_capacity(compressed.len() + 64);
+    out.extend_from_slice(&SIGNATURE);
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 16;
+    ihdr[9] = 2;
+    write_chunk(&mut out, b"IHDR", &ihdr);
+    for part in compressed.chunks(1 << 20) {
+        write_chunk(&mut out, b"IDAT", part);
+    }
+    write_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 /// Applies PNG filter `filter` to `cur` (with previous row `prev`) into `out`.
 fn apply_filter(filter: u8, cur: &[u8], prev: &[u8], stride: usize, out: &mut [u8]) {
     for i in 0..cur.len() {
