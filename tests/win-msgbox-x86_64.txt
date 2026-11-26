@@ -1,0 +1,17 @@
+sleep 6000
+key meta_l
+sleep 2500
+type terminal
+sleep 800
+key ret
+sleep 4000
+type run winrun /home/win/msgbox.exe
+sleep 3000
+key ret
+sleep 6000
+shot win_msgbox1
+key ret
+sleep 4000
+shot win_msgbox2
+key ret
+sleep 3000

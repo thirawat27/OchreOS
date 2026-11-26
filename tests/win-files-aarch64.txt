@@ -1,0 +1,14 @@
+sleep 6000
+move 531 758
+click
+sleep 5000
+move 330 323
+click
+click
+sleep 3000
+shot win_files_a1
+move 340 143
+click
+click
+sleep 6000
+shot win_files_a2
