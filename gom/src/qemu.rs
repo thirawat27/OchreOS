@@ -130,7 +130,7 @@ pub struct Machine {
     pub usb_hub: bool,
     /// `-netdev` options replacing user networking (a raw-frame test peer).
     pub netdev: Option<String>,
-    /// Sound card: `hda`, `virtio` or `none` (default: hda on x86_64, virtio on AArch64).
+    /// Sound card: `hda`, `ac97`, `virtio` or `none` (default: hda on x86_64, virtio on AArch64).
     pub audio_dev: Option<String>,
     /// Record the guest's sound output to this WAV file.
     pub audio_wav: Option<PathBuf>,
@@ -299,6 +299,13 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("-device");
             push("nvme,drive=hd0,serial=ochre0");
         }
+        // Parallel ATA on a PIIX3 IDE controller (x86_64; the driver uses I/O ports).
+        "ide" => {
+            push("-device");
+            push("piix3-ide,id=pata0");
+            push("-device");
+            push("ide-hd,drive=hd0,bus=pata0.0");
+        }
         _ => {
             push("-device");
             push("virtio-blk-pci,drive=hd0");
@@ -387,6 +394,10 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         "virtio" => {
             push("-device");
             push("virtio-sound-pci,audiodev=snd0");
+        }
+        "ac97" => {
+            push("-device");
+            push("AC97,audiodev=snd0");
         }
         _ => {
             push("-device");

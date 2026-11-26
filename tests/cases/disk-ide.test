@@ -1,0 +1,4 @@
+about: /home on a parallel ATA (IDE) disk of a PIIX3 controller: identified, mounted, written and checked by the self-test (x86_64: the controller uses I/O ports)
+arch: x86_64
+machine: disk=ide
+markers: selftest: PASS | ide: ide0 (master) | LBA48 | on /home

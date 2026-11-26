@@ -5,6 +5,12 @@ pub mod bga;
 pub mod block;
 pub mod e1000;
 pub mod hda;
+#[cfg(target_arch = "x86_64")]
+pub mod ac97;
+#[cfg(target_arch = "x86_64")]
+pub mod ide;
+#[cfg(target_arch = "x86_64")]
+pub mod vbox;
 pub mod nvme;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
@@ -20,6 +26,11 @@ pub fn init() {
     ps2::init();
     virtio::init();
     ahci::probe_all();
+    // Parallel ATA (class 01.01): I/O ports, so x86 only.
+    #[cfg(target_arch = "x86_64")]
+    for d in pci::find(|d| d.class == 0x01 && d.subclass == 0x01) {
+        ide::probe(d);
+    }
     nvme::probe_all();
     e1000::init();
     rtl8139::init();
@@ -28,5 +39,15 @@ pub fn init() {
     // Intel HD Audio controllers (class 04.03); the first sound device wins.
     for d in pci::find(|d| d.class == 0x04 && d.subclass == 0x03) {
         hda::probe(d);
+    }
+    // VirtualBox's VMM device (guest integration).
+    #[cfg(target_arch = "x86_64")]
+    for d in pci::find(|d| d.vendor == 0x80ee && d.device == 0xcafe) {
+        vbox::probe(d);
+    }
+    // AC'97 (class 04.01): I/O ports, so x86 only.
+    #[cfg(target_arch = "x86_64")]
+    for d in pci::find(|d| d.class == 0x04 && d.subclass == 0x01) {
+        ac97::probe(d);
     }
 }

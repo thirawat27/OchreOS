@@ -1,0 +1,6 @@
+about: Sound through an AC'97 controller: the boot self-test's 440 Hz tone reaches the recorded output (x86_64: the controller uses I/O ports)
+arch: x86_64
+machine: wav, audio=ac97
+markers: ac97: | selftest: audio stream plays | selftest: PASS
+post:
+wav-sound
