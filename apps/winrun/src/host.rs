@@ -406,5 +406,6 @@ pub fn program_exited(code: u32) {
     let mut h = HOST.lock();
     if h.exited.is_none() {
         h.exited = Some(code);
+        rt::println!("winrun: program exited with code {}", code as i32);
     }
 }
