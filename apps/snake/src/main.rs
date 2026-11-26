@@ -114,7 +114,7 @@ fn beep(freq: u32, ms: u32) {
     let mut buf = alloc::vec![0i16; n];
     for (i, v) in buf.iter_mut().enumerate() {
         let env = ((n - i) * 6000 / n) as i16;
-        *v = if (i / (period / 2).max(1)) % 2 == 0 { env } else { -env };
+        *v = if (i / (period / 2).max(1)).is_multiple_of(2) { env } else { -env };
     }
     let _ = s.write_all(&buf);
 }
@@ -122,7 +122,7 @@ fn beep(freq: u32, ms: u32) {
 fn main() -> i32 {
     let w = GW * CELL + 24;
     let h = TOP + GH * CELL + 12;
-    let mut win = Window::new(&ui::icons::app_name("snake", ui::lang()), w, h);
+    let mut win = Window::new(ui::icons::app_name("snake", ui::lang()), w, h);
     let best = rt::fs::read_to_string("/home/.snake_best").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     let mut g = Game::new(best, rt::time::now_ms() | 1);
     let mut interval = g.speed_ms;

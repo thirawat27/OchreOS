@@ -106,16 +106,11 @@ pub fn client_config(platform: &Platform, trust: Trust) -> Result<Arc<ClientConf
 }
 
 /// Like [`client_config`] with an explicit list of protocol versions.
-pub fn client_config_versions(
-    platform: &Platform,
-    trust: Trust,
-    versions: &[&'static rustls::SupportedProtocolVersion],
-) -> Result<Arc<ClientConfig>, Error> {
+pub fn client_config_versions(platform: &Platform, trust: Trust, versions: &[&'static rustls::SupportedProtocolVersion]) -> Result<Arc<ClientConfig>, Error> {
     let provider = Arc::new(provider::provider(platform.random));
     let clock = Arc::new(Clock(platform.unix_time));
-    let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(trust.store), provider.clone())
-        .build()
-        .map_err(|e| Error::Config(alloc::format!("{e}")))?;
+    let verifier =
+        WebPkiServerVerifier::builder_with_provider(Arc::new(trust.store), provider.clone()).build().map_err(|e| Error::Config(alloc::format!("{e}")))?;
     let mut config = ClientConfig::builder_with_details(provider, clock)
         .with_protocol_versions(versions)
         .map_err(Error::Tls)?
@@ -196,16 +191,14 @@ impl Error {
                 CertificateError::UnknownIssuer | CertificateError::Other(_) => ErrorKind::CertUntrusted,
                 CertificateError::Expired | CertificateError::ExpiredContext { .. } => ErrorKind::CertExpired,
                 CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => ErrorKind::CertNotYetValid,
-                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
-                    ErrorKind::CertNameMismatch
-                }
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => ErrorKind::CertNameMismatch,
                 _ => ErrorKind::CertInvalid,
             },
             Error::Tls(E::FailedToGetCurrentTime) => ErrorKind::NoClock,
             Error::Tls(E::PeerIncompatible(_)) | Error::Tls(E::NoCertificatesPresented) => ErrorKind::Incompatible,
-            Error::Tls(E::AlertReceived(a)) if matches!(a, rustls::AlertDescription::HandshakeFailure | rustls::AlertDescription::ProtocolVersion | rustls::AlertDescription::InsufficientSecurity) => {
-                ErrorKind::Incompatible
-            }
+            Error::Tls(E::AlertReceived(
+                rustls::AlertDescription::HandshakeFailure | rustls::AlertDescription::ProtocolVersion | rustls::AlertDescription::InsufficientSecurity,
+            )) => ErrorKind::Incompatible,
             Error::Tls(_) => ErrorKind::Protocol,
         }
     }
@@ -228,9 +221,7 @@ impl fmt::Display for Error {
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
                     f.write_str("certificate name mismatch (issued for a different host)")
                 }
-                CertificateError::Other(_) => {
-                    f.write_str("certificate not trusted (invalid chain or self-signed certificate)")
-                }
+                CertificateError::Other(_) => f.write_str("certificate not trusted (invalid chain or self-signed certificate)"),
                 other => write!(f, "invalid certificate: {other:?}"),
             },
             Error::Tls(E::FailedToGetCurrentTime) => f.write_str("system clock not set; cannot check certificates"),

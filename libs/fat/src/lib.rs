@@ -145,10 +145,7 @@ pub struct Node {
 }
 
 impl Node {
-    pub(crate) const ROOT: Node = Node {
-        dir: u32::MAX,
-        index: u32::MAX,
-    };
+    pub(crate) const ROOT: Node = Node { dir: u32::MAX, index: u32::MAX };
 
     /// Whether this is the root directory node.
     pub fn is_root(&self) -> bool {
@@ -162,10 +159,7 @@ impl Node {
 
     /// Reconstruct a node from [`Node::id`].
     pub fn from_id(id: u64) -> Node {
-        Node {
-            dir: (id >> 32) as u32,
-            index: id as u32,
-        }
+        Node { dir: (id >> 32) as u32, index: id as u32 }
     }
 }
 

@@ -140,8 +140,7 @@ pub fn pte_flags(e: u64) -> usize {
 }
 
 /// Per-CPU: which root last used each ASID on this CPU (to detect reuse).
-static ASID_OWNER: [[AtomicUsize; 256]; crate::percpu::MAX_CPUS] =
-    [const { [const { AtomicUsize::new(0) }; 256] }; crate::percpu::MAX_CPUS];
+static ASID_OWNER: [[AtomicUsize; 256]; crate::percpu::MAX_CPUS] = [const { [const { AtomicUsize::new(0) }; 256] }; crate::percpu::MAX_CPUS];
 
 pub fn activate(root: usize, asid: u16) {
     let cpu = crate::hal::cpu_id();

@@ -20,17 +20,16 @@ use core::marker::PhantomData;
 use aead::{AeadInOut, KeyInit};
 use pki_types::{AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm, alg_id};
 use rustls::crypto::cipher::{
-    self, AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter,
-    OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload, Tls12AeadAlgorithm, Tls13AeadAlgorithm,
-    UnsupportedOperationError,
+    self, AeadKey, InboundOpaqueMessage, InboundPlainMessage, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter, OutboundOpaqueMessage,
+    OutboundPlainMessage, PrefixedPayload, Tls12AeadAlgorithm, Tls13AeadAlgorithm, UnsupportedOperationError,
 };
 use rustls::crypto::{
-    self, ActiveKeyExchange, CipherSuiteCommon, CryptoProvider, GetRandomFailed, KeyExchangeAlgorithm, KeyProvider,
-    SecureRandom, SharedSecret, SupportedKxGroup, WebPkiSupportedAlgorithms,
+    self, ActiveKeyExchange, CipherSuiteCommon, CryptoProvider, GetRandomFailed, KeyExchangeAlgorithm, KeyProvider, SecureRandom, SharedSecret,
+    SupportedKxGroup, WebPkiSupportedAlgorithms,
 };
 use rustls::{
-    CipherSuite, ConnectionTrafficSecrets, ContentType, NamedGroup, PeerMisbehaved, ProtocolVersion, SignatureScheme,
-    SupportedCipherSuite, Tls12CipherSuite, Tls13CipherSuite,
+    CipherSuite, ConnectionTrafficSecrets, ContentType, NamedGroup, PeerMisbehaved, ProtocolVersion, SignatureScheme, SupportedCipherSuite, Tls12CipherSuite,
+    Tls13CipherSuite,
 };
 
 /// Source of cryptographically secure random bytes.
@@ -101,10 +100,7 @@ impl rand_core::TryCryptoRng for Random {}
 struct NoKeys;
 
 impl KeyProvider for NoKeys {
-    fn load_private_key(
-        &self,
-        _key: pki_types::PrivateKeyDer<'static>,
-    ) -> Result<alloc::sync::Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
+    fn load_private_key(&self, _key: pki_types::PrivateKeyDer<'static>) -> Result<alloc::sync::Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
         Err(rustls::Error::General("private keys are not supported".into()))
     }
 }
@@ -275,18 +271,11 @@ impl<A: AeadInOut + KeyInit + Send + Sync + 'static> Tls12AeadAlgorithm for Tls1
     }
     fn key_block_shape(&self) -> KeyBlockShape {
         match self.1 {
-            Framing::Tls12Explicit => {
-                KeyBlockShape { enc_key_len: self.0.key_len, fixed_iv_len: 4, explicit_nonce_len: GCM_EXPLICIT_NONCE_LEN }
-            }
+            Framing::Tls12Explicit => KeyBlockShape { enc_key_len: self.0.key_len, fixed_iv_len: 4, explicit_nonce_len: GCM_EXPLICIT_NONCE_LEN },
             _ => KeyBlockShape { enc_key_len: self.0.key_len, fixed_iv_len: 12, explicit_nonce_len: 0 },
         }
     }
-    fn extract_keys(
-        &self,
-        _key: AeadKey,
-        _iv: &[u8],
-        _explicit: &[u8],
-    ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
+    fn extract_keys(&self, _key: AeadKey, _iv: &[u8], _explicit: &[u8]) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
         Err(UnsupportedOperationError)
     }
 }
@@ -402,40 +391,27 @@ static TLS12_CHACHA20_POLY1305: Tls12<ChaCha> = Tls12(Aead::new(32), Framing::Tl
 const GCM_LIMIT: u64 = 1 << 24;
 
 static TLS13_AES_128_GCM_SHA256: Tls13CipherSuite = Tls13CipherSuite {
-    common: CipherSuiteCommon {
-        suite: CipherSuite::TLS13_AES_128_GCM_SHA256,
-        hash_provider: &Sha256Hash,
-        confidentiality_limit: GCM_LIMIT,
-    },
+    common: CipherSuiteCommon { suite: CipherSuite::TLS13_AES_128_GCM_SHA256, hash_provider: &Sha256Hash, confidentiality_limit: GCM_LIMIT },
     hkdf_provider: &crypto::tls13::HkdfUsingHmac(&HmacSha256),
     aead_alg: &AES128_GCM,
     quic: None,
 };
 
 static TLS13_AES_256_GCM_SHA384: Tls13CipherSuite = Tls13CipherSuite {
-    common: CipherSuiteCommon {
-        suite: CipherSuite::TLS13_AES_256_GCM_SHA384,
-        hash_provider: &Sha384Hash,
-        confidentiality_limit: GCM_LIMIT,
-    },
+    common: CipherSuiteCommon { suite: CipherSuite::TLS13_AES_256_GCM_SHA384, hash_provider: &Sha384Hash, confidentiality_limit: GCM_LIMIT },
     hkdf_provider: &crypto::tls13::HkdfUsingHmac(&HmacSha384),
     aead_alg: &AES256_GCM,
     quic: None,
 };
 
 static TLS13_CHACHA20_POLY1305_SHA256: Tls13CipherSuite = Tls13CipherSuite {
-    common: CipherSuiteCommon {
-        suite: CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-        hash_provider: &Sha256Hash,
-        confidentiality_limit: u64::MAX,
-    },
+    common: CipherSuiteCommon { suite: CipherSuite::TLS13_CHACHA20_POLY1305_SHA256, hash_provider: &Sha256Hash, confidentiality_limit: u64::MAX },
     hkdf_provider: &crypto::tls13::HkdfUsingHmac(&HmacSha256),
     aead_alg: &CHACHA20_POLY1305,
     quic: None,
 };
 
-static TLS12_ECDSA_SCHEMES: [SignatureScheme; 3] =
-    [SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::ECDSA_NISTP384_SHA384, SignatureScheme::ED25519];
+static TLS12_ECDSA_SCHEMES: [SignatureScheme; 3] = [SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::ECDSA_NISTP384_SHA384, SignatureScheme::ED25519];
 
 static TLS12_RSA_SCHEMES: [SignatureScheme; 6] = [
     SignatureScheme::RSA_PSS_SHA256,
@@ -575,8 +551,7 @@ where
         if peer.first() != Some(&4) {
             return Err(PeerMisbehaved::InvalidKeyShare.into());
         }
-        let peer = elliptic_curve::PublicKey::<C>::from_sec1_bytes(peer)
-            .map_err(|_| rustls::Error::from(PeerMisbehaved::InvalidKeyShare))?;
+        let peer = elliptic_curve::PublicKey::<C>::from_sec1_bytes(peer).map_err(|_| rustls::Error::from(PeerMisbehaved::InvalidKeyShare))?;
         let shared = self.secret.diffie_hellman(&peer);
         Ok(SharedSecret::from(&shared.raw_secret_bytes()[..]))
     }

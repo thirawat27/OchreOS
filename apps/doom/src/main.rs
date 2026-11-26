@@ -141,11 +141,11 @@ fn handle(v: &mut Video, e: &Event) {
     match e.kind {
         ev::KEY_DOWN | ev::KEY_UP => {
             let down = e.kind == ev::KEY_DOWN;
-            if let Some(k) = doom_key(e.code) {
-                if down || v.held[k as usize] {
-                    v.held[k as usize] = down;
-                    v.keys.push_back((down, k));
-                }
+            if let Some(k) = doom_key(e.code)
+                && (down || v.held[k as usize])
+            {
+                v.held[k as usize] = down;
+                v.keys.push_back((down, k));
             }
         }
         ev::BLUR => {
@@ -275,6 +275,10 @@ pub extern "C" fn DG_GetTicksMs() -> u32 {
     rt::time::uptime_ms() as u32
 }
 
+/// Next key event for doomgeneric.
+///
+/// # Safety
+/// `pressed` and `k` must be valid for writes (called from the C code).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, k: *mut u8) -> c_int {
     let v = video();
@@ -285,10 +289,10 @@ pub unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, k: *mut u8) -> c_int {
     // delivered in a burst) would cancel the press within the same game tic
     // and DOOM would never see it: hold the release back for one tic.
     let now = rt::time::uptime_ms();
-    if let Some(&(false, k)) = v.keys.front() {
-        if now.saturating_sub(v.down_at[k as usize]) < TAP_MS {
-            return 0;
-        }
+    if let Some(&(false, k)) = v.keys.front()
+        && now.saturating_sub(v.down_at[k as usize]) < TAP_MS
+    {
+        return 0;
     }
     match v.keys.pop_front() {
         Some((down, code)) => {
@@ -305,6 +309,10 @@ pub unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, k: *mut u8) -> c_int {
     }
 }
 
+/// Window title from doomgeneric.
+///
+/// # Safety
+/// `title` must be null or a NUL-terminated string (called from the C code).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn DG_SetWindowTitle(title: *const c_char) {
     if title.is_null() {

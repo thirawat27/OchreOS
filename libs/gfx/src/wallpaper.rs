@@ -71,7 +71,13 @@ pub fn render(kind: i64, w: i32, h: i32) -> Vec<Px> {
                 let dy = (y - sun_y) as i64;
                 let d = crate::isqrt((dx * dx + dy * dy) as u64) as i64;
                 let r = sun_r as i64;
-                let a = if d <= r { 60000 } else if d < r * 4 { (60000 * (r * 4 - d) / (r * 3)) * (r * 4 - d) / (r * 3) / 3 } else { 0 };
+                let a = if d <= r {
+                    60000
+                } else if d < r * 4 {
+                    (60000 * (r * 4 - d) / (r * 3)) * (r * 4 - d) / (r * 3) / 3
+                } else {
+                    0
+                };
                 if a > 0 {
                     let p = &mut buf[(y * w + x) as usize];
                     let edge = if d <= r && d > r - 2 { 65535 - ((d - (r - 2)) as u32 * 20000) } else { 65535 };
@@ -94,7 +100,7 @@ pub fn render(kind: i64, w: i32, h: i32) -> Vec<Px> {
         for x in 0..w {
             let xi = x as i64 * 1024 / w as i64;
             // crest height in 1/256 pixel (sub-pixel x for smoothness)
-            let xs = (x as i64 * 1024 * 16 / w as i64) as i64; // 1/16 of a table step
+            let xs = x as i64 * 1024 * 16 / w as i64; // 1/16 of a table step
             let s1 = interp_sin(xs * f1 / 2 + ph * 16);
             let s2 = interp_sin(xs * f2 / 2 + ph * 3 * 16);
             let yf = (base_y * 256) + amp1 * 256 * s1 / 32767 + amp2 * 256 * s2 / 32767;
@@ -145,7 +151,6 @@ pub fn blurred(src: &[Px], w: i32, h: i32) -> Vec<Px> {
     c.blit_scaled(&small, sw as i32, sh as i32, crate::Rect::new(0, 0, w, h), false);
     out
 }
-
 
 /// Abstract "mesh gradient" wallpapers: large soft colour fields blended
 /// over a base, plus (for Bloom) translucent petal shapes with light edges.
@@ -245,6 +250,7 @@ fn sincos(a: f32) -> (f32, f32) {
 
 /// A soft petal: an ellipse along direction (dx, dy) from (ox, oy), filled
 /// with a translucent gradient and a brighter rim.
+#[allow(clippy::too_many_arguments)]
 fn petal(c: &mut crate::Canvas, ox: f32, oy: f32, dx: f32, dy: f32, len: f32, half_w: f32, col: Px) {
     let (w, h) = (c.width, c.height);
     let cx = ox + dx * len * 0.5;

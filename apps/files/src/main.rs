@@ -123,7 +123,7 @@ impl Browser {
                 ListItem {
                     icon: Some(if e.is_dir { Icon::Folder } else { dialog::file_icon(&e.name) }),
                     text: name,
-                    detail: format!("{}", fmt_time(e.mtime)),
+                    detail: fmt_time(e.mtime).to_string(),
                     extra: if e.is_dir { kind_of(e) } else { format!("{}   ·   {}", dialog::human_size(e.size), kind_of(e)) },
                 }
             })
@@ -208,14 +208,15 @@ impl Browser {
     fn rename(&mut self) {
         let Some(i) = self.list.selected else { return };
         let old = self.entries[i].name.clone();
-        if let Some(n) = dialog::input(&tr("Rename"), &tr("New name:"), &old) {
-            if n != old && !n.is_empty() {
-                if let Err(e) = rt::fs::rename(&rt::fs::join(&self.dir, &old), &rt::fs::join(&self.dir, &n)) {
-                    dialog::error(&tr("Files"), &format!("{}\n{}", tr("Cannot rename"), abi::err::name(e)));
-                }
-                self.load();
-                self.select_name(&n);
+        if let Some(n) = dialog::input(&tr("Rename"), &tr("New name:"), &old)
+            && n != old
+            && !n.is_empty()
+        {
+            if let Err(e) = rt::fs::rename(&rt::fs::join(&self.dir, &old), &rt::fs::join(&self.dir, &n)) {
+                dialog::error(&tr("Files"), &format!("{}\n{}", tr("Cannot rename"), abi::err::name(e)));
             }
+            self.load();
+            self.select_name(&n);
         }
     }
 
@@ -291,13 +292,13 @@ impl Browser {
             }
             walk(&p, &mut size, &mut count);
         }
-        let mut s = format!("{}: {}\n{}: {} ({} bytes)\n{}: {}", tr("Location"), p, tr("Size"), dialog::human_size(size), size, tr("Modified"), fmt_time(st.mtime));
+        let mut s =
+            format!("{}: {}\n{}: {} ({} bytes)\n{}: {}", tr("Location"), p, tr("Size"), dialog::human_size(size), size, tr("Modified"), fmt_time(st.mtime));
         if st.is_dir != 0 {
             s.push_str(&format!("\n{}: {}", tr("Contains"), count));
         }
         dialog::message(&tr("Properties"), &s, Icon::Info, &[&tr("OK")]);
     }
-
 }
 
 /// Path "breadcrumbs" as clickable segments: (label, path, rect).
@@ -352,7 +353,13 @@ fn main() -> i32 {
         // Columns adapt to the window width (narrow / snapped windows drop the size column).
         let lw = b.list.rect.w;
         let c0 = if lw >= 700 { lw - 360 } else { (lw * 11 / 20).max(160) };
-        let c1 = if lw >= 700 { lw - 200 } else if lw >= 560 { c0 + 150 } else { 0 };
+        let c1 = if lw >= 700 {
+            lw - 200
+        } else if lw >= 560 {
+            c0 + 150
+        } else {
+            0
+        };
         b.list.cols = (c0, c1);
         nav.rect.h = h - TOOLBAR_H - 8;
         search.rect.x = w - 216;
@@ -408,25 +415,25 @@ fn main() -> i32 {
             }
         }
         if !consumed {
-            if nav.event(e) {
-                if let Some(p) = places.items.get(nav.selected) {
-                    let p = p.2.clone();
-                    b.go(&p);
-                }
+            if nav.event(e)
+                && let Some(p) = places.items.get(nav.selected)
+            {
+                let p = p.2.clone();
+                b.go(&p);
             }
-            if btn_back.event(e) {
-                if let Some(p) = b.back.pop() {
-                    let cur = core::mem::replace(&mut b.dir, p);
-                    b.forward.push(cur);
-                    b.load();
-                }
+            if btn_back.event(e)
+                && let Some(p) = b.back.pop()
+            {
+                let cur = core::mem::replace(&mut b.dir, p);
+                b.forward.push(cur);
+                b.load();
             }
-            if btn_fwd.event(e) {
-                if let Some(p) = b.forward.pop() {
-                    let cur = core::mem::replace(&mut b.dir, p);
-                    b.back.push(cur);
-                    b.load();
-                }
+            if btn_fwd.event(e)
+                && let Some(p) = b.forward.pop()
+            {
+                let cur = core::mem::replace(&mut b.dir, p);
+                b.back.push(cur);
+                b.load();
             }
             if btn_up.event(e) {
                 let p = parent(&b.dir);
@@ -446,17 +453,28 @@ fn main() -> i32 {
             if e.kind == ev::MOUSE_MOVE {
                 hover_crumb = cr.iter().position(|c| c.2.contains(e.x, e.y));
             }
-            if e.kind == ev::MOUSE_DOWN {
-                if let Some(c) = cr.iter().find(|c| c.2.contains(e.x, e.y)) {
-                    let p = c.1.clone();
-                    b.go(&p);
-                }
+            if e.kind == ev::MOUSE_DOWN
+                && let Some(c) = cr.iter().find(|c| c.2.contains(e.x, e.y))
+            {
+                let p = c.1.clone();
+                b.go(&p);
             }
             let dbl = win.is_double_click(e);
             match b.list.event(e, dbl) {
                 ListEvent::Activated(i) => b.open(i),
                 ListEvent::Context(_, x, y) => {
-                    ctx = Menu::new(&[&tr("Open"), &tr("Open with Notepad"), "-", &tr("Cut"), &tr("Copy"), &tr("Paste"), &tr("Rename"), &tr("Delete"), "-", &tr("Properties")]);
+                    ctx = Menu::new(&[
+                        &tr("Open"),
+                        &tr("Open with Notepad"),
+                        "-",
+                        &tr("Cut"),
+                        &tr("Copy"),
+                        &tr("Paste"),
+                        &tr("Rename"),
+                        &tr("Delete"),
+                        "-",
+                        &tr("Properties"),
+                    ]);
                     ctx_kind = 0;
                     ctx.open_at(x, y, w, h);
                 }
@@ -518,7 +536,15 @@ fn main() -> i32 {
                 c.round_rect(*r, 6, t.surface_hover);
             }
             let last = i + 1 == cr.len();
-            ui::text_styled(&mut c, r.x + 8, r.y + (r.h - ui::line_height()) / 2, label, 13.0, if last { Style::Bold } else { Style::Regular }, if last { t.text } else { t.text2 });
+            ui::text_styled(
+                &mut c,
+                r.x + 8,
+                r.y + (r.h - ui::line_height()) / 2,
+                label,
+                13.0,
+                if last { Style::Bold } else { Style::Regular },
+                if last { t.text } else { t.text2 },
+            );
             if !last {
                 ui::text(&mut c, r.right() + 2, r.y + (r.h - ui::line_height()) / 2, "›", t.text2);
             }
@@ -535,12 +561,12 @@ fn main() -> i32 {
         let sy = h - STATUS_H;
         let n = b.entries.len();
         let mut status = format!("{} {}", n, tr("items"));
-        if let Some(i) = b.list.selected {
-            if let Some(en) = b.entries.get(i) {
-                status.push_str(&format!("   ·   {}", en.name));
-                if !en.is_dir {
-                    status.push_str(&format!("  ({})", dialog::human_size(en.size)));
-                }
+        if let Some(i) = b.list.selected
+            && let Some(en) = b.entries.get(i)
+        {
+            status.push_str(&format!("   ·   {}", en.name));
+            if !en.is_dir {
+                status.push_str(&format!("  ({})", dialog::human_size(en.size)));
             }
         }
         if let Some((m, p)) = &b.clip {

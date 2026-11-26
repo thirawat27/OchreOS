@@ -7,15 +7,7 @@ use fat::{Error, FatFs, FatType, FormatOptions, Node, format, format_with};
 
 fn fresh(bytes: usize, spc: u8) -> FatFs<MemDev> {
     let dev = MemDev::new(bytes);
-    format_with(
-        &dev,
-        "TESTVOL",
-        &FormatOptions {
-            sectors_per_cluster: spc,
-            volume_id: Some(0x1234_5678),
-        },
-    )
-    .unwrap();
+    format_with(&dev, "TESTVOL", &FormatOptions { sectors_per_cluster: spc, volume_id: Some(0x1234_5678) }).unwrap();
     FatFs::mount(dev).unwrap()
 }
 
@@ -34,12 +26,7 @@ fn read_all(fs: &mut FatFs<MemDev>, n: Node) -> Vec<u8> {
 }
 
 fn names(fs: &mut FatFs<MemDev>, dir: Node) -> Vec<String> {
-    let mut v: Vec<String> = fs
-        .readdir(dir)
-        .unwrap()
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
+    let mut v: Vec<String> = fs.readdir(dir).unwrap().into_iter().map(|e| e.name).collect();
     v.sort();
     v
 }
@@ -224,10 +211,7 @@ fn fill_disk_no_space() {
     assert!(free < MB as u64);
     assert_eq!(fs.create(root, "d", true).is_ok(), free >= 32 * 1024);
     let mut fs = remount(fs);
-    assert_eq!(
-        fs.free_bytes().unwrap(),
-        free - if free >= 32 * 1024 { 32 * 1024 } else { 0 }
-    );
+    assert_eq!(fs.free_bytes().unwrap(), free - if free >= 32 * 1024 { 32 * 1024 } else { 0 });
     let root = fs.root();
     let _ = fs.remove(root, "d");
     fs.remove(root, "fill").unwrap();
@@ -269,16 +253,9 @@ fn long_names() {
     assert_eq!(fs.create(root, "README.TXT", false), Err(Error::Exists));
     assert_eq!(fs.create(root, "upper.txt", false), Err(Error::Exists));
     for bad in ["", "a/b", "x:y", "q?", "trailing.", "  ", "."] {
-        assert_eq!(
-            fs.create(root, bad, false),
-            Err(Error::InvalidName),
-            "{bad:?}"
-        );
+        assert_eq!(fs.create(root, bad, false), Err(Error::InvalidName), "{bad:?}");
     }
-    assert_eq!(
-        fs.create(root, &"x".repeat(256), false),
-        Err(Error::InvalidName)
-    );
+    assert_eq!(fs.create(root, &"x".repeat(256), false), Err(Error::InvalidName));
 
     let mut fs = remount(fs);
     let root = fs.root();
@@ -308,8 +285,7 @@ fn directory_growth_and_slot_reuse() {
     }
     // Also grow the root directory.
     for i in 0..40 {
-        fs.create(root, &format!("root entry {i}"), i % 2 == 0)
-            .unwrap();
+        fs.create(root, &format!("root entry {i}"), i % 2 == 0).unwrap();
     }
     let mut fs = remount(fs);
     let root = fs.root();
@@ -330,12 +306,7 @@ fn directory_growth_and_slot_reuse() {
     assert_eq!(fs.readdir(d).unwrap().len(), 150);
     let free = fs.free_bytes().unwrap();
     for i in (0..300).step_by(2) {
-        fs.create(
-            d,
-            &format!("A fairly long file name reused {i:04}.dat"),
-            false,
-        )
-        .unwrap();
+        fs.create(d, &format!("A fairly long file name reused {i:04}.dat"), false).unwrap();
     }
     assert_eq!(fs.free_bytes().unwrap(), free);
     assert_eq!(fs.readdir(d).unwrap().len(), 300);
@@ -343,8 +314,7 @@ fn directory_growth_and_slot_reuse() {
     let root = fs.root();
     let d = fs.lookup(root, "many").unwrap();
     assert_eq!(fs.readdir(d).unwrap().len(), 300);
-    fs.lookup(d, "a fairly long file name reused 0100.dat")
-        .unwrap();
+    fs.lookup(d, "a fairly long file name reused 0100.dat").unwrap();
     fs.lookup(d, &name(101)).unwrap();
 }
 
@@ -366,9 +336,7 @@ fn rename_and_move() {
     let f = fs.lookup(sub, "ไฟล์.txt").unwrap();
     assert_eq!(read_all(&mut fs, f), b"payload");
     // Case-only rename.
-    let n = fs
-        .rename_node(root, "other.txt", root, "OTHER.TXT")
-        .unwrap();
+    let n = fs.rename_node(root, "other.txt", root, "OTHER.TXT").unwrap();
     assert_eq!(names(&mut fs, root), vec!["OTHER.TXT", "a", "b"]);
     assert_eq!(read_all(&mut fs, n), b"other");
     // Target exists.
@@ -432,10 +400,7 @@ fn fat_copies_and_fsinfo_updated() {
     let fat2 = &img[(rsvd + fat_sz) * 512..(rsvd + 2 * fat_sz) * 512];
     assert!(fat1 == fat2, "FAT copies differ");
     let fsi = &img[512..1024];
-    assert_eq!(
-        u32::from_le_bytes([fsi[0x1E8], fsi[0x1E9], fsi[0x1EA], fsi[0x1EB]]) as u64,
-        free
-    );
+    assert_eq!(u32::from_le_bytes([fsi[0x1E8], fsi[0x1E9], fsi[0x1EA], fsi[0x1EB]]) as u64, free);
 }
 
 #[test]
@@ -450,11 +415,7 @@ fn cache_write_back_and_flush() {
         let size = fs.meta(f).unwrap().size;
         fs.write(f, size, format!("line {i}\n").as_bytes()).unwrap();
     }
-    assert!(
-        fs.device().writes.get() < 20,
-        "writes: {}",
-        fs.device().writes.get()
-    );
+    assert!(fs.device().writes.get() < 20, "writes: {}", fs.device().writes.get());
     fs.flush().unwrap();
     let expect: String = (0..1000).map(|i| format!("line {i}\n")).collect();
     let mut fs = remount(fs);
@@ -504,10 +465,7 @@ fn sequential_read_uses_large_transfers() {
         fs.read(f, i * 512, &mut small).unwrap();
     }
     let reads = fs.device().reads.get();
-    assert!(
-        reads <= 2048 / 16 + 40,
-        "512B reads used {reads} device reads"
-    );
+    assert!(reads <= 2048 / 16 + 40, "512B reads used {reads} device reads");
     let sectors = fs.device().sectors_read.get();
     eprintln!("1 MiB in 512 B reads: {reads} device reads, {sectors} sectors");
     assert!(sectors < 2048 + 600, "read {sectors} sectors");
@@ -528,8 +486,7 @@ fn corrupt_chain_loop_detected() {
         let fat = rsvd * 512;
         let mut c = 3usize; // first file cluster after the root (cluster 2)
         loop {
-            let v = u32::from_le_bytes(img[fat + c * 4..fat + c * 4 + 4].try_into().unwrap())
-                & 0x0FFF_FFFF;
+            let v = u32::from_le_bytes(img[fat + c * 4..fat + c * 4 + 4].try_into().unwrap()) & 0x0FFF_FFFF;
             if v >= 0x0FFF_FFF8 {
                 img[fat + c * 4..fat + c * 4 + 4].copy_from_slice(&3u32.to_le_bytes());
                 break;
@@ -555,28 +512,16 @@ fn fuzz_no_panics() {
     let root = fs.root();
     let d = fs.create(root, "dir with long name", true).unwrap();
     for i in 0..30 {
-        let f = fs
-            .create(
-                if i % 2 == 0 { root } else { d },
-                &format!("file number {i}"),
-                false,
-            )
-            .unwrap();
+        let f = fs.create(if i % 2 == 0 { root } else { d }, &format!("file number {i}"), false).unwrap();
         fs.write(f, 0, &vec![i as u8; 700 * i]).unwrap();
     }
     let base = fs.into_inner().into_vec();
     let rsvd = u16::from_le_bytes([base[14], base[15]]) as usize;
     let fat_sz = u32::from_le_bytes(base[36..40].try_into().unwrap()) as usize;
     let data_start = rsvd + 2 * fat_sz;
-    let seed = std::env::var("FAT_FUZZ_SEED")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0xDEAD_BEEF);
+    let seed = std::env::var("FAT_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(0xDEAD_BEEF);
     let mut rng = Rng(seed);
-    let rounds = std::env::var("FAT_FUZZ_ROUNDS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(300);
+    let rounds = std::env::var("FAT_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
     for round in 0..rounds {
         let mut img = base.clone();
         let flips = 1 + rng.below(40) as usize;
@@ -587,11 +532,7 @@ fn fuzz_no_panics() {
                 1 => rsvd * 512 + rng.below(4096) as usize,            // FAT start
                 _ => data_start * 512 + rng.below(16 * 1024) as usize, // dirs/data
             };
-            img[pos] = if round % 3 == 0 {
-                rng.next() as u8
-            } else {
-                img[pos] ^ (1 << rng.below(8))
-            };
+            img[pos] = if round % 3 == 0 { rng.next() as u8 } else { img[pos] ^ (1 << rng.below(8)) };
         }
         let dev = MemDev::from_vec(img);
         let Ok(mut fs) = FatFs::mount_with_cache(dev, 16) else {
@@ -623,9 +564,7 @@ fn exercise(fs: &mut FatFs<MemDev>, rng: &mut Rng, dir: Node, depth: u32) {
             }
         }
     }
-    let _ = fs
-        .create(dir, "new file.txt", false)
-        .and_then(|n| fs.write(n, 0, b"hello"));
+    let _ = fs.create(dir, "new file.txt", false).and_then(|n| fs.write(n, 0, b"hello"));
     let _ = fs.create(dir, "NEWDIR", true);
     if let Some(e) = list.first() {
         let _ = fs.rename(dir, &e.name, dir, "renamed thing");
@@ -643,13 +582,7 @@ fn stale_and_bogus_nodes() {
     assert_eq!(fs.meta(f), Err(Error::NotFound));
     let mut buf = [0u8; 4];
     assert_eq!(fs.read(f, 0, &mut buf), Err(Error::NotFound));
-    for id in [
-        0u64,
-        1,
-        u64::MAX - 1,
-        (5u64 << 32) | 70000,
-        (0xFFFF_FFF0u64 << 32) | 3,
-    ] {
+    for id in [0u64, 1, u64::MAX - 1, (5u64 << 32) | 70000, (0xFFFF_FFF0u64 << 32) | 3] {
         let n = Node::from_id(id);
         let _ = fs.meta(n);
         let _ = fs.read(n, 0, &mut buf);

@@ -2,9 +2,9 @@
 
 pub mod ahci;
 pub mod block;
-pub mod nvme;
 pub mod e1000;
 pub mod hda;
+pub mod nvme;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
 pub mod ps2;

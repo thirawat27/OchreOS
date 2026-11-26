@@ -37,8 +37,8 @@ use smoltcp::phy::{self, ChecksumCapabilities, DeviceCapabilities, Medium};
 use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, Icmpv6Packet, Icmpv6Repr, IpAddress, IpCidr, IpEndpoint,
-    Ipv4Address, Ipv4Cidr, Ipv6Address, Ipv6Cidr,
+    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, Icmpv6Packet, Icmpv6Repr, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
+    Ipv6Address, Ipv6Cidr,
 };
 
 use crate::mm::user;
@@ -772,12 +772,10 @@ fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
             }
             // The interface already verified the checksum on receipt.
             let reply = match ip {
-                IpAddress::Ipv4(_) => Icmpv4Packet::new_checked(data)
-                    .ok()
-                    .and_then(|p| match Icmpv4Repr::parse(&p, &caps) {
-                        Ok(Icmpv4Repr::EchoReply { ident, seq_no, .. }) => Some((ident, seq_no)),
-                        _ => None,
-                    }),
+                IpAddress::Ipv4(_) => Icmpv4Packet::new_checked(data).ok().and_then(|p| match Icmpv4Repr::parse(&p, &caps) {
+                    Ok(Icmpv4Repr::EchoReply { ident, seq_no, .. }) => Some((ident, seq_no)),
+                    _ => None,
+                }),
                 IpAddress::Ipv6(src) => Icmpv6Packet::new_checked(data).ok().and_then(|p| {
                     match Icmpv6Repr::parse(&src, &Ipv6Address::UNSPECIFIED, &p, &ChecksumCapabilities::ignored()) {
                         Ok(Icmpv6Repr::EchoReply { ident, seq_no, .. }) => Some((ident, seq_no)),

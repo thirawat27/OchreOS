@@ -28,15 +28,15 @@ struct Term {
     history: Vec<String>,
     hist_pos: Option<usize>,
     cwd: String,
-    scroll: i32, // lines scrolled up from the bottom
+    scroll: i32,                                   // lines scrolled up from the bottom
     sel: Option<((usize, usize), (usize, usize))>, // (line, byte) start/end of mouse selection
     selecting: bool,
     ping: Option<PingJob>,
     job: Option<Job>,
 }
 
-/// A Linux program running in the foreground: its output is shown as it
-/// arrives and typed lines go to its standard input.
+/// A program running in the foreground: its output is shown as it arrives
+/// and typed lines go to its standard input.
 struct Job {
     pid: u32,
     name: String,
@@ -143,7 +143,8 @@ fn main() -> i32 {
     t.print(&alloc::format!("Ochre OS 0.1 — {} · {} CPUs · {} MB RAM", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20), 1);
     t.print("Type 'help' for a list of commands.", 3);
     t.out("");
-    let r = ui::App::run(&mut win, |win, e| {
+
+    ui::App::run(&mut win, |win, e| {
         // Polling a quiet job must not redraw the window every tick.
         if e.kind == ev::TIMER && e.code == JOB_TIMER && !pump(&mut t) {
             return true;
@@ -155,8 +156,7 @@ fn main() -> i32 {
         handle(win, &mut t, e);
         draw(win, &mut t);
         true
-    });
-    r
+    })
 }
 
 fn cell_h() -> i32 {
@@ -193,8 +193,8 @@ fn selected_text(t: &Term) -> String {
     let Some((a, b)) = t.sel else { return String::new() };
     let (s, e) = if a <= b { (a, b) } else { (b, a) };
     let mut out = String::new();
-    for r in s.0..=e.0.min(t.lines.len().saturating_sub(1)) {
-        let l = &t.lines[r].text;
+    for (r, line) in t.lines.iter().enumerate().take(e.0 + 1).skip(s.0) {
+        let l = &line.text;
         let from = if r == s.0 { s.1.min(l.len()) } else { 0 };
         let to = if r == e.0 { e.1.min(l.len()) } else { l.len() };
         if from < to {
@@ -319,10 +319,10 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
         }
         ev::MOUSE_UP => {
             t.selecting = false;
-            if let Some((a, b)) = t.sel {
-                if a == b {
-                    t.sel = None;
-                }
+            if let Some((a, b)) = t.sel
+                && a == b
+            {
+                t.sel = None;
             }
         }
         ev::TIMER if e.code == 1 => ping_tick(t),
@@ -332,8 +332,8 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
 }
 
 const COMMANDS: [&str; 34] = [
-    "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write",
-    "date", "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res",
+    "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write", "date",
+    "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res",
 ];
 
 fn complete(t: &mut Term) {
@@ -395,8 +395,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("mkdir, rm [-r], mv, cp, touch", "manage files"),
                 ("ps", "list processes"),
                 ("kill <pid>", "stop a process"),
-                ("run <app> [args]", "start an app (e.g. run notepad)"),
-                ("<program> [args]", "Linux programs run here (/home/linux)"),
+                ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
+                ("<program> [args]", "run a program here and show its output"),
                 ("  Ctrl+C / Ctrl+D", "stop the program / end its input"),
                 ("open <file>", "open a file with its app"),
                 ("mem, df, uptime, uname", "system information"),
@@ -476,10 +476,10 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         "touch" => {
             for a in &args[1..] {
                 let p = t.abs(a);
-                if !rt::fs::exists(&p) {
-                    if let Err(e) = rt::fs::write(&p, b"") {
-                        t.err(&alloc::format!("touch: {}: {}", p, errstr(e)));
-                    }
+                if !rt::fs::exists(&p)
+                    && let Err(e) = rt::fs::write(&p, b"")
+                {
+                    t.err(&alloc::format!("touch: {}: {}", p, errstr(e)));
                 }
             }
         }
@@ -514,7 +514,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             let r = if cmd == "cp" {
                 rt::fs::copy(&from, &to)
             } else {
-                rt::fs::rename(&from, &to).or_else(|e| if e == -abi::err::EXDEV { rt::fs::copy(&from, &to).and_then(|_| rt::fs::remove_all(&from)) } else { Err(e) })
+                rt::fs::rename(&from, &to)
+                    .or_else(|e| if e == -abi::err::EXDEV { rt::fs::copy(&from, &to).and_then(|_| rt::fs::remove_all(&from)) } else { Err(e) })
             };
             if let Err(e) = r {
                 t.err(&alloc::format!("{}: {}", cmd, errstr(e)));
@@ -524,16 +525,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             t.print(&alloc::format!("{:>5} {:>5} {:<16} {:>4} {:>8} {:>9} {:<7}", "PID", "PPID", "NAME", "CPU", "MEM", "TIME", "STATE"), 1);
             for p in rt::proc::ps() {
                 let st = ["running", "ready", "sleep", "exiting"].get(p.state as usize).copied().unwrap_or("?");
-                t.out(&alloc::format!(
-                    "{:>5} {:>5} {:<16} {:>4} {:>6}KB {:>7}ms {:<7}",
-                    p.pid,
-                    p.ppid,
-                    p.name(),
-                    p.cpu,
-                    p.mem_kb,
-                    p.cpu_ms,
-                    st
-                ));
+                t.out(&alloc::format!("{:>5} {:>5} {:<16} {:>4} {:>6}KB {:>7}ms {:<7}", p.pid, p.ppid, p.name(), p.cpu, p.mem_kb, p.cpu_ms, st));
             }
         }
         "kill" => {
@@ -571,8 +563,9 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 (path, split_args(rest).into_iter().skip(1).collect())
             };
             let av: Vec<&str> = aargs.iter().map(|s| s.as_str()).collect();
-            if let Err(e) = launch(t, &app, &av) {
-                t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e)));
+            match rt::proc::spawn_ex(&app, &av, &t.cwd, [-1; 3]) {
+                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", app, pid), 5),
+                Err(e) => t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e))),
             }
         }
         "mem" => {
@@ -630,7 +623,16 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 return;
             }
             let d = core::str::from_utf8(&i.driver).unwrap_or("").trim_end_matches('\0').to_string();
-            t.out(&alloc::format!("interface: {} mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", d, i.mac[0], i.mac[1], i.mac[2], i.mac[3], i.mac[4], i.mac[5]));
+            t.out(&alloc::format!(
+                "interface: {} mac {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                d,
+                i.mac[0],
+                i.mac[1],
+                i.mac[2],
+                i.mac[3],
+                i.mac[4],
+                i.mac[5]
+            ));
             if i.has_ip != 0 {
                 t.out(&alloc::format!("address:   {}/{}", rt::net::fmt_ip(i.ip), i.prefix));
                 t.out(&alloc::format!("gateway:   {}", rt::net::fmt_ip(i.gateway)));
@@ -704,13 +706,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                     if r.url != *url {
                         t.print(&alloc::format!("-> {}", r.url), 3);
                     }
-                    rt::println!(
-                        "terminal: http: {} -> {} {} bytes, {}",
-                        r.url,
-                        r.status,
-                        r.body.len(),
-                        r.secure.map(|i| i.version).unwrap_or("not secure")
-                    );
+                    rt::println!("terminal: http: {} -> {} {} bytes, {}", r.url, r.status, r.body.len(), r.secure.map(|i| i.version).unwrap_or("not secure"));
                     match r.secure {
                         Some(i) => t.print(&alloc::format!("secure: {}, {}, certificate verified", i.version, i.suite), 5),
                         None => t.print("not secure (plain HTTP)", 3),
@@ -776,7 +772,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         "shutdown" => rt::shutdown(),
         "reboot" => rt::reboot(),
         _ => {
-            // Try to run it as a program.
+            // Run it as a program in the foreground.
             let words = split_args(line);
             let av: Vec<&str> = words.iter().skip(1).map(|s| s.as_str()).collect();
             let path = if cmd.contains('/') { t.abs(cmd) } else { cmd.to_string() };
@@ -829,15 +825,15 @@ fn split_args(line: &str) -> Vec<String> {
     out
 }
 
-/// Start a program. Linux programs run as a foreground job with their
-/// stdio connected to this terminal; native apps just start.
+/// Start a program as the foreground job, with its stdio connected to this
+/// terminal.
 fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
     use abi::pipe::*;
     if t.job.is_some() {
         return Err(-abi::err::EBUSY);
     }
-    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE | TTY)?;
-    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ | TTY) {
+    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE)?;
+    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ) {
         Ok(p) => p,
         Err(e) => {
             rt::fs::close_fd(in_r);
@@ -845,21 +841,15 @@ fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
             return Err(e);
         }
     };
-    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32], 0);
+    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32]);
     // The child holds its own references to its ends.
     rt::fs::close_fd(in_r);
     rt::fs::close_fd(out_w);
     match r {
-        Ok(s) if s.linux => {
+        Ok(pid) => {
             let name = String::from(path.rsplit('/').next().unwrap_or(path));
-            t.job = Some(Job { pid: s.pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
+            t.job = Some(Job { pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
             rt::win::timer_set(JOB_TIMER, 30);
-            Ok(())
-        }
-        Ok(s) => {
-            rt::fs::close_fd(in_w);
-            rt::fs::close_fd(out_r);
-            t.print(&alloc::format!("started {} (pid {})", path, s.pid), 5);
             Ok(())
         }
         Err(e) => {
@@ -978,7 +968,6 @@ fn job_exited(t: &mut Term, code: i32) {
         0 => {}
         c if c <= -100 => t.err(&alloc::format!("{}: crashed ({})", j.name, crash_name(-(c + 100)))),
         -9 => t.print(&alloc::format!("{}: killed", j.name), 3),
-        c if c > 128 && c < 128 + 65 => t.err(&alloc::format!("{}: terminated by signal {}", j.name, c - 128)),
         c => t.err(&alloc::format!("{}: exit status {}", j.name, c)),
     }
 }
@@ -1030,14 +1019,15 @@ fn draw(win: &mut Window, t: &mut Term) {
         let y = ta.y + i as i32 * ch;
         if row < t.lines.len() {
             let l = &t.lines[row];
-            if let Some((s, e)) = sel {
-                if row >= s.0 && row <= e.0 {
-                    let a = if row == s.0 { s.1.min(l.text.len()) } else { 0 };
-                    let b = if row == e.0 { e.1.min(l.text.len()) } else { l.text.len() };
-                    let xa = fonts().x_of(&l.text, SIZE, Style::Mono, a);
-                    let xb = fonts().x_of(&l.text, SIZE, Style::Mono, b) + if row != e.0 { 6 } else { 0 };
-                    c.fill_rect(Rect::new(ta.x + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
-                }
+            if let Some((s, e)) = sel
+                && row >= s.0
+                && row <= e.0
+            {
+                let a = if row == s.0 { s.1.min(l.text.len()) } else { 0 };
+                let b = if row == e.0 { e.1.min(l.text.len()) } else { l.text.len() };
+                let xa = fonts().x_of(&l.text, SIZE, Style::Mono, a);
+                let xb = fonts().x_of(&l.text, SIZE, Style::Mono, b) + if row != e.0 { 6 } else { 0 };
+                c.fill_rect(Rect::new(ta.x + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
             }
             fonts().draw(&mut c, ta.x, y, &l.text, SIZE, Style::Mono, palette(l.color, &th));
         } else if row == t.lines.len() {

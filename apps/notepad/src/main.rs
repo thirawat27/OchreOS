@@ -158,7 +158,11 @@ impl Editor {
         let hay = text.to_lowercase();
         let needle = self.find.to_lowercase();
         // `to_lowercase` keeps byte offsets for ASCII and Thai (no case), which is all we need.
-        let found = if hay.len() == text.len() { hay[start..].find(&needle).map(|i| i + start).or_else(|| hay.find(&needle)) } else { text[start..].find(&self.find).map(|i| i + start).or_else(|| text.find(&self.find)) };
+        let found = if hay.len() == text.len() {
+            hay[start..].find(&needle).map(|i| i + start).or_else(|| hay.find(&needle))
+        } else {
+            text[start..].find(&self.find).map(|i| i + start).or_else(|| text.find(&self.find))
+        };
         match found {
             Some(i) => {
                 self.area.buf.anchor = Some(i);
@@ -184,7 +188,21 @@ fn layout(win: &Window, ed: &mut Editor) {
 fn build_menu(wrap: bool, status: bool) -> MenuBar {
     let check = |on: bool, s: &str| if on { format!("✓  {}", tr(s)) } else { format!("    {}", tr(s)) };
     let file = [tr("New"), tr("Open…"), tr("Save"), tr("Save as…"), "-".to_string(), tr("Exit")];
-    let edit = [tr("Undo"), tr("Redo"), "-".to_string(), tr("Cut"), tr("Copy"), tr("Paste"), tr("Delete"), "-".to_string(), tr("Find…"), tr("Find next"), "-".to_string(), tr("Select all"), tr("Time/Date")];
+    let edit = [
+        tr("Undo"),
+        tr("Redo"),
+        "-".to_string(),
+        tr("Cut"),
+        tr("Copy"),
+        tr("Paste"),
+        tr("Delete"),
+        "-".to_string(),
+        tr("Find…"),
+        tr("Find next"),
+        "-".to_string(),
+        tr("Select all"),
+        tr("Time/Date"),
+    ];
     let view = [check(wrap, "Word wrap"), check(status, "Status bar"), "-".to_string(), tr("Zoom in"), tr("Zoom out"), tr("Reset zoom")];
     let f: Vec<&str> = file.iter().map(|s| s.as_str()).collect();
     let e: Vec<&str> = edit.iter().map(|s| s.as_str()).collect();
@@ -255,7 +273,11 @@ fn main() -> i32 {
             }
             if action.is_none() {
                 // Snapshot before anything that may modify the text.
-                let edits = e.kind == ev::KEY_DOWN && !ed.area.read_only && (e.ch != 0 || matches!(e.code, key::BACKSPACE | key::DELETE | key::ENTER | key::KP_ENTER | key::TAB) || (ctrl && (e.code == key::letter(b'x') || e.code == key::letter(b'v'))));
+                let edits = e.kind == ev::KEY_DOWN
+                    && !ed.area.read_only
+                    && (e.ch != 0
+                        || matches!(e.code, key::BACKSPACE | key::DELETE | key::ENTER | key::KP_ENTER | key::TAB)
+                        || (ctrl && (e.code == key::letter(b'x') || e.code == key::letter(b'v'))));
                 if edits {
                     let group = e.ch != 0 && e.ch != ' ' as u32;
                     let before = ed.snapshot();
@@ -284,10 +306,10 @@ fn main() -> i32 {
                     }
                 }
                 (0, 1) => {
-                    if ed.confirm_discard() {
-                        if let Some(p) = dialog::open_file(&tr("Open"), "/home/Documents", &["txt", "md", "ini", "rs", "log", "csv", "conf", "cfg", "json"]) {
-                            ed.load(&p);
-                        }
+                    if ed.confirm_discard()
+                        && let Some(p) = dialog::open_file(&tr("Open"), "/home/Documents", &["txt", "md", "ini", "rs", "log", "csv", "conf", "cfg", "json"])
+                    {
+                        ed.load(&p);
                     }
                 }
                 (0, 2) => {
@@ -325,17 +347,20 @@ fn main() -> i32 {
                     }
                 }
                 (1, 8) => {
-                    let def = { let s = ed.area.buf.selected_text(); if s.is_empty() || s.contains('\n') { ed.find.clone() } else { s } };
+                    let def = {
+                        let s = ed.area.buf.selected_text();
+                        if s.is_empty() || s.contains('\n') { ed.find.clone() } else { s }
+                    };
                     if let Some(s) = dialog::input(&tr("Find"), &tr("Find what:"), &def) {
                         ed.find = s;
                         ed.find_next();
                     }
                 }
                 (1, 9) => {
-                    if ed.find.is_empty() {
-                        if let Some(s) = dialog::input(&tr("Find"), &tr("Find what:"), "") {
-                            ed.find = s;
-                        }
+                    if ed.find.is_empty()
+                        && let Some(s) = dialog::input(&tr("Find"), &tr("Find what:"), "")
+                    {
+                        ed.find = s;
                     }
                     ed.find_next();
                 }

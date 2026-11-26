@@ -201,9 +201,7 @@ impl VirtioGpu {
             }
         }
         for i in 0..self.queued {
-            let (req, resp) = unsafe {
-                (self.slots.ptr::<u32>(i * SLOT).read_volatile(), self.slots.ptr::<u32>(i * SLOT + RESP_OFF).read_volatile())
-            };
+            let (req, resp) = unsafe { (self.slots.ptr::<u32>(i * SLOT).read_volatile(), self.slots.ptr::<u32>(i * SLOT + RESP_OFF).read_volatile()) };
             if resp != RESP_OK_NODATA {
                 self.error(req, resp);
             }
@@ -587,7 +585,6 @@ pub fn probe(pci: PciDevice) {
     if !g.switch_mode(w, h) {
         klog!("gpu: virtio-gpu initialisation failed, keeping the firmware framebuffer");
         return; // dropping `g` resets the device
-
     }
     klog!("gpu: virtio-gpu {}x{} ({}, cursor {})", w, h, if has_irq { "irq" } else { "polled" }, if g.cursorq.is_some() { "hw" } else { "sw" });
     *PENDING.lock() = Some(g);

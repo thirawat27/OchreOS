@@ -45,10 +45,6 @@ impl TrapFrame {
     pub fn set_return(&mut self, v: usize) {
         self.rax = v as u64;
     }
-    /// Set the user stack pointer exactly (no alignment adjustment).
-    pub fn set_sp(&mut self, sp: usize) {
-        self.rsp = sp as u64;
-    }
     pub fn syscall_args(&self) -> (usize, [usize; 6]) {
         (self.rax as usize, [self.rdi as usize, self.rsi as usize, self.rdx as usize, self.r10 as usize, self.r8 as usize, self.r9 as usize])
     }
@@ -153,8 +149,8 @@ pub fn init_table() {
         for i in 0..256 {
             let addr = (&isr_base as *const u8 as u64) + 16 * i as u64;
             let ist = match i {
-                8 => 1,  // double fault
-                2 => 2,  // NMI
+                8 => 1, // double fault
+                2 => 2, // NMI
                 _ => 0,
             };
             IDT[i] = Entry {

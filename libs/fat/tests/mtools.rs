@@ -14,9 +14,7 @@ fn have(tool: &str) -> bool {
 }
 
 fn mtools_available() -> bool {
-    let ok = ["mformat", "mcopy", "mmd", "mdir", "mtype"]
-        .iter()
-        .all(|t| have(t));
+    let ok = ["mformat", "mcopy", "mmd", "mdir", "mtype"].iter().all(|t| have(t));
     if !ok {
         eprintln!("mtools not installed; skipping");
     }
@@ -44,33 +42,16 @@ impl Drop for TempDir {
 }
 
 fn mt(tool: &str, img: &Path, args: &[&str]) -> std::process::Output {
-    let out = Command::new(tool)
-        .env("MTOOLS_SKIP_CHECK", "1")
-        .env("LC_ALL", "C.UTF-8")
-        .env("MTOOLSRC", "/dev/null")
-        .arg("-i")
-        .arg(img)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{tool} {args:?} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out =
+        Command::new(tool).env("MTOOLS_SKIP_CHECK", "1").env("LC_ALL", "C.UTF-8").env("MTOOLSRC", "/dev/null").arg("-i").arg(img).args(args).output().unwrap();
+    assert!(out.status.success(), "{tool} {args:?} failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     out
 }
 
 /// Recursive bare listing via `mdir -b`, as sorted paths (dirs end in '/').
 fn mdir_list(img: &Path, dir: &str) -> Vec<String> {
     let out = mt("mdir", img, &["-b", dir]);
-    let mut v: Vec<String> = String::from_utf8(out.stdout)
-        .unwrap()
-        .lines()
-        .map(|l| l.trim_end().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let mut v: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(|l| l.trim_end().to_string()).filter(|l| !l.is_empty()).collect();
     v.sort();
     v
 }
@@ -95,30 +76,13 @@ fn fsck_clean(img: &Path) {
         eprintln!("fsck.fat not installed; skipping fsck check");
         return;
     }
-    let out = Command::new("fsck.fat")
-        .arg("-n")
-        .arg("-V")
-        .arg(img)
-        .output()
-        .unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new("fsck.fat").arg("-n").arg("-V").arg(img).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     eprintln!("fsck.fat output:\n{text}");
     assert!(out.status.success(), "fsck.fat reported errors:\n{text}");
     // fsck.fat -n exits 0 even for some warnings; reject anything that
     // looks like a repair suggestion.
-    for bad in [
-        "differ",
-        "Free cluster summary wrong",
-        "Dirty bit",
-        "Orphan",
-        "invalid",
-        "Bad",
-        "lost",
-    ] {
+    for bad in ["differ", "Free cluster summary wrong", "Dirty bit", "Orphan", "invalid", "Bad", "lost"] {
         assert!(!text.contains(bad), "fsck.fat complained ({bad}):\n{text}");
     }
 }
@@ -134,9 +98,7 @@ fn store(img: &Path, dev: MemDev) {
 fn resolve(fs: &mut FatFs<MemDev>, path: &str) -> Node {
     let mut n = fs.root();
     for part in path.split('/').filter(|p| !p.is_empty()) {
-        n = fs
-            .lookup(n, part)
-            .unwrap_or_else(|e| panic!("lookup {part} in {path}: {e:?}"));
+        n = fs.lookup(n, part).unwrap_or_else(|e| panic!("lookup {part} in {path}: {e:?}"));
     }
     n
 }
@@ -158,19 +120,9 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     mput(img, tmp, "::/เอกสาร.txt", "สวัสดีครับ\n".as_bytes());
     mput(img, tmp, "::/README.TXT", b"plain short name\n");
     mput(img, tmp, "::/Some Directory/big file.bin", &big);
-    mput(
-        img,
-        tmp,
-        "::/Some Directory/เอกสาร/note with a long name.md",
-        b"# note\n",
-    );
+    mput(img, tmp, "::/Some Directory/เอกสาร/note with a long name.md", b"# note\n");
     for i in 0..30 {
-        mput(
-            img,
-            tmp,
-            &format!("::/Some Directory/entry number {i}.txt"),
-            format!("{i}").as_bytes(),
-        );
+        mput(img, tmp, &format!("::/Some Directory/entry number {i}.txt"), format!("{i}").as_bytes());
     }
 
     // Read with the library.
@@ -186,12 +138,7 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     let n = resolve(&mut fs, "Some Directory/เอกสาร/note with a long name.md");
     assert_eq!(read_all(&mut fs, n), b"# note\n");
     let sd = resolve(&mut fs, "Some Directory");
-    let mut names: Vec<String> = fs
-        .readdir(sd)
-        .unwrap()
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
+    let mut names: Vec<String> = fs.readdir(sd).unwrap().into_iter().map(|e| e.name).collect();
     names.sort();
     assert_eq!(names.len(), 32);
     assert!(names.iter().any(|n| n == "entry number 17.txt"));
@@ -214,9 +161,7 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     let f = fs.create(d, "lower.txt", false).unwrap();
     fs.write(f, 0, b"lower\n").unwrap();
     for i in 0..40 {
-        let f = fs
-            .create(d, &format!("generated file {i}.dat"), false)
-            .unwrap();
+        let f = fs.create(d, &format!("generated file {i}.dat"), false).unwrap();
         fs.write(f, 0, format!("gen {i}").as_bytes()).unwrap();
     }
     // Append to an existing mtools-written file.
@@ -235,10 +180,7 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
 
     // Verify with mtools.
     let top = mdir_list(img, "::/");
-    assert_eq!(
-        top,
-        vec!["::/README.TXT", "::/สร้างโดย ochre/", "::/เอกสาร.txt"]
-    );
+    assert_eq!(top, vec!["::/README.TXT", "::/สร้างโดย ochre/", "::/เอกสาร.txt"]);
     let inner = mdir_list(img, "::/สร้างโดย ochre");
     for want in [
         "::/สร้างโดย ochre/ข้อความ.txt",
@@ -249,24 +191,15 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
         "::/สร้างโดย ochre/nested dir/",
         "::/สร้างโดย ochre/generated file 39.dat",
     ] {
-        assert!(
-            inner.iter().any(|l| l == want),
-            "missing {want} in {inner:#?}"
-        );
+        assert!(inner.iter().any(|l| l == want), "missing {want} in {inner:#?}");
     }
     assert_eq!(inner.len(), 46);
-    assert_eq!(
-        mget(img, tmp, "::/สร้างโดย ochre/ข้อความ.txt"),
-        "ภาษาไทย\n".as_bytes()
-    );
+    assert_eq!(mget(img, tmp, "::/สร้างโดย ochre/ข้อความ.txt"), "ภาษาไทย\n".as_bytes());
     assert!(mget(img, tmp, "::/สร้างโดย ochre/Mixed Case Long Name.Text") == big2);
     assert!(mget(img, tmp, "::/สร้างโดย ochre/moved big.bin") == big);
     assert_eq!(mget(img, tmp, "::/สร้างโดย ochre/SHORT.TXT"), b"short\n");
     assert_eq!(mget(img, tmp, "::/สร้างโดย ochre/lower.txt"), b"lower\n");
-    assert_eq!(
-        mget(img, tmp, "::/README.TXT"),
-        b"plain short name\nappended\n"
-    );
+    assert_eq!(mget(img, tmp, "::/README.TXT"), b"plain short name\nappended\n");
     for i in 0..40 {
         let p = format!("::/สร้างโดย ochre/generated file {i}.dat");
         assert_eq!(mget(img, tmp, &p), format!("gen {i}").as_bytes());
@@ -275,30 +208,15 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     assert_eq!(nested.len(), 30, "{nested:#?}");
     assert!(nested.iter().any(|l| l.ends_with("/subdir made by lib/")));
     assert!(!nested.iter().any(|l| l.ends_with("entry number 3.txt")));
-    let typed = mt(
-        "mtype",
-        img,
-        &["::/สร้างโดย ochre/nested dir/entry number 7.txt"],
-    );
+    let typed = mt("mtype", img, &["::/สร้างโดย ochre/nested dir/entry number 7.txt"]);
     assert_eq!(typed.stdout, b"7");
     // mtools can still write after our changes.
-    mput(
-        img,
-        tmp,
-        "::/สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt",
-        b"mt\n",
-    );
+    mput(img, tmp, "::/สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt", b"mt\n");
     let mut fs = FatFs::mount(load(img)).unwrap();
-    let n = resolve(
-        &mut fs,
-        "สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt",
-    );
+    let n = resolve(&mut fs, "สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt");
     assert_eq!(read_all(&mut fs, n), b"mt\n");
     let nd = resolve(&mut fs, "สร้างโดย ochre/nested dir");
-    assert_eq!(
-        fs.lookup(nd, "..").unwrap(),
-        resolve(&mut fs, "สร้างโดย ochre")
-    );
+    assert_eq!(fs.lookup(nd, "..").unwrap(), resolve(&mut fs, "สร้างโดย ochre"));
     fsck_clean(img);
 }
 
@@ -334,11 +252,7 @@ fn mformat_fat16_roundtrip() {
     let tmp = TempDir::new("fat16");
     let img = tmp.path("fat16.img");
     std::fs::write(&img, vec![0u8; 32 * MB]).unwrap();
-    mt(
-        "mformat",
-        &img,
-        &["-T", "65536", "-h", "64", "-s", "32", "-v", "INTEROP", "::"],
-    );
+    mt("mformat", &img, &["-T", "65536", "-h", "64", "-s", "32", "-v", "INTEROP", "::"]);
     roundtrip(&img, &tmp, FatType::Fat16);
 }
 
@@ -388,10 +302,7 @@ fn own_format_readable_by_mtools() {
     let top = mdir_list(&img, "::/");
     assert_eq!(top, vec!["::/Big Binary File.bin", "::/เอกสาร/"]);
     assert!(mget(&img, &tmp, "::/Big Binary File.bin") == big);
-    assert_eq!(
-        mget(&img, &tmp, "::/เอกสาร/เอกสาร.txt"),
-        "ข้อมูล\n".as_bytes()
-    );
+    assert_eq!(mget(&img, &tmp, "::/เอกสาร/เอกสาร.txt"), "ข้อมูล\n".as_bytes());
     let inner = mdir_list(&img, "::/เอกสาร");
     assert_eq!(inner.len(), 1 + 100 - 34);
     // Timestamps as seen by mtools (UTC).

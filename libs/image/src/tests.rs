@@ -50,10 +50,7 @@ fn opaque(px: &[u32]) -> Vec<u32> {
 #[test]
 fn png_round_trip() {
     for &(w, h) in &[(1, 1), (2, 3), (17, 9), (64, 64), (100, 37), (5, 300)] {
-        for px in [
-            random_pixels((w * h) as usize, w * 31 + h),
-            photo_like(w, h),
-        ] {
+        for px in [random_pixels((w * h) as usize, w * 31 + h), photo_like(w, h)] {
             let png = encode_png(w, h, &px);
             let img = decode_png(&png).expect("decode");
             assert_eq!((img.width, img.height), (w, h));
@@ -67,10 +64,7 @@ fn png_round_trip() {
 fn png_encoder_ignores_alpha_and_pads() {
     let png = encode_png(2, 2, &[0xAB12_3456, 0xFFFF_FFFF, 0x0000_0001]);
     let img = decode_png(&png).unwrap();
-    assert_eq!(
-        img.pixels,
-        [0xFF12_3456, 0xFFFF_FFFF, 0xFF00_0001, 0xFF00_0000]
-    );
+    assert_eq!(img.pixels, [0xFF12_3456, 0xFFFF_FFFF, 0xFF00_0001, 0xFF00_0000]);
     assert!(encode_png(0, 5, &[]).is_empty());
 }
 
@@ -78,11 +72,7 @@ fn png_encoder_ignores_alpha_and_pads() {
 fn png_encoder_compresses_and_checksums() {
     let (w, h) = (256, 256);
     let png = encode_png(w, h, &photo_like(w, h));
-    assert!(
-        png.len() < (w * h * 3 / 2) as usize,
-        "poorly compressed: {}",
-        png.len()
-    );
+    assert!(png.len() < (w * h * 3 / 2) as usize, "poorly compressed: {}", png.len());
     // Walk the chunks and verify every CRC.
     let mut pos = 8;
     let mut types = Vec::new();
@@ -114,11 +104,7 @@ fn build_png(ihdr: [u8; 13], extra: &[(&[u8; 4], &[u8])], raw: &[u8]) -> Vec<u8>
     for (ty, data) in extra {
         chunk(&mut out, ty, data);
     }
-    chunk(
-        &mut out,
-        b"IDAT",
-        &miniz_oxide::deflate::compress_to_vec_zlib(raw, 6),
-    );
+    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(raw, 6));
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -135,9 +121,7 @@ fn ihdr(w: u32, h: u32, depth: u8, color: u8) -> [u8; 13] {
 #[test]
 fn png_16bit_color_key() {
     // 16-bit RGB with tRNS: only the exact 16-bit value is transparent.
-    let raw = [
-        0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0x12, 0x35, 0x56, 0x78, 0x9A, 0xBC,
-    ];
+    let raw = [0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0x12, 0x35, 0x56, 0x78, 0x9A, 0xBC];
     let trns = [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC];
     let png = build_png(ihdr(2, 1, 16, 2), &[(b"tRNS", &trns)], &raw);
     let img = decode_png(&png).unwrap();
@@ -146,11 +130,7 @@ fn png_16bit_color_key() {
 
 #[test]
 fn png_palette_out_of_range_is_black() {
-    let png = build_png(
-        ihdr(3, 1, 8, 3),
-        &[(b"PLTE", &[1, 2, 3, 4, 5, 6]), (b"tRNS", &[0x80])],
-        &[0, 0, 1, 9],
-    );
+    let png = build_png(ihdr(3, 1, 8, 3), &[(b"PLTE", &[1, 2, 3, 4, 5, 6]), (b"tRNS", &[0x80])], &[0, 0, 1, 9]);
     let img = decode_png(&png).unwrap();
     assert_eq!(img.pixels, [0x8001_0203, 0xFF04_0506, 0xFF00_0000]);
 }
@@ -178,30 +158,15 @@ fn png_errors() {
     assert_eq!(decode_png(&too_big), Err(Error::TooLarge));
     let too_many = build_png(ihdr(16384, 8193, 8, 0), &[], &[0]);
     assert_eq!(decode_png(&too_many), Err(Error::TooLarge));
-    assert_eq!(
-        decode_png(&build_png(ihdr(0, 1, 8, 0), &[], &[0])),
-        Err(Error::Corrupt)
-    );
+    assert_eq!(decode_png(&build_png(ihdr(0, 1, 8, 0), &[], &[0])), Err(Error::Corrupt));
     // Invalid depth for RGB.
-    assert_eq!(
-        decode_png(&build_png(ihdr(1, 1, 4, 2), &[], &[0, 0])),
-        Err(Error::Corrupt)
-    );
+    assert_eq!(decode_png(&build_png(ihdr(1, 1, 4, 2), &[], &[0, 0])), Err(Error::Corrupt));
     // Palette image without PLTE.
-    assert_eq!(
-        decode_png(&build_png(ihdr(1, 1, 8, 3), &[], &[0, 0])),
-        Err(Error::Corrupt)
-    );
+    assert_eq!(decode_png(&build_png(ihdr(1, 1, 8, 3), &[], &[0, 0])), Err(Error::Corrupt));
     // Bad filter type.
-    assert_eq!(
-        decode_png(&build_png(ihdr(1, 1, 8, 0), &[], &[5, 0])),
-        Err(Error::Corrupt)
-    );
+    assert_eq!(decode_png(&build_png(ihdr(1, 1, 8, 0), &[], &[5, 0])), Err(Error::Corrupt));
     // Short image data.
-    assert_eq!(
-        decode_png(&build_png(ihdr(2, 2, 8, 0), &[], &[0, 0, 0])),
-        Err(Error::Corrupt)
-    );
+    assert_eq!(decode_png(&build_png(ihdr(2, 2, 8, 0), &[], &[0, 0, 0])), Err(Error::Corrupt));
     // Unknown critical chunk.
     let png = build_png(ihdr(1, 1, 8, 0), &[(b"XYZW", &[])], &[0, 0]);
     assert_eq!(decode_png(&png), Err(Error::Unsupported));
@@ -217,15 +182,7 @@ fn png_errors() {
 // ------------------------------------------------------------------ BMP
 
 /// Assembles a BMP with a 40-byte info header (or `header` bytes, padded).
-fn build_bmp(
-    w: i32,
-    h: i32,
-    bpp: u16,
-    compression: u32,
-    extra: &[u8],
-    palette: &[[u8; 4]],
-    pixels: &[u8],
-) -> Vec<u8> {
+fn build_bmp(w: i32, h: i32, bpp: u16, compression: u32, extra: &[u8], palette: &[[u8; 4]], pixels: &[u8]) -> Vec<u8> {
     let header_len = 40 + extra.len();
     let off = 14 + header_len + palette.len() * 4;
     let mut v = Vec::new();
@@ -233,11 +190,7 @@ fn build_bmp(
     v.extend_from_slice(&((off + pixels.len()) as u32).to_le_bytes());
     v.extend_from_slice(&[0; 4]);
     v.extend_from_slice(&(off as u32).to_le_bytes());
-    let size = if extra.len() == 12 || extra.len() == 16 {
-        40
-    } else {
-        header_len
-    };
+    let size = if extra.len() == 12 || extra.len() == 16 { 40 } else { header_len };
     v.extend_from_slice(&(size as u32).to_le_bytes());
     v.extend_from_slice(&w.to_le_bytes());
     v.extend_from_slice(&h.to_le_bytes());
@@ -285,21 +238,9 @@ fn bmp_4bit_and_8bit_top_down() {
     let img = decode_bmp(&build_bmp(3, -1, 4, 0, &[], &pal, &[0x1F, 0x20, 0, 0])).unwrap();
     assert_eq!(img.pixels, [0xFF03_0201, 0xFF2D_1E0F, 0xFF06_0402]);
 
-    let img = decode_bmp(&build_bmp(
-        2,
-        -2,
-        8,
-        0,
-        &[],
-        &pal,
-        &[1, 2, 0, 0, 3, 200, 0, 0],
-    ))
-    .unwrap();
+    let img = decode_bmp(&build_bmp(2, -2, 8, 0, &[], &pal, &[1, 2, 0, 0, 3, 200, 0, 0])).unwrap();
     // Index 200 is beyond the 16-entry palette: opaque black.
-    assert_eq!(
-        img.pixels,
-        [0xFF03_0201, 0xFF06_0402, 0xFF09_0603, 0xFF00_0000]
-    );
+    assert_eq!(img.pixels, [0xFF03_0201, 0xFF06_0402, 0xFF09_0603, 0xFF00_0000]);
 }
 
 #[test]
@@ -312,16 +253,7 @@ fn bmp_16bit() {
     for m in [0xF800u32, 0x07E0, 0x001F] {
         masks.extend_from_slice(&m.to_le_bytes());
     }
-    let img = decode_bmp(&build_bmp(
-        2,
-        1,
-        16,
-        3,
-        &masks,
-        &[],
-        &[0xE0, 0x07, 0x1F, 0x00],
-    ))
-    .unwrap();
+    let img = decode_bmp(&build_bmp(2, 1, 16, 3, &masks, &[], &[0xE0, 0x07, 0x1F, 0x00])).unwrap();
     assert_eq!(img.pixels, [0xFF00_FF00, 0xFF00_00FF]);
 }
 
@@ -329,10 +261,7 @@ fn bmp_16bit() {
 fn bmp_32bit_alpha_v5() {
     // A V5 header: 40 bytes + masks + colour space etc. (84 bytes).
     let mut extra = vec![0u8; 84];
-    for (i, m) in [0x00FF_0000u32, 0xFF00, 0xFF, 0xFF00_0000]
-        .iter()
-        .enumerate()
-    {
+    for (i, m) in [0x00FF_0000u32, 0xFF00, 0xFF, 0xFF00_0000].iter().enumerate() {
         extra[i * 4..i * 4 + 4].copy_from_slice(&m.to_le_bytes());
     }
     let px = [0x33, 0x22, 0x11, 0x80, 0, 0, 0, 0];
@@ -384,11 +313,7 @@ fn mutated_inputs_do_not_panic() {
     let pal: Vec<[u8; 4]> = (0..16).map(|i| [i, i, i, 0]).collect();
     let seeds = [
         encode_png(9, 7, &photo_like(9, 7)),
-        build_png(
-            ihdr(5, 3, 2, 3),
-            &[(b"PLTE", &[9; 12]), (b"tRNS", &[1])],
-            &[1; 8],
-        ),
+        build_png(ihdr(5, 3, 2, 3), &[(b"PLTE", &[9; 12]), (b"tRNS", &[1])], &[1; 8]),
         {
             let mut h = ihdr(11, 6, 16, 6);
             h[12] = 1; // interlaced
@@ -396,15 +321,7 @@ fn mutated_inputs_do_not_panic() {
             build_png(h, &[], &raw)
         },
         encode_bmp(7, 5, &photo_like(7, 5)),
-        build_bmp(
-            5,
-            1,
-            4,
-            2,
-            &[],
-            &pal,
-            &[3, 0x12, 0, 3, 0x34, 0x50, 0, 2, 1, 1, 0, 1],
-        ),
+        build_bmp(5, 1, 4, 2, &[], &pal, &[3, 0x12, 0, 3, 0x34, 0x50, 0, 2, 1, 1, 0, 1]),
         build_bmp(3, -2, 1, 0, &[], &pal[..2], &[0xFF; 8]),
     ];
     let mut rng = Rng(0xC0FFEE);
@@ -430,61 +347,35 @@ fn mutated_inputs_do_not_panic() {
 
 #[test]
 fn scale_identity_and_empty() {
-    let img = Image {
-        width: 3,
-        height: 2,
-        pixels: opaque(&random_pixels(6, 3)),
-    };
+    let img = Image { width: 3, height: 2, pixels: opaque(&random_pixels(6, 3)) };
     assert_eq!(img.scaled(3, 2), img);
     assert!(img.scaled(0, 5).pixels.is_empty());
-    let empty = Image {
-        width: 0,
-        height: 0,
-        pixels: Vec::new(),
-    };
+    let empty = Image { width: 0, height: 0, pixels: Vec::new() };
     assert_eq!(empty.scaled(2, 2).pixels, [0; 4]);
 }
 
 #[test]
 fn scale_box_average() {
     // 4x2 -> 2x1: each output is the mean of a 2x2 block.
-    let img = Image {
-        width: 4,
-        height: 2,
-        pixels: opaque(&[
-            0x000000, 0x646464, 0xFF0000, 0xFF0000, 0x646464, 0x000000, 0x00FF00, 0x00FF00,
-        ]),
-    };
+    let img = Image { width: 4, height: 2, pixels: opaque(&[0x000000, 0x646464, 0xFF0000, 0xFF0000, 0x646464, 0x000000, 0x00FF00, 0x00FF00]) };
     let s = img.scaled(2, 1);
     assert_eq!(s.pixels, [0xFF32_3232, 0xFF80_8000]);
 }
 
 #[test]
 fn scale_preserves_solid_color_and_premultiplies() {
-    let img = Image {
-        width: 5,
-        height: 3,
-        pixels: vec![0xFF12_3456; 15],
-    };
+    let img = Image { width: 5, height: 3, pixels: vec![0xFF12_3456; 15] };
     for (w, h) in [(1, 1), (2, 7), (13, 2), (40, 30)] {
         assert!(img.scaled(w, h).pixels.iter().all(|&p| p == 0xFF12_3456));
     }
     // Transparent black must not darken the opaque white neighbour.
-    let img = Image {
-        width: 2,
-        height: 1,
-        pixels: vec![0xFFFF_FFFF, 0x0000_0000],
-    };
+    let img = Image { width: 2, height: 1, pixels: vec![0xFFFF_FFFF, 0x0000_0000] };
     assert_eq!(img.scaled(1, 1).pixels, [0x80FF_FFFF]);
 }
 
 #[test]
 fn scale_bilinear_upscale() {
-    let img = Image {
-        width: 2,
-        height: 1,
-        pixels: opaque(&[0x000000, 0x0000FF]),
-    };
+    let img = Image { width: 2, height: 1, pixels: opaque(&[0x000000, 0x0000FF]) };
     let s = img.scaled(4, 1);
     // Output centres at source x = -0.25, 0.25, 0.75, 1.25 (clamped).
     let blues: Vec<u32> = s.pixels.iter().map(|p| p & 0xFF).collect();
@@ -495,11 +386,7 @@ fn scale_bilinear_upscale() {
 
 /// Returns true if `python3` with PIL is available.
 fn have_pil() -> bool {
-    let ok = Command::new("python3")
-        .args(["-c", "import PIL"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let ok = Command::new("python3").args(["-c", "import PIL"]).output().map(|o| o.status.success()).unwrap_or(false);
     if !ok {
         std::eprintln!("python3/PIL not available: skipping interop test");
     }
@@ -515,12 +402,7 @@ fn scratch_dir(tag: &str) -> PathBuf {
 }
 
 fn rgba_to_argb(bytes: &[u8]) -> Vec<u32> {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| argb(c[3], c[0], c[1], c[2]))
-        .collect()
+    bytes.as_chunks::<4>().0.iter().map(|c| argb(c[3], c[0], c[1], c[2])).collect()
 }
 
 /// Python script generating test images. It writes `<name>` plus
@@ -816,17 +698,8 @@ fn pil_generated_images_decode_identically() {
     let dir = scratch_dir("gen");
     let script = dir.join("gen.py");
     fs::write(&script, GEN_SCRIPT).unwrap();
-    let out = Command::new("python3")
-        .arg("-I")
-        .arg(&script)
-        .arg(&dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "generator failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new("python3").arg("-I").arg(&script).arg(&dir).output().unwrap();
+    assert!(out.status.success(), "generator failed: {}", String::from_utf8_lossy(&out.stderr));
 
     let manifest = fs::read_to_string(dir.join("manifest.txt")).unwrap();
     let mut checked = 0;
@@ -855,12 +728,7 @@ fn pil_generated_images_decode_identically() {
         checked += 1;
     }
     let _ = fs::remove_dir_all(&dir);
-    assert!(
-        failures.is_empty(),
-        "{} of {checked} failed:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} of {checked} failed:\n{}", failures.len(), failures.join("\n"));
     assert!(checked > 100, "only {checked} images generated");
     std::eprintln!("{checked} Pillow-verified images decoded identically");
 }
@@ -872,17 +740,8 @@ fn pil_decode(path: &Path) -> (u32, u32, Vec<u32>) {
                 im = Image.open(sys.argv[1]); im.load()\n\
                 open(sys.argv[2], 'wb').write(im.convert('RGBA').tobytes())\n\
                 print(im.size[0], im.size[1], im.mode)";
-    let out = Command::new("python3")
-        .args(["-I", "-c", code])
-        .arg(path)
-        .arg(&rgba)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "Pillow failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = Command::new("python3").args(["-I", "-c", code]).arg(path).arg(&rgba).output().unwrap();
+    assert!(out.status.success(), "Pillow failed: {}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     let mut it = text.split_whitespace();
     let w = it.next().unwrap().parse().unwrap();
@@ -898,15 +757,8 @@ fn encoded_files_are_readable_by_pil() {
     }
     let dir = scratch_dir("enc");
     for &(w, h) in &[(1, 1), (31, 17), (200, 150)] {
-        let px = if w > 100 {
-            photo_like(w, h)
-        } else {
-            random_pixels((w * h) as usize, w)
-        };
-        for (ext, data) in [
-            ("png", encode_png(w, h, &px)),
-            ("bmp", encode_bmp(w, h, &px)),
-        ] {
+        let px = if w > 100 { photo_like(w, h) } else { random_pixels((w * h) as usize, w) };
+        for (ext, data) in [("png", encode_png(w, h, &px)), ("bmp", encode_bmp(w, h, &px))] {
             let path = dir.join(format!("enc_{w}x{h}.{ext}"));
             fs::write(&path, data).unwrap();
             assert_eq!(pil_decode(&path), (w, h, opaque(&px)), "{}", path.display());

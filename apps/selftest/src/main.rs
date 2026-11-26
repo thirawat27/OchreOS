@@ -1,5 +1,5 @@
-//! Power-on self test: checks process isolation, preemption, W^X and the
-//! kernel's pointer validation. Run at boot; result goes to the kernel log.
+//! Power-on self test: checks process isolation, preemption, W^X, the
+//! kernel's pointer validation and pipes. Run at boot; result goes to the kernel log.
 #![no_std]
 #![no_main]
 
@@ -40,10 +40,48 @@ fn main() -> i32 {
         Some("spin") => loop {
             core::hint::spin_loop();
         },
+        Some("cat") => return cat(),
         Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
         _ => return orchestrate(),
     }
     0
+}
+
+/// Copy standard input to standard output until end of file.
+fn cat() -> i32 {
+    let mut buf = [0u8; 256];
+    loop {
+        match rt::fs::read_fd(0, &mut buf) {
+            Ok(0) => return 0,
+            Ok(n) => rt::print!("{}", core::str::from_utf8(&buf[..n]).unwrap_or("?")),
+            Err(_) => return 1,
+        }
+    }
+}
+
+/// Run `selftest cat` with pipes as its stdin and stdout (the stdout end
+/// passed through a descriptor made with DUP2) and check the round trip.
+fn pipe_roundtrip() -> bool {
+    const MSG: &[u8] = b"through a pipe\n";
+    let Ok((in_r, in_w)) = proc::pipe(0) else { return false };
+    let Ok((out_r, out_w)) = proc::pipe(0) else { return false };
+    let dup = 20;
+    let dup_ok = proc::dup2(out_w, dup) == Ok(dup);
+    rt::fs::close_fd(out_w);
+    let child = proc::spawn_ex("/sys/apps/selftest", &["cat"], "", [in_r as i32, dup as i32, dup as i32]);
+    // The child holds its own references to its ends.
+    rt::fs::close_fd(in_r);
+    rt::fs::close_fd(dup);
+    let sent = child.is_ok() && rt::fs::write_fd(in_w, MSG) == Ok(MSG.len());
+    rt::fs::close_fd(in_w);
+    let mut got = Vec::new();
+    let mut buf = [0u8; 256];
+    while let Ok(n @ 1..) = rt::fs::read_fd(out_r, &mut buf) {
+        got.extend_from_slice(&buf[..n]);
+    }
+    rt::fs::close_fd(out_r);
+    let Ok(pid) = child else { return false };
+    proc::wait(pid) == Ok(0) && dup_ok && sent && got == MSG
 }
 
 fn abi_w_x() -> usize {
@@ -166,7 +204,7 @@ fn stress_worker(id: u32) {
         }
         drop(v);
         // mmap / write / verify / munmap
-        if round % 4 == 0 {
+        if round.is_multiple_of(4) {
             let len = 4096 * (1 + (rng(&mut seed) % 8) as usize);
             match rt::heap::mmap(len, rt::abi::mmap::READ | rt::abi::mmap::WRITE) {
                 Some(a) => {
@@ -195,11 +233,11 @@ fn stress_worker(id: u32) {
         for _ in 0..200 {
             x = x * 1.0000001 + 0.5;
         }
-        if !(x > 1.0) {
+        if x.is_nan() || x <= 1.0 {
             ERRORS.fetch_add(1, Ordering::Relaxed);
         }
         // file I/O in the RAM filesystem
-        if round % 8 == 0 {
+        if round.is_multiple_of(8) {
             let path = alloc::format!("/tmp/stress-{}", id);
             let data = alloc::vec![id as u8; 3000 + (rng(&mut seed) % 5000) as usize];
             if rt::fs::write(&path, &data).is_err() || rt::fs::read(&path).map(|r| r != data).unwrap_or(true) {
@@ -208,7 +246,7 @@ fn stress_worker(id: u32) {
             let _ = rt::fs::remove(&path);
         }
         OPS.fetch_add(1, Ordering::Relaxed);
-        if round % 16 == 0 {
+        if round.is_multiple_of(16) {
             rt::time::sleep_ms(1);
         }
     }
@@ -252,7 +290,17 @@ fn stress(seconds: u64) -> i32 {
     let shared = *SHARED.lock();
     let expect = EXPECT.load(Ordering::SeqCst) as u64;
     let errors = ERRORS.load(Ordering::SeqCst);
-    println!("stress: {} worker rounds, {} children started ({} killed), mutex {}/{}, errors {}, workers done {}/{}", OPS.load(Ordering::Relaxed), spawned, killed, shared, expect, errors, done, WORKERS);
+    println!(
+        "stress: {} worker rounds, {} children started ({} killed), mutex {}/{}, errors {}, workers done {}/{}",
+        OPS.load(Ordering::Relaxed),
+        spawned,
+        killed,
+        shared,
+        expect,
+        errors,
+        done,
+        WORKERS
+    );
     if errors == 0 && done == WORKERS && shared == expect {
         println!("stress: PASS");
         0
@@ -337,6 +385,7 @@ fn orchestrate() -> i32 {
     rt::random_fill(&mut r1);
     rt::random_fill(&mut r2);
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
+    check("pipes as a child's stdio", pipe_roundtrip());
     if rt::audio::info().present != 0 {
         check("audio stream plays", audio_tone());
     }

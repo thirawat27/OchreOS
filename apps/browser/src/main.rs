@@ -232,10 +232,10 @@ impl Builder {
         let has_text = self.cur.iter().any(|s| !s.text.trim().is_empty());
         if has_text {
             // trim leading space of the first span
-            if self.kind != Kind::Pre {
-                if let Some(f) = self.cur.first_mut() {
-                    f.text = f.text.trim_start().to_string();
-                }
+            if self.kind != Kind::Pre
+                && let Some(f) = self.cur.first_mut()
+            {
+                f.text = f.text.trim_start().to_string();
             }
             self.blocks.push(Block::Para { kind: self.kind, spans: core::mem::take(&mut self.cur), indent: self.indent, bullet: self.bullet.take() });
         } else {
@@ -276,7 +276,17 @@ impl Builder {
 }
 
 fn parse(html: &str, base: &str) -> Doc {
-    let mut b = Builder { blocks: Vec::new(), cur: Vec::new(), kind: Kind::Text, bold: 0, link: None, indent: 0, bullet: None, lists: Vec::new(), title: String::new() };
+    let mut b = Builder {
+        blocks: Vec::new(),
+        cur: Vec::new(),
+        kind: Kind::Text,
+        bold: 0,
+        link: None,
+        indent: 0,
+        bullet: None,
+        lists: Vec::new(),
+        title: String::new(),
+    };
     let mut rest = html;
     let mut skip: Option<&str> = None; // inside <script>/<style>
     let mut in_title = false;
@@ -322,7 +332,10 @@ fn parse(html: &str, base: &str) -> Doc {
                 b.flush();
                 b.kind = k;
             }
-            ("p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "table" | "tr" | "form" | "dl" | "dt" | "dd" | "figure" | "center", _) => b.flush(),
+            (
+                "p" | "div" | "section" | "article" | "header" | "footer" | "main" | "nav" | "table" | "tr" | "form" | "dl" | "dt" | "dd" | "figure" | "center",
+                _,
+            ) => b.flush(),
             ("td" | "th", false) => b.text(" "),
             ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", false) => {
                 b.flush();
@@ -441,14 +454,23 @@ fn home_page() -> String {
         tr("QEMU host"),
         tr("QEMU host, secure"),
         tr("Tips"),
-        tr("Secure (HTTPS) sites show a lock in the address bar. To trust a private certificate authority, copy its .pem file to /home/certs. Alt+Left goes back, F5 reloads, Ctrl+L focuses the address bar."),
+        tr(
+            "Secure (HTTPS) sites show a lock in the address bar. To trust a private certificate authority, copy its .pem file to /home/certs. Alt+Left goes back, F5 reloads, Ctrl+L focuses the address bar."
+        ),
         "สวัสดีครับ ยินดีต้อนรับสู่เบราว์เซอร์ของ Ochre ข้อความภาษาไทยจะตัดคำตามพจนานุกรมโดยอัตโนมัติ",
         abi::VERSION
     )
 }
 
 fn error_page(url: &str, msg: &str) -> String {
-    format!("<title>{}</title><h1>{}</h1><p>{}</p><pre>{}</pre><p><a href=\"about:home\">{}</a></p>", tr("Cannot open page"), tr("This page can't be reached"), msg, esc(url), tr("Go to the start page"))
+    format!(
+        "<title>{}</title><h1>{}</h1><p>{}</p><pre>{}</pre><p><a href=\"about:home\">{}</a></p>",
+        tr("Cannot open page"),
+        tr("This page can't be reached"),
+        msg,
+        esc(url),
+        tr("Go to the start page")
+    )
 }
 
 /// How the current page was loaded (shown next to the address bar).
@@ -493,7 +515,10 @@ fn cert_error_page(url: &str, kind: rt::net::TlsErrorKind, detail: &str) -> Stri
     };
     // Only an unknown issuer can be fixed by trusting another authority.
     let hint = if kind == K::CertUntrusted {
-        format!("<p>{}</p>", tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload."))
+        format!(
+            "<p>{}</p>",
+            tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload.")
+        )
     } else {
         String::new()
     };
@@ -582,7 +607,7 @@ struct Piece {
 
 struct Layout {
     pieces: Vec<Piece>,
-    rules: Vec<(i32, i32)>,     // y, x
+    rules: Vec<(i32, i32)>,       // y, x
     quotes: Vec<(i32, i32, i32)>, // x, y0, y1
     links: Vec<String>,
     height: i32,
@@ -626,8 +651,20 @@ fn layout(doc: &Doc, width: i32, t: &gfx::Theme) -> Layout {
                         out.links.push(l.clone());
                         out.links.len() - 1
                     });
-                    let st = if *kind == Kind::Pre { Style::Mono } else if sp.bold { Style::Bold } else { style };
-                    let col = if link_idx.is_some() { t.accent } else if *kind == Kind::Quote { t.text2 } else { t.text };
+                    let st = if *kind == Kind::Pre {
+                        Style::Mono
+                    } else if sp.bold {
+                        Style::Bold
+                    } else {
+                        style
+                    };
+                    let col = if link_idx.is_some() {
+                        t.accent
+                    } else if *kind == Kind::Quote {
+                        t.text2
+                    } else {
+                        t.text
+                    };
                     if *kind == Kind::Pre {
                         for (li, line) in sp.text.split('\n').enumerate() {
                             if li > 0 {
@@ -715,7 +752,16 @@ impl Browser {
 
 fn main() -> i32 {
     let mut win = Window::resizable(&tr("Browser"), 1000, 680);
-    let mut br = Browser { url: String::new(), sec: Security::Local, doc: Doc { title: String::new(), blocks: Vec::new() }, lay: None, back: Vec::new(), fwd: Vec::new(), scroll: 0, hover_link: None };
+    let mut br = Browser {
+        url: String::new(),
+        sec: Security::Local,
+        doc: Doc { title: String::new(), blocks: Vec::new() },
+        lay: None,
+        back: Vec::new(),
+        fwd: Vec::new(),
+        scroll: 0,
+        hover_link: None,
+    };
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
     br.load(&start, false);
     let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back);
@@ -734,19 +780,19 @@ fn main() -> i32 {
         addr.rect.w = w - addr.rect.x - 14;
         let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
         let mut go: Option<(String, bool)> = None;
-        if b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT) {
-            if let Some(u) = br.back.pop() {
-                let cur = core::mem::take(&mut br.url);
-                br.fwd.push(cur);
-                go = Some((u, false));
-            }
+        if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
+            && let Some(u) = br.back.pop()
+        {
+            let cur = core::mem::take(&mut br.url);
+            br.fwd.push(cur);
+            go = Some((u, false));
         }
-        if b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT) {
-            if let Some(u) = br.fwd.pop() {
-                let cur = core::mem::take(&mut br.url);
-                br.back.push(cur);
-                go = Some((u, false));
-            }
+        if (b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT))
+            && let Some(u) = br.fwd.pop()
+        {
+            let cur = core::mem::take(&mut br.url);
+            br.back.push(cur);
+            go = Some((u, false));
         }
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
             // Re-read /home/certs, so a certificate copied there just now takes effect.
@@ -784,7 +830,12 @@ fn main() -> i32 {
                 return None;
             }
             let dy = y - view.y + scroll;
-            lay.pieces.iter().find(|p| p.link.is_some() && x >= p.x && dy >= p.y && dy < p.y + fonts().line_height(p.size) && x < p.x + fonts().measure(&p.text, p.size, p.style)).and_then(|p| p.link)
+            lay.pieces
+                .iter()
+                .find(|p| {
+                    p.link.is_some() && x >= p.x && dy >= p.y && dy < p.y + fonts().line_height(p.size) && x < p.x + fonts().measure(&p.text, p.size, p.style)
+                })
+                .and_then(|p| p.link)
         };
         match e.kind {
             ev::WHEEL if view.contains(e.x, e.y) => br.scroll = (br.scroll + e.code as i32 * 60).clamp(0, max_scroll),

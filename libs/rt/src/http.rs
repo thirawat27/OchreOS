@@ -204,8 +204,7 @@ impl fmt::Display for Url {
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    (s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix))
-        .then(|| &s[prefix.len()..])
+    (s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix)).then(|| &s[prefix.len()..])
 }
 
 fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
@@ -221,11 +220,11 @@ pub fn get(url: &str) -> Result<Response, Error> {
     let mut u = Url::parse(url).ok_or(Error::BadUrl)?;
     for _ in 0..=MAX_REDIRECTS {
         let r = get_once(&u)?;
-        if matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-            if let Some(next) = r.header("location").and_then(|l| u.join(l)) {
-                u = next;
-                continue;
-            }
+        if matches!(r.status, 301 | 302 | 303 | 307 | 308)
+            && let Some(next) = r.header("location").and_then(|l| u.join(l))
+        {
+            u = next;
+            continue;
         }
         return Ok(r);
     }
@@ -247,7 +246,7 @@ pub fn get_once(u: &Url) -> Result<Response, Error> {
         let mut s = net::tls_connect(&u.host, u.port)?;
         s.write_all(req.as_bytes()).map_err(Error::Tls)?;
         let info = s.info();
-        (Conn::Tls(s), Some(info))
+        (Conn::Tls(alloc::boxed::Box::new(s)), Some(info))
     } else {
         let ip = net::resolve_any(&u.host).map_err(Error::Net)?;
         let s = TcpStream::connect_addr(ip, u.port).map_err(Error::Net)?;
@@ -269,7 +268,7 @@ pub fn get_once(u: &Url) -> Result<Response, Error> {
 /// The connection a response is read from.
 enum Conn {
     Plain(TcpStream),
-    Tls(TlsStream),
+    Tls(alloc::boxed::Box<TlsStream>),
 }
 
 /// A buffered reader over a connection (`buf[pos..len]` is unread).
@@ -349,11 +348,7 @@ fn read_head(r: &mut Reader) -> Result<(u32, String), Error> {
         if !status_line.starts_with("HTTP/") {
             return Err(Error::BadResponse("not an HTTP response"));
         }
-        let status: u32 = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|c| c.parse().ok())
-            .ok_or(Error::BadResponse("bad status line"))?;
+        let status: u32 = status_line.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or(Error::BadResponse("bad status line"))?;
         head.push_str(&status_line);
         head.push_str("\r\n");
         loop {

@@ -39,7 +39,18 @@ struct Game {
 
 impl Game {
     fn new(seed: u64) -> Game {
-        Game { mine: [[false; 9]; 9], open: [[false; 9]; 9], flag: [[false; 9]; 9], state: State::Ready, start_ms: 0, end_ms: 0, seed, hover: None, boom: None, pressed: false }
+        Game {
+            mine: [[false; 9]; 9],
+            open: [[false; 9]; 9],
+            flag: [[false; 9]; 9],
+            state: State::Ready,
+            start_ms: 0,
+            end_ms: 0,
+            seed,
+            hover: None,
+            boom: None,
+            pressed: false,
+        }
     }
     fn rand(&mut self) -> u64 {
         self.seed ^= self.seed << 13;
@@ -137,14 +148,7 @@ impl Game {
         if self.state != State::Playing {
             return;
         }
-        let mut closed = 0;
-        for y in 0..9 {
-            for x in 0..9 {
-                if !self.open[y][x] {
-                    closed += 1;
-                }
-            }
-        }
+        let closed = self.open.iter().flatten().filter(|&&o| !o).count();
         if closed == MINES {
             self.state = State::Won;
             self.end_ms = rt::time::uptime_ms();
@@ -167,7 +171,7 @@ const NUM_COLORS: [u32; 9] = [0, 0x2f6fe0, 0x2a9d5c, 0xe5484d, 0x5340d6, 0xb45c2
 fn main() -> i32 {
     let w = PAD * 2 + N * CELL;
     let h = TOP + N * CELL + PAD;
-    let mut win = Window::new(&ui::icons::app_name("mines", ui::lang()), w, h);
+    let mut win = Window::new(ui::icons::app_name("mines", ui::lang()), w, h);
     let mut game = Game::new(rt::time::now_ms() | 1);
     let mut reset = Button::new(w / 2 - 50, 14, 100, 36, &tr("New game")).primary();
     rt::win::timer_set(1, 1000);
@@ -190,19 +194,17 @@ fn main() -> i32 {
                             let f = &mut game.flag[y as usize][x as usize];
                             *f = !*f;
                         }
-                    } else if e.code == abi::button::MIDDLE {
-                        if game.open[y as usize][x as usize] {
-                            game.click(x, y);
-                        }
+                    } else if e.code == abi::button::MIDDLE && game.open[y as usize][x as usize] {
+                        game.click(x, y);
                     }
                 }
             }
             ev::MOUSE_UP => {
                 game.pressed = false;
-                if e.code == abi::button::LEFT {
-                    if let Some((x, y)) = cell_at(e.x, e.y) {
-                        game.click(x, y);
-                    }
+                if e.code == abi::button::LEFT
+                    && let Some((x, y)) = cell_at(e.x, e.y)
+                {
+                    game.click(x, y);
                 }
             }
             _ => {}

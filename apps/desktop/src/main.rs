@@ -16,7 +16,8 @@ mod panels;
 rt::entry!(main);
 
 /// Built-in apps shown in the launcher, in order.
-const BUILTIN: [&str; 14] = ["files", "terminal", "notepad", "browser", "calc", "settings", "paint", "imageview", "wavplay", "taskmgr", "recovery", "mines", "snake", "doom"];
+const BUILTIN: [&str; 14] =
+    ["files", "terminal", "notepad", "browser", "calc", "settings", "paint", "imageview", "wavplay", "taskmgr", "recovery", "mines", "snake", "doom"];
 
 #[derive(Clone)]
 struct AppEntry {
@@ -108,17 +109,21 @@ fn main() -> i32 {
             panel = None;
             launcher.win = None;
             if !same {
-                panel = Some(if e.code == 1 { panels::Panel::Calendar(panels::Calendar::open((e.x, e.y))) } else { panels::Panel::Quick(panels::Quick::open((e.x, e.y))) });
+                panel = Some(if e.code == 1 {
+                    panels::Panel::Calendar(panels::Calendar::open((e.x, e.y)))
+                } else {
+                    panels::Panel::Quick(panels::Quick::open((e.x, e.y)))
+                });
             }
             continue;
         }
-        if let Some(p) = panel.as_mut() {
-            if e.window == p.window_id() || (e.kind == ev::TIMER && e.code == p.window_id()) {
-                if !p.event(&e) {
-                    panel = None;
-                }
-                continue;
+        if let Some(p) = panel.as_mut()
+            && (e.window == p.window_id() || (e.kind == ev::TIMER && e.code == p.window_id()))
+        {
+            if !p.event(&e) {
+                panel = None;
             }
+            continue;
         }
         if e.kind == ev::TIMER {
             let sig = apps_signature();
@@ -171,10 +176,10 @@ fn main() -> i32 {
             match e.kind {
                 ev::MOUSE_DOWN => {
                     let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));
-                    if desk.is_double_click(&e) {
-                        if let Some(i) = hit {
-                            launch(&icons_on_desk[i].entry);
-                        }
+                    if desk.is_double_click(&e)
+                        && let Some(i) = hit
+                    {
+                        launch(&icons_on_desk[i].entry);
                     }
                     if hit != selected {
                         selected = hit;
@@ -379,11 +384,11 @@ fn launcher_event(l: &mut Launcher, apps: &[AppEntry], e: &Event) -> bool {
             if e.code == key::ESCAPE {
                 return false;
             }
-            if e.code == key::ENTER {
-                if let Some(&i) = l.filtered.first() {
-                    launch(&apps[i]);
-                    return false;
-                }
+            if e.code == key::ENTER
+                && let Some(&i) = l.filtered.first()
+            {
+                launch(&apps[i]);
+                return false;
             }
         }
         _ => {}

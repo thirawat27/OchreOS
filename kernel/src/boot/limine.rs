@@ -20,12 +20,7 @@ unsafe impl<R, E> Sync for Request<R, E> {}
 
 impl<R, E> Request<R, E> {
     pub const fn new(id: [u64; 2], revision: u64, extra: E) -> Self {
-        Request {
-            id: [COMMON_MAGIC[0], COMMON_MAGIC[1], id[0], id[1]],
-            revision,
-            response: UnsafeCell::new(core::ptr::null()),
-            extra,
-        }
+        Request { id: [COMMON_MAGIC[0], COMMON_MAGIC[1], id[0], id[1]], revision, response: UnsafeCell::new(core::ptr::null()), extra }
     }
     pub fn response(&self) -> Option<&'static R> {
         let p = unsafe { core::ptr::read_volatile(self.response.get()) };
@@ -308,11 +303,8 @@ unsafe impl Sync for ModuleExtra {}
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-pub static MODULES: Request<ModuleResponse, ModuleExtra> = Request::new(
-    [0x3e7e279702be32af, 0xca1c4f3bd1280cee],
-    0,
-    ModuleExtra { internal_count: 0, internal: core::ptr::null() },
-);
+pub static MODULES: Request<ModuleResponse, ModuleExtra> =
+    Request::new([0x3e7e279702be32af, 0xca1c4f3bd1280cee], 0, ModuleExtra { internal_count: 0, internal: core::ptr::null() });
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
@@ -328,13 +320,11 @@ pub static DATE_AT_BOOT: Request<DateAtBootResponse> = Request::new([0x502746e18
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-pub static EXECUTABLE_ADDRESS: Request<ExecutableAddressResponse> =
-    Request::new([0x71ba76863cc55f63, 0xb2644a48c516a487], 0, ());
+pub static EXECUTABLE_ADDRESS: Request<ExecutableAddressResponse> = Request::new([0x71ba76863cc55f63, 0xb2644a48c516a487], 0, ());
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-pub static EXECUTABLE_CMDLINE: Request<ExecutableCmdlineResponse> =
-    Request::new([0x4b161536e598651e, 0xb390ad4a2f1f303a], 0, ());
+pub static EXECUTABLE_CMDLINE: Request<ExecutableCmdlineResponse> = Request::new([0x4b161536e598651e, 0xb390ad4a2f1f303a], 0, ());
 
 /// Stack size for the BSP and APs (Limine provides at least this much).
 #[used]

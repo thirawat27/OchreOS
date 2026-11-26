@@ -10,14 +10,13 @@
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::mm::user;
 use crate::sched::WaitQueue;
 use crate::sync::SpinLock;
 use abi::err;
 
-/// Capacity of a pipe in bytes (the same as Linux's default).
+/// Capacity of a pipe in bytes.
 pub const CAPACITY: usize = 64 * 1024;
 
 struct State {
@@ -32,33 +31,18 @@ pub struct Pipe {
     wq: WaitQueue,
 }
 
-/// Woken on every change of any pipe, so that `poll` can wait on several.
-pub static POLL_WQ: WaitQueue = WaitQueue::new();
-
 /// One end of a pipe.
 pub struct PipeEnd {
     pipe: Arc<Pipe>,
-    pub write: bool,
-    pub nonblock: AtomicBool,
-    /// Made for a terminal: Linux programs see this end as a tty (`isatty`),
-    /// so their stdio is line buffered and output shows up live.
-    pub tty: bool,
-}
-
-/// Readiness of a pipe end for `poll`.
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Ready {
-    pub readable: bool,
-    pub writable: bool,
-    /// The other side is closed (no writers for a read end, no readers for a write end).
-    pub hangup: bool,
+    write: bool,
+    nonblock: bool,
 }
 
 /// Create a pipe; returns (read end, write end).
-pub fn new(nonblock_read: bool, nonblock_write: bool, tty: bool) -> (Arc<PipeEnd>, Arc<PipeEnd>) {
+pub fn new(nonblock_read: bool, nonblock_write: bool) -> (Arc<PipeEnd>, Arc<PipeEnd>) {
     let p = Arc::new(Pipe { state: SpinLock::named("pipe", State { data: VecDeque::new(), readers: 1, writers: 1 }), wq: WaitQueue::new() });
-    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: AtomicBool::new(nonblock_read), tty });
-    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: AtomicBool::new(nonblock_write), tty });
+    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: nonblock_read });
+    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: nonblock_write });
     (r, w)
 }
 
@@ -67,15 +51,10 @@ impl Pipe {
         // Never called with the state lock held (wait conditions take it
         // while holding the wait queue lock).
         self.wq.wake_all();
-        POLL_WQ.wake_all();
     }
 }
 
 impl PipeEnd {
-    fn is_nonblock(&self) -> bool {
-        self.nonblock.load(Ordering::Relaxed)
-    }
-
     /// Read up to `max` bytes. Returns an empty vector at end of file.
     pub fn read(&self, max: usize) -> Result<Vec<u8>, isize> {
         if self.write {
@@ -100,7 +79,7 @@ impl PipeEnd {
             }
             false
         };
-        if self.is_nonblock() {
+        if self.nonblock {
             if !take(&mut out, &mut eof) {
                 return Err(-err::EAGAIN);
             }
@@ -139,18 +118,18 @@ impl PipeEnd {
                 done += n;
                 true
             };
-            let ok = if self.is_nonblock() { put() } else { p.wq.wait_until_timeout(None, &mut put) };
+            let ok = if self.nonblock { put() } else { p.wq.wait_until_timeout(None, &mut put) };
             if broken {
                 return if done > 0 { Ok(done) } else { Err(-err::EPIPE) };
             }
             if !ok {
-                if self.is_nonblock() {
+                if self.nonblock {
                     return if done > 0 { Ok(done) } else { Err(-err::EAGAIN) };
                 }
                 return if done > 0 { Ok(done) } else { Err(-err::EINTR) };
             }
             p.changed();
-            if self.is_nonblock() && done < data.len() {
+            if self.nonblock && done < data.len() {
                 // Took what fitted; do not wait for more room.
                 let full = p.state.lock().data.len() >= CAPACITY;
                 if full {
@@ -159,20 +138,6 @@ impl PipeEnd {
             }
         }
         Ok(done)
-    }
-
-    /// Bytes waiting to be read.
-    pub fn available(&self) -> usize {
-        self.pipe.state.lock().data.len()
-    }
-
-    pub fn ready(&self) -> Ready {
-        let s = self.pipe.state.lock();
-        if self.write {
-            Ready { readable: false, writable: s.readers == 0 || s.data.len() < CAPACITY, hangup: s.readers == 0 }
-        } else {
-            Ready { readable: !s.data.is_empty() || s.writers == 0, writable: false, hangup: s.writers == 0 }
-        }
     }
 
     /// `READ` into user memory.

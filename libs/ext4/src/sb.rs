@@ -45,13 +45,8 @@ pub const INCOMPAT_READ: u32 = INCOMPAT_FILETYPE
     | INCOMPAT_ENCRYPT
     | INCOMPAT_CASEFOLD;
 /// Incompat features that can also be written.
-pub const INCOMPAT_WRITE: u32 = INCOMPAT_FILETYPE
-    | INCOMPAT_RECOVER
-    | INCOMPAT_EXTENTS
-    | INCOMPAT_64BIT
-    | INCOMPAT_FLEX_BG
-    | INCOMPAT_CSUM_SEED
-    | INCOMPAT_LARGEDIR;
+pub const INCOMPAT_WRITE: u32 =
+    INCOMPAT_FILETYPE | INCOMPAT_RECOVER | INCOMPAT_EXTENTS | INCOMPAT_64BIT | INCOMPAT_FLEX_BG | INCOMPAT_CSUM_SEED | INCOMPAT_LARGEDIR;
 
 // s_feature_ro_compat
 pub const RO_COMPAT_SPARSE_SUPER: u32 = 0x1;
@@ -238,11 +233,7 @@ impl Superblock {
 
     /// Seed for all metadata checksums except the superblock's own.
     pub fn csum_seed(&self) -> u32 {
-        if self.has_incompat(INCOMPAT_CSUM_SEED) {
-            self.checksum_seed()
-        } else {
-            crc32c_le(!0, &self.uuid())
-        }
+        if self.has_incompat(INCOMPAT_CSUM_SEED) { self.checksum_seed() } else { crc32c_le(!0, &self.uuid()) }
     }
 
     pub fn compute_checksum(&self) -> u32 {

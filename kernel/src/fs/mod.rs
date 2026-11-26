@@ -77,7 +77,7 @@ pub fn mount(path: &str, fs: Arc<dyn FileSystem>, source: &str) {
     klog!("vfs: mounted {} ({}) on {}", source, fs.name(), path);
     m.push(Mount { path: path.to_string(), fs, source: source.to_string() });
     // longest prefix first
-    m.sort_by(|a, b| b.path.len().cmp(&a.path.len()));
+    m.sort_by_key(|x| core::cmp::Reverse(x.path.len()));
 }
 
 pub fn unmount(path: &str) -> bool {

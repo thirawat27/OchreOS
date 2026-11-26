@@ -67,7 +67,7 @@ pub fn ptr(i: usize) -> *mut PerCpu {
 }
 
 pub fn get(i: usize) -> &'static PerCpu {
-    unsafe { &*(&raw const PERCPU[i]) }
+    unsafe { &PERCPU[i] }
 }
 
 pub fn this() -> &'static PerCpu {

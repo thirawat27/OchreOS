@@ -40,11 +40,6 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
   entry starts it instead of the desktop.
 - **ext4** persistent home (`/home`: extents, metadata checksums, jbd2 journal replayed after a
   crash), FAT32 USB sticks on `/usb`, read-only initrd on `/sys`, RAM-backed `/tmp`.
-- **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
-  personality: type their name in the Terminal; output is live and typed lines go to stdin.
-  Try `tests/linux/build.sh` to put test programs on the data disk.
-- **Runs simple Windows programs**: `winrun` loads 64-bit console `.exe` files (and their
-  message boxes) on x86_64; see [Windows programs](#windows-programs-winrun).
 - **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
 - **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
 - **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
@@ -55,7 +50,7 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 |---|---|
 | **Files** | Folders, sidebar, breadcrumbs, search, copy / cut / paste, rename, delete, USB drives |
 | **Notepad** | Menus, undo / redo, find, zoom, word wrap (Thai-aware), status bar |
-| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` (`http get` speaks HTTPS) |
+| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` (`http get` speaks HTTPS); a program typed by name runs in the foreground with live output and typed input over pipes (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends its input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it), `run` starts one in the background |
 | **Browser** | Text-mode HTML browser over HTTP and HTTPS (TLS 1.3 / 1.2, verified certificates, lock in the address bar), links, history |
 | **Photos** | PNG / BMP viewer with zoom, pan, next / previous |
 | **Paint** | Pencil, brush, shapes, fill, picker, 16 colours, undo, PNG save |
@@ -66,7 +61,6 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 | **Screenshot** | <kbd>PrintScreen</kbd> → 16-bit PNG in `/home/Pictures`, with a toast |
 | **3D Studio** | Software 3D renderer (z-buffer, Blinn-Phong): torus knot, planet, cubes |
 | **Repair & Recovery** | Startup repair report, check / repair disks, verify system files, reset settings, crash reports |
-| **winrun** | Runs simple 64-bit Windows console programs (`.exe`) in a console window, and their message boxes; see below |
 | **DOOM** | [doomgeneric](https://github.com/ozkl/doomgeneric) port with its own small libc, sound effects and a friendly "WAD not found" screen (you supply the WAD, see below) |
 
 Keyboard: <kbd>Win</kbd> Start · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
@@ -134,31 +128,6 @@ fades in. **Press any key within 2 seconds of the bootloader starting** to open 
 *verbose boot* (shows the kernel log instead of the splash) and *safe mode* (one CPU).
 Shutting down or restarting shows the same screen with a status line. The artwork is
 `assets/boot/{splash,menu}.png`, made by `tools/boot/gen_splash.py`.
-
-### Windows programs (winrun)
-
-`winrun <program.exe> [args]` (or double-clicking an `.exe` in Files) runs 64-bit (x86-64)
-Windows console programs on the x86_64 build. It maps the PE32+ image itself, relocates it,
-and links its imports against small kernel32 / msvcrt (and Universal CRT) / user32 shims
-written in Rust (`apps/winrun/src/win`). Sections get W^X permissions with `mprotect`;
-`gs:`-relative TEB reads in the program's code are redirected to an emulated TEB. The
-program's output appears in a console window (colours, input line for `ReadFile` / `fgets` /
-`_getch`) that stays open after the program exits and shows the exit code;
-`MessageBoxA/W` become Ochre dialogs. Paths map `C:\` to `/` and `D:\` to `/usb`.
-
-What works: C programs built with MinGW-w64 against msvcrt (printf family incl. floats,
-scanf, stdio files, malloc, qsort, time, math, command line and environment,
-`CreateFile`/`ReadFile`/`WriteFile`/`FindFirstFile`, heaps, `VirtualAlloc`, threads,
-events, critical sections, TLS, console API). Imports without a shim resolve to a stub
-that logs `DLL!name` and returns 0, so programs fail gracefully.
-Not supported: windows and GDI (anything beyond message boxes), COM, .NET, DirectX,
-C++ exceptions and SEH (no unwinder), 32-bit x86 and ARM programs, programs without a
-relocation table. On AArch64, winrun explains that Windows programs need an x86-64 PC.
-
-Test programs: `tests/win/*.c`, built with `sh tests/win/build.sh --install`
-(`apt install gcc-mingw-w64-x86-64 e2fsprogs`; copies them with `cargo gom put` to `/home/win` on the x86_64 data
-disk; `DISK=build/home-aarch64.img` for the AArch64 disk), checked by `tests/win-*-x86_64.txt`
-and `tests/win-files-aarch64.txt` (double-click in Files shows the x86-64 explanation).
 
 ### Real hardware
 
@@ -244,8 +213,9 @@ Results on QEMU (AArch64 unless noted):
 
 | Milestone | Check | Result |
 |---|---|---|
-| M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
-| M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
+| M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads, pipes), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
+| M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); `stress10-aarch64.txt` runs it for 10 minutes |
+| Terminal | a program typed by name shows its output live, gets typed lines on stdin, ends on <kbd>Ctrl</kbd>+<kbd>D</kbd>, stops on <kbd>Ctrl</kbd>+<kbd>C</kbd> | ✓ `terminal-job.txt` (both archs) |
 | M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` (keyboard-only for x86_64: `m8-*-kbd.txt`) |
 | M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |
 | M10 | USB keyboard, tablet and flash drive on `qemu-xhci`, hot-plug | ✓ both archs (`OCHRE_USB_HID=1`) |
@@ -271,15 +241,12 @@ Not done or not verified yet:
 - Wi-Fi and Bluetooth (QEMU cannot emulate them, so there is nothing to test against).
 - IPv6: one SLAAC prefix, no DHCPv6, DNS over the IPv4 resolver only.
 - Disk repair covers FAT only; ext4 relies on its journal (no ext4 fsck inside Ochre yet).
-- Windows programs: x86_64 console programs and message boxes only (no GDI windows, COM,
-  .NET, DirectX, C++ exceptions / SEH, 32-bit or ARM programs).
 - HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
   revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
 - Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
-- Linux programs: static console programs only — no dynamic linking, `fork`/`exec`, signal
-  handlers, sockets or GUI (see docs/ARCHITECTURE.md, "Linux compatibility").
+- Only native Ochre programs run; there is no compatibility layer for Linux or Windows programs.
 
 ## Licence
 
@@ -306,7 +273,6 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
 - **ระบบไฟล์**: `/home` เป็น ext4 (มี journal กู้คืนหลังเครื่องค้าง), แฟลชไดรฟ์และพาร์ทิชันบูตเป็น FAT32
 - **อินเทอร์เน็ต**: HTTPS (TLS 1.3/1.2 ตรวจใบรับรอง) ใน Browser และ Terminal, IPv6
 - **ซ่อมตัวเอง**: ซ่อมดิสก์ FAT อัตโนมัติตอนบูต, แอป Repair & Recovery, เมนูบูต Recovery, ตรวจไฟล์ระบบ, บันทึกตอนแอปล่ม
-- **รันโปรแกรมของระบบอื่น**: โปรแกรม Linux แบบ static (x86_64 และ AArch64) และโปรแกรม console ของ Windows 64-bit (เฉพาะ x86_64)
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
 - **ทดลองรัน**: `cargo gom run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
 - **ทดสอบแล้ว (บน QEMU)**: ทุก milestone M0–M16 มีสคริปต์ทดสอบอัตโนมัติใน `tests/` เช่น
@@ -314,7 +280,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
   เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
 - **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
   HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น, ยังไม่มี Wi-Fi/Bluetooth,
-  โปรแกรม Linux ยังไม่รองรับ dynamic link และ fork/exec, โปรแกรม Windows ยังไม่มีหน้าต่างกราฟิก
+  รันได้เฉพาะโปรแกรมของ Ochre เอง (ไม่รองรับโปรแกรม Linux หรือ Windows)
 - **ทดสอบทั้งระบบ**: `tests/regress.sh` เตรียมทุกอย่างเองแล้วรันทุกชุดทดสอบบนทั้งสองสถาปัตยกรรม
 - **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 

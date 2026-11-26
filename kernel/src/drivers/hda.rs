@@ -471,17 +471,10 @@ fn read_graph(c: &mut Codec) -> Option<Graph> {
         let caps = c.param(nid, P_WCAPS);
         let kind = (caps >> 20) & 0xf;
         let conns = if caps & WC_CONN_LIST != 0 { c.conn_list(nid) } else { Vec::new() };
-        let (pin_caps, config) =
-            if kind == W_PIN { (c.param(nid, P_PIN_CAPS), c.verb(nid, V_GET_CONFIG, 0).unwrap_or(0)) } else { (0, 0) };
+        let (pin_caps, config) = if kind == W_PIN { (c.param(nid, P_PIN_CAPS), c.verb(nid, V_GET_CONFIG, 0).unwrap_or(0)) } else { (0, 0) };
         widgets.push(Widget { nid, caps, pin_caps, config, conns });
     }
-    Some(Graph {
-        afg,
-        widgets,
-        afg_out_amp: c.param(afg, P_OUT_AMP),
-        afg_in_amp: c.param(afg, P_IN_AMP),
-        afg_pcm: c.param(afg, P_PCM),
-    })
+    Some(Graph { afg, widgets, afg_out_amp: c.param(afg, P_OUT_AMP), afg_in_amp: c.param(afg, P_IN_AMP), afg_pcm: c.param(afg, P_PCM) })
 }
 
 /// Pick an output pin and its path; program the codec for playback.
@@ -551,16 +544,7 @@ fn setup_codec(ctl: &mut Controller, cad: u32) -> Option<Output> {
         _ => "line out",
     };
     let route: Vec<u8> = path.iter().map(|p| p.0).collect();
-    klog!(
-        "hda: codec {} {:04x}:{:04x}, afg {:#x}, {} pin {:#x} via {:x?}",
-        cad,
-        vendor >> 16,
-        vendor & 0xffff,
-        g.afg,
-        kind,
-        pin.nid,
-        route
-    );
+    klog!("hda: codec {} {:04x}:{:04x}, afg {:#x}, {} pin {:#x} via {:x?}", cad, vendor >> 16, vendor & 0xffff, g.afg, kind, pin.nid, route);
     Some(Output { cad, dac, pin: pin.nid, path, fmt, rate })
 }
 
@@ -786,23 +770,9 @@ pub fn probe(pci: PciDevice) {
         klog!("hda: DMA buffers above 4 GiB on a 32-bit controller");
         return;
     }
-    let irq: &'static IrqState =
-        Box::leak(Box::new(IrqState { base, sd, sd_bit, fired: AtomicBool::new(false), wq: WaitQueue::new() }));
+    let irq: &'static IrqState = Box::leak(Box::new(IrqState { base, sd, sd_bit, fired: AtomicBool::new(false), wq: WaitQueue::new() }));
     let mode = pci.setup_irq(hda_irq, irq as *const IrqState as usize);
-    let dev = Hda {
-        ctl,
-        out,
-        sd,
-        sd_bit,
-        bdl,
-        data,
-        period_frames,
-        irq,
-        has_irq: mode.is_some(),
-        wr: 0,
-        primed: 0,
-        running: false,
-    };
+    let dev = Hda { ctl, out, sd, sd_bit, bdl, data, period_frames, irq, has_irq: mode.is_some(), wr: 0, primed: 0, running: false };
     dev.sd_reset();
     klog!(
         "hda: {:04x}:{:04x}, {} output streams, {}, {}",

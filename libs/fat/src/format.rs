@@ -58,26 +58,13 @@ fn layout(total: u64, spc: u64) -> Option<Layout> {
         return None;
     }
     let clusters = ((total - data_start) / spc).min(MAX_CLUSTERS);
-    (clusters >= MIN_CLUSTERS).then_some(Layout {
-        spc,
-        rsvd,
-        fat_sectors: fat,
-        clusters,
-    })
+    (clusters >= MIN_CLUSTERS).then_some(Layout { spc, rsvd, fat_sectors: fat, clusters })
 }
 
 fn auto_spc(total: u64) -> u64 {
     // (upper bound in sectors, sectors per cluster)
-    const TABLE: [(u64, u64); 4] = [
-        (532_480, 1),
-        (16_777_216, 8),
-        (33_554_432, 16),
-        (67_108_864, 32),
-    ];
-    let mut spc = TABLE
-        .iter()
-        .find(|&&(max, _)| total <= max)
-        .map_or(64, |&(_, spc)| spc);
+    const TABLE: [(u64, u64); 4] = [(532_480, 1), (16_777_216, 8), (33_554_432, 16), (67_108_864, 32)];
+    let mut spc = TABLE.iter().find(|&&(max, _)| total <= max).map_or(64, |&(_, spc)| spc);
     while spc > 1 {
         if layout(total, spc).is_some_and(|l| l.clusters >= FAT32_MIN_CLUSTERS) {
             break;
@@ -91,11 +78,7 @@ fn auto_spc(total: u64) -> u64 {
 fn label_bytes(label: &str) -> Option<[u8; 11]> {
     let mut out = [b' '; 11];
     for (n, c) in label.chars().take(11).enumerate() {
-        let b = if c.is_ascii() {
-            (c as u8).to_ascii_uppercase()
-        } else {
-            b'_'
-        };
+        let b = if c.is_ascii() { (c as u8).to_ascii_uppercase() } else { b'_' };
         let ok = b.is_ascii_uppercase() || b.is_ascii_digit() || b" !#$%&'()-@^_`{}~".contains(&b);
         out[n] = if ok { b } else { b'_' };
     }
@@ -135,8 +118,7 @@ pub fn format_with<D: BlockDev>(dev: &D, label: &str, opts: &FormatOptions) -> R
     let mut lba = 0;
     while lba < zero_end {
         let n = (zero_end - lba).min(ZERO_CHUNK);
-        dev.write(lba, &zeros[..(n * SS) as usize])
-            .map_err(|_| Error::Io)?;
+        dev.write(lba, &zeros[..(n * SS) as usize]).map_err(|_| Error::Io)?;
         lba += n;
     }
 

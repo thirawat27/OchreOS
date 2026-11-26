@@ -55,19 +55,11 @@ struct Channel {
 impl Channel {
     fn from_mask(mask: u32) -> Self {
         if mask == 0 {
-            return Channel {
-                shift: 0,
-                bits: 0,
-                max: 0,
-            };
+            return Channel { shift: 0, bits: 0, max: 0 };
         }
         let shift = mask.trailing_zeros();
         let bits = (mask >> shift).trailing_ones();
-        let max = if bits == 32 {
-            u32::MAX
-        } else {
-            (1 << bits) - 1
-        };
+        let max = if bits == 32 { u32::MAX } else { (1 << bits) - 1 };
         Channel { shift, bits, max }
     }
 
@@ -96,22 +88,12 @@ struct Masks {
 
 impl Masks {
     fn new(r: u32, g: u32, b: u32, a: u32) -> Self {
-        Masks {
-            r: Channel::from_mask(r),
-            g: Channel::from_mask(g),
-            b: Channel::from_mask(b),
-            a: Channel::from_mask(a),
-        }
+        Masks { r: Channel::from_mask(r), g: Channel::from_mask(g), b: Channel::from_mask(b), a: Channel::from_mask(a) }
     }
 
     #[inline]
     fn pixel(&self, px: u32) -> u32 {
-        argb(
-            self.a.get(px, 0xFF),
-            self.r.get(px, 0),
-            self.g.get(px, 0),
-            self.b.get(px, 0),
-        )
+        argb(self.a.get(px, 0xFF), self.r.get(px, 0), self.g.get(px, 0), self.b.get(px, 0))
     }
 }
 
@@ -139,9 +121,7 @@ pub fn decode_bmp(data: &[u8]) -> Result<Image, Error> {
     }
     let pixel_offset = le32(data, 10) as usize;
     let header_size = le32(data, FILE_HEADER) as usize;
-    let info = data
-        .get(FILE_HEADER..FILE_HEADER.saturating_add(header_size))
-        .ok_or(Error::Corrupt)?;
+    let info = data.get(FILE_HEADER..FILE_HEADER.saturating_add(header_size)).ok_or(Error::Corrupt)?;
 
     let width: i64;
     let height: i64;
@@ -194,22 +174,14 @@ pub fn decode_bmp(data: &[u8]) -> Result<Image, Error> {
     let mut mask_bytes = 0;
     let masks = match (masks_at, bpp) {
         (Some(at), 16 | 32) => {
-            let count = if compression == BI_ALPHABITFIELDS || header_size >= 56 {
-                4
-            } else {
-                3
-            };
+            let count = if compression == BI_ALPHABITFIELDS || header_size >= 56 { 4 } else { 3 };
             if header_size == 40 {
                 mask_bytes = count * 4;
             }
             let m = data.get(at..at + count * 4).ok_or(Error::Corrupt)?;
             let a = if count == 4 { le32(m, 12) } else { 0 };
             let (r, g, b) = (le32(m, 0), le32(m, 4), le32(m, 8));
-            if r | g | b == 0 {
-                default_masks(bpp)
-            } else {
-                Masks::new(r, g, b, a)
-            }
+            if r | g | b == 0 { default_masks(bpp) } else { Masks::new(r, g, b, a) }
         }
         _ => default_masks(bpp),
     };
@@ -228,28 +200,15 @@ pub fn decode_bmp(data: &[u8]) -> Result<Image, Error> {
     let mut palette_count = 0;
     if bpp <= 8 {
         let max = 1usize << bpp;
-        let count = if colors_used == 0 || colors_used > max {
-            max
-        } else {
-            colors_used
-        };
+        let count = if colors_used == 0 || colors_used > max { max } else { colors_used };
         palette_count = count;
         let start = FILE_HEADER + header_size + mask_bytes;
         // Some writers place the pixels right after a short palette; never
         // read palette entries out of the pixel data or past the file.
-        let end = if pixel_offset > start {
-            pixel_offset.min(data.len())
-        } else {
-            data.len()
-        };
+        let end = if pixel_offset > start { pixel_offset.min(data.len()) } else { data.len() };
         let available = end.saturating_sub(start) / palette_entry;
         let table = data.get(start..).unwrap_or(&[]);
-        lut.extend(
-            table
-                .chunks_exact(palette_entry)
-                .take(count.min(available))
-                .map(|e| argb(0xFF, e[2], e[1], e[0])),
-        );
+        lut.extend(table.chunks_exact(palette_entry).take(count.min(available)).map(|e| argb(0xFF, e[2], e[1], e[0])));
         lut.resize(max, argb(0xFF, 0, 0, 0));
     }
 
@@ -274,11 +233,7 @@ pub fn decode_bmp(data: &[u8]) -> Result<Image, Error> {
                 *dst = lut[usize::from(i)];
             }
         }
-        return Ok(Image {
-            width,
-            height,
-            pixels,
-        });
+        return Ok(Image { width, height, pixels });
     }
 
     let row_bytes = (w * usize::from(bpp)).div_ceil(8);
@@ -325,20 +280,12 @@ pub fn decode_bmp(data: &[u8]) -> Result<Image, Error> {
         }
     }
 
-    Ok(Image {
-        width,
-        height,
-        pixels,
-    })
+    Ok(Image { width, height, pixels })
 }
 
 /// Masks implied by `BI_RGB` for direct-colour depths.
 fn default_masks(bpp: u16) -> Masks {
-    if bpp == 16 {
-        Masks::new(0x7C00, 0x03E0, 0x001F, 0)
-    } else {
-        Masks::new(0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0)
-    }
+    if bpp == 16 { Masks::new(0x7C00, 0x03E0, 0x001F, 0) } else { Masks::new(0x00FF_0000, 0x0000_FF00, 0x0000_00FF, 0) }
 }
 
 /// Expands RLE8 (`nibbles == false`) or RLE4 data into a `w * h` buffer of
@@ -425,10 +372,7 @@ pub fn encode_bmp(width: u32, height: u32, pixels_xrgb: &[u32]) -> Vec<u8> {
     let h = height as usize;
     let stride = (w * 3).next_multiple_of(4);
     let header = FILE_HEADER + INFO_HEADER;
-    let Some(image_size) = stride
-        .checked_mul(h)
-        .filter(|&s| s <= u32::MAX as usize - header)
-    else {
+    let Some(image_size) = stride.checked_mul(h).filter(|&s| s <= u32::MAX as usize - header) else {
         return Vec::new();
     };
     let file_size = header + image_size;

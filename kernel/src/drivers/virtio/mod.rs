@@ -432,9 +432,7 @@ impl IrqSignal {
             }
             let can_sleep = crate::sched::is_ready() && crate::sched::current().is_some_and(|t| !t.is_idle);
             if has_irq && can_sleep {
-                self.wq.wait_until_timeout(Some(crate::hal::now_ns() + 10_000_000), || {
-                    self.done.swap(false, Ordering::AcqRel) || cond()
-                });
+                self.wq.wait_until_timeout(Some(crate::hal::now_ns() + 10_000_000), || self.done.swap(false, Ordering::AcqRel) || cond());
             } else if can_sleep {
                 crate::sched::yield_now();
             } else {

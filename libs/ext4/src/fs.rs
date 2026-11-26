@@ -440,11 +440,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             if ind.mode() == 0 {
                 continue;
             }
-            out.push(DirEntryInfo {
-                name: String::from_utf8_lossy(&name).into_owned(),
-                node: self.node_of(&ind),
-                meta: self.meta_of(&ind),
-            });
+            out.push(DirEntryInfo { name: String::from_utf8_lossy(&name).into_owned(), node: self.node_of(&ind), meta: self.meta_of(&ind) });
         }
         Ok(out)
     }
@@ -629,11 +625,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Zero the blocks of the unwritten extent containing `lblk` on disk
     /// and mark it written.
     fn convert_unwritten(&mut self, ind: &mut Inode, lblk: u32) -> Result<(), Error> {
-        let ext = self
-            .extent_list(ind)?
-            .into_iter()
-            .find(|&(l, _, n, _)| l <= lblk && lblk - l < n)
-            .ok_or(Error::Corrupt)?;
+        let ext = self.extent_list(ind)?.into_iter().find(|&(l, _, n, _)| l <= lblk && lblk - l < n).ok_or(Error::Corrupt)?;
         let (_, p, n, _) = ext;
         if p + n as u64 > self.sb.blocks_count() {
             return Err(Error::Corrupt);

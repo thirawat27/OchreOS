@@ -22,7 +22,6 @@ mod futex;
 mod hal;
 mod input;
 mod irq;
-mod linux;
 mod mm;
 mod net;
 mod panic;
@@ -102,10 +101,10 @@ extern "C" fn kmain() -> ! {
 
 fn init_main() {
     klog!("init: scheduler running on {} CPUs", percpu::online_count());
-    if fs::stat("/sys/apps/selftest").is_ok() {
-        if let Ok(pid) = proc::spawn("/sys/apps/selftest", &[], 0) {
-            let _ = proc::wait(pid, Some(60_000));
-        }
+    if fs::stat("/sys/apps/selftest").is_ok()
+        && let Ok(pid) = proc::spawn("/sys/apps/selftest", &[], 0)
+    {
+        let _ = proc::wait(pid, Some(60_000));
     }
     wm::wait_ready();
     // Recovery boot: the Repair & Recovery app instead of the desktop. It

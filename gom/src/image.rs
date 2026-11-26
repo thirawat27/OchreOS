@@ -46,7 +46,7 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     let target = arch.user_target();
     let ld = r.join(format!("libs/rt/link-{}.ld", arch.name()));
     let mut c = Command::new("cargo");
-    c.current_dir(&r).arg("build").arg("--target").arg(&target);
+    c.current_dir(&r).arg("build").arg("--target").arg(target);
     if release {
         c.arg("--release");
     }
@@ -55,9 +55,9 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     }
     let mut flags = format!("-C link-arg=-T{} -C relocation-model=static -C force-frame-pointers=yes", ld.display());
     match arch {
-        Arch::X86_64 => flags.push_str(
-            " -C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-nostdlib -C link-self-contained=no",
-        ),
+        Arch::X86_64 => {
+            flags.push_str(" -C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-nostdlib -C link-self-contained=no")
+        }
         Arch::Aarch64 => flags.push_str(" -C target-feature=+neon"),
     }
     c.env("RUSTFLAGS", flags);
@@ -628,9 +628,8 @@ fn install_doom_wad(disk: &Path) {
     let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
     let spec = ext4_spec(disk);
     let dst = format!("/Games/{name}");
-    let debugfs = |args: &[&str]| {
-        Command::new("debugfs").args(args).arg(&spec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).output().ok()
-    };
+    let debugfs =
+        |args: &[&str]| Command::new("debugfs").args(args).arg(&spec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).output().ok();
     if debugfs(&["-R", &format!("stat {dst}")]).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:")) {
         return;
     }
@@ -675,11 +674,7 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
             eprintln!("{} is not a file", src.display());
             std::process::exit(2);
         }
-        let target = if as_dir {
-            format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy())
-        } else {
-            dst.to_string()
-        };
+        let target = if as_dir { format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy()) } else { dst.to_string() };
         let target = if target.starts_with('/') { target } else { format!("/{target}") };
         let parent = &target[..target.rfind('/').unwrap_or(0)];
         mkdirs(parent, &mut cmds);
@@ -697,7 +692,12 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
         std::process::exit(1);
     }
     for src in srcs {
-        println!("copied {} to /home{}{}", src.display(), if dst.starts_with('/') { "" } else { "/" }, if as_dir { format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy()) } else { dst.to_string() });
+        println!(
+            "copied {} to /home{}{}",
+            src.display(),
+            if dst.starts_with('/') { "" } else { "/" },
+            if as_dir { format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy()) } else { dst.to_string() }
+        );
     }
 }
 

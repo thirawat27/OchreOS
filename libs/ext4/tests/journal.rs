@@ -50,11 +50,7 @@ fn replays_debugfs_journal_with_revokes_and_csum_v3() {
     std::fs::write(t.path("X"), &x).unwrap();
     std::fs::write(t.path("Y"), vec![b'Y'; 4096]).unwrap();
     // T1 writes a and b, T2 revokes b, T3 writes c (escaped).
-    let cmds = format!(
-        "jo -c\njw -b {a},{b} {z}\njw -r {b}\njw -b {c} {x}\njc\n",
-        z = t.path("Z").display(),
-        x = t.path("X").display()
-    );
+    let cmds = format!("jo -c\njw -b {a},{b} {z}\njw -r {b}\njw -b {c} {x}\njc\n", z = t.path("Z").display(), x = t.path("X").display());
     std::fs::write(t.path("cmds"), cmds).unwrap();
     let out = Command::new("debugfs").arg("-w").arg("-f").arg(t.path("cmds")).arg(&img).output().unwrap();
     assert!(out.status.success());

@@ -49,7 +49,7 @@ pub struct Info {
     // MADT (x86)
     pub lapic_base: u64,
     pub lapic_ids: Vec<u32>,
-    pub ioapics: Vec<(u32, u64, u32)>, // id, address, gsi base
+    pub ioapics: Vec<(u32, u64, u32)>,  // id, address, gsi base
     pub overrides: Vec<(u8, u32, u16)>, // isa irq, gsi, flags
     // MADT (arm)
     pub gicd_base: u64,

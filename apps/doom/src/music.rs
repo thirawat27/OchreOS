@@ -82,12 +82,7 @@ fn parse_genmidi(d: &[u8]) -> Option<Vec<Instrument>> {
         return None;
     }
     let op = |b: &[u8]| OpPatch { character: b[0], attack: b[1], sustain: b[2], waveform: b[3] & 3, level: b[5] & 0x3f };
-    let voice = |b: &[u8]| VoicePatch {
-        modulator: op(&b[0..6]),
-        feedback: b[6],
-        carrier: op(&b[7..13]),
-        base_note_offset: i16::from_le_bytes([b[14], b[15]]),
-    };
+    let voice = |b: &[u8]| VoicePatch { modulator: op(&b[0..6]), feedback: b[6], carrier: op(&b[7..13]), base_note_offset: i16::from_le_bytes([b[14], b[15]]) };
     Some(
         (0..GENMIDI_INSTRUMENTS)
             .map(|i| {
@@ -111,7 +106,7 @@ fn parse_genmidi(d: &[u8]) -> Option<Vec<Instrument>> {
 fn exp2(x: f32) -> f32 {
     let i = if x < 0.0 { x as i32 - 1 } else { x as i32 };
     let f = x - i as f32;
-    let p = 1.0 + f * (0.693_147_2 + f * (0.240_226_5 + f * (0.055_504_11 + f * (0.009_618_129 + f * 0.001_333_355))));
+    let p = 1.0 + f * (core::f32::consts::LN_2 + f * (0.240_226_5 + f * (0.055_504_11 + f * (0.009_618_129 + f * 0.001_333_355))));
     if i >= 0 { p * (1u64 << i.min(62)) as f32 } else { p / (1u64 << (-i).min(62)) as f32 }
 }
 
@@ -154,9 +149,15 @@ impl Tables {
         let s = self.sine[(phase >> 22) as usize];
         match w {
             0 => s,
-            1 => s.max(0.0),                                     // half sine
-            2 => s.abs(),                                        // absolute sine
-            _ => if phase & 0x4000_0000 == 0 { s.abs() } else { 0.0 }, // quarter ("pulse") sine
+            1 => s.max(0.0), // half sine
+            2 => s.abs(),    // absolute sine
+            _ => {
+                if phase & 0x4000_0000 == 0 {
+                    s.abs()
+                } else {
+                    0.0
+                }
+            } // quarter ("pulse") sine
         }
     }
 
@@ -640,7 +641,7 @@ pub fn render(acc: &mut [i32]) {
     }
     let Some(tables) = m.tables.take() else { return };
     let master = VOICE_PEAK * m.volume as f32 / 127.0;
-    for frame in acc.chunks_exact_mut(2) {
+    for frame in acc.as_chunks_mut::<2>().0 {
         m.tick_phase += TICK_HZ;
         if m.tick_phase >= RATE {
             m.tick_phase -= RATE;

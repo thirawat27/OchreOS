@@ -43,14 +43,7 @@ struct LfnState {
 
 impl LfnState {
     fn new() -> Self {
-        LfnState {
-            buf: [0; 20 * LFN_CHARS],
-            expect: 0,
-            csum: 0,
-            total: 0,
-            start: 0,
-            active: false,
-        }
+        LfnState { buf: [0; 20 * LFN_CHARS], expect: 0, csum: 0, total: 0, start: 0, active: false }
     }
 
     fn store(&mut self, seq: u8, e: &RawEnt) {
@@ -115,10 +108,7 @@ impl Found {
         self.long.clone().unwrap_or_else(|| self.short_name())
     }
     fn matches(&self, n: &str) -> bool {
-        self.long
-            .as_deref()
-            .is_some_and(|l| l.eq_ignore_ascii_case(n))
-            || self.short_name().eq_ignore_ascii_case(n)
+        self.long.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(n)) || self.short_name().eq_ignore_ascii_case(n)
     }
     /// Entries a directory listing should hide.
     fn hidden(&self) -> bool {
@@ -135,11 +125,7 @@ struct Prepared {
 
 impl<D: BlockDev> FatFs<D> {
     pub(crate) fn root_key(&self) -> u32 {
-        if self.is_fat32() {
-            self.geo.root_cluster
-        } else {
-            0
-        }
+        if self.is_fat32() { self.geo.root_cluster } else { 0 }
     }
 
     /// Directory key from a ".." cluster field (0 = root).
@@ -153,20 +139,11 @@ impl<D: BlockDev> FatFs<D> {
 
     pub(crate) fn dir_iter(&self, key: u32) -> DirIter {
         let fixed = key == 0 && !self.is_fat32();
-        DirIter {
-            index: 0,
-            cluster: key,
-            last_cluster: key,
-            fixed,
-            done: false,
-        }
+        DirIter { index: 0, cluster: key, last_cluster: key, fixed, done: false }
     }
 
     /// Next raw entry (including free ones); `None` past the allocated end.
-    pub(crate) fn dir_next_raw(
-        &mut self,
-        it: &mut DirIter,
-    ) -> Result<Option<(u32, RawEnt)>, Error> {
+    pub(crate) fn dir_next_raw(&mut self, it: &mut DirIter) -> Result<Option<(u32, RawEnt)>, Error> {
         if it.done {
             return Ok(None);
         }
@@ -175,8 +152,7 @@ impl<D: BlockDev> FatFs<D> {
                 it.done = true;
                 return Ok(None);
             }
-            let root_end =
-                self.geo.root_start + (self.geo.root_entries as u64).div_ceil(EPS as u64);
+            let root_end = self.geo.root_start + (self.geo.root_entries as u64).div_ceil(EPS as u64);
             let lba = self.geo.root_start + (it.index / EPS) as u64;
             (lba, (root_end - lba).min(8))
         } else {
@@ -200,10 +176,7 @@ impl<D: BlockDev> FatFs<D> {
                 }
             }
             let sec = (it.index % epc) / EPS;
-            (
-                self.cluster_lba(it.cluster) + sec as u64,
-                (self.geo.spc - sec).min(8) as u64,
-            )
+            (self.cluster_lba(it.cluster) + sec as u64, (self.geo.spc - sec).min(8) as u64)
         };
         let off = (it.index % EPS) as usize * ENTRY_SIZE;
         let slot = self.cache.get(&self.dev, lba, pf as u32)?;
@@ -235,12 +208,7 @@ impl<D: BlockDev> FatFs<D> {
             }
             let long = st.take(&e);
             let first = if long.is_some() { st.start } else { idx };
-            return Ok(Some(Found {
-                index: idx,
-                first,
-                ent: e,
-                long,
-            }));
+            return Ok(Some(Found { index: idx, first, ent: e, long }));
         }
     }
 
@@ -333,10 +301,7 @@ impl<D: BlockDev> FatFs<D> {
             return Err(Error::InvalidName);
         }
         match self.find(key, name)? {
-            Some(f) => Ok(Node {
-                dir: key,
-                index: f.index,
-            }),
+            Some(f) => Ok(Node { dir: key, index: f.index }),
             None => Err(Error::NotFound),
         }
     }
@@ -352,14 +317,7 @@ impl<D: BlockDev> FatFs<D> {
             if f.hidden() {
                 continue;
             }
-            out.push(DirEntryInfo {
-                name: f.display(),
-                node: Node {
-                    dir: key,
-                    index: f.index,
-                },
-                meta: meta_of(&f.ent),
-            });
+            out.push(DirEntryInfo { name: f.display(), node: Node { dir: key, index: f.index }, meta: meta_of(&f.ent) });
         }
         Ok(out)
     }
@@ -421,13 +379,7 @@ impl<D: BlockDev> FatFs<D> {
 
     /// Like [`FatFs::rename`], returning the node of the renamed entry (the
     /// old node becomes invalid).
-    pub fn rename_node(
-        &mut self,
-        dir: Node,
-        old: &str,
-        new_dir: Node,
-        new: &str,
-    ) -> Result<Node, Error> {
+    pub fn rename_node(&mut self, dir: Node, old: &str, new_dir: Node, new: &str) -> Result<Node, Error> {
         let key = self.dir_key(dir)?;
         let nkey = self.dir_key(new_dir)?;
         if [old, new].iter().any(|n| *n == "." || *n == "..") {
@@ -435,10 +387,7 @@ impl<D: BlockDev> FatFs<D> {
         }
         let f = self.find(key, old)?.ok_or(Error::NotFound)?;
         if key == nkey && f.display() == new {
-            return Ok(Node {
-                dir: key,
-                index: f.index,
-            });
+            return Ok(Node { dir: key, index: f.index });
         }
         let fat32 = self.is_fat32();
         let c = f.ent.first_cluster(fat32);
@@ -480,10 +429,7 @@ impl<D: BlockDev> FatFs<D> {
                 }
             }
         }
-        Ok(Node {
-            dir: nkey,
-            index: idx,
-        })
+        Ok(Node { dir: nkey, index: idx })
     }
 
     // ----------------------------------------------------------------
@@ -515,10 +461,7 @@ impl<D: BlockDev> FatFs<D> {
         let mut st = LfnState::new();
         while let Some(f) = self.dir_next(&mut it, &mut st)? {
             if !f.hidden() && f.ent.is_dir() && f.ent.first_cluster(fat32) == key {
-                return Ok(Node {
-                    dir: pk,
-                    index: f.index,
-                });
+                return Ok(Node { dir: pk, index: f.index });
             }
         }
         Err(Error::Corrupt)
@@ -546,11 +489,7 @@ impl<D: BlockDev> FatFs<D> {
         dot.set_first_cluster(c);
         let mut dotdot = dot;
         dotdot.set_name(&DOTDOT_NAME);
-        dotdot.set_first_cluster(if parent_key == self.root_key() {
-            0
-        } else {
-            parent_key
-        });
+        dotdot.set_first_cluster(if parent_key == self.root_key() { 0 } else { parent_key });
         let slot = self.cache.get_overwrite(&self.dev, self.cluster_lba(c))?;
         let s = self.cache.sector_mut(slot);
         s[..ENTRY_SIZE].copy_from_slice(&dot.0);
@@ -560,12 +499,7 @@ impl<D: BlockDev> FatFs<D> {
 
     /// Validate `name`, check it does not exist in `key` (ignoring the entry
     /// at `allow`), choose a short name and reserve directory slots.
-    fn prepare_insert(
-        &mut self,
-        key: u32,
-        name: &str,
-        allow: Option<u32>,
-    ) -> Result<Prepared, Error> {
+    fn prepare_insert(&mut self, key: u32, name: &str, allow: Option<u32>) -> Result<Prepared, Error> {
         let units = name::validate_long(name)?;
         let mut shorts = Vec::new();
         let mut it = self.dir_iter(key);

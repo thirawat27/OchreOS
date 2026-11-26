@@ -1,0 +1,3 @@
+# Matches the existing code style: long lines, short constructs kept on one line.
+max_width = 160
+use_small_heuristics = "Max"

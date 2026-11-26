@@ -121,7 +121,7 @@ impl PageTable {
             if huge {
                 for level in [2usize] {
                     let ls = level_size(level);
-                    if v % ls == 0 && p % ls == 0 && left >= ls {
+                    if v.is_multiple_of(ls) && p.is_multiple_of(ls) && left >= ls {
                         let e = self.walk(v, level, true, user)?;
                         unsafe {
                             if !Arch::pte_valid(*e) {

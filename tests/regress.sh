@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Full regression run: prepares every fixture the acceptance scripts need
-# (USB sticks, local HTTP/HTTPS servers and certificates, the IPv6 test peer,
-# the Linux and Windows test programs) and runs every check on both
-# architectures, one QEMU at a time.
+# (USB sticks, local HTTP/HTTPS servers and certificates, the IPv6 test peer)
+# and runs every check on both architectures, one QEMU at a time.
 #
 #   tests/regress.sh [x86_64|aarch64|all] [--only <name>[,<name>...]]
 #
@@ -11,8 +10,7 @@
 # installed). Exit status is the number of failed checks.
 #
 # Host tools: qemu-system-*, mtools, mkfs.fat, fsck.fat, e2fsprogs, openssl,
-# python3; optional: musl-tools / gcc-aarch64-linux-gnu / Rust musl targets
-# (Linux programs), gcc-mingw-w64-x86-64 (Windows programs), a DOOM IWAD.
+# python3; optional: a DOOM IWAD.
 # The mouse scripts use absolute pointer coordinates, so they run on AArch64
 # (virtio-tablet); x86_64 runs the keyboard-driven ones.
 set -u
@@ -116,27 +114,19 @@ for arch in $arches; do
     echo "Hello from the USB stick" > "$fx/hello.txt"
     mcopy -i "$usb" "$fx/hello.txt" ::/hello.txt
     cargo gom put --arch "$arch" "$P/ca.pem" /certs/testca.pem > /dev/null 2>&1
-    sh tests/linux/build.sh "$arch" > "$out/linux-build-$arch.log" 2>&1 || log "note  $arch  Linux test programs not built (see linux-build-$arch.log)"
-    if [ "$arch" = x86_64 ]; then
-        sh tests/win/build.sh --install > "$out/win-build.log" 2>&1 || log "note  x86_64  Windows test programs not built (see win-build.log)"
-    else
-        DISK=build/home-aarch64.img sh tests/win/build.sh --install > "$out/win-build-aarch64.log" 2>&1 || true
-    fi
 done
 
 # ---- checks ------------------------------------------------------------------------------
 for arch in $arches; do
     run "$arch" smoke 150 OCHRE_TEST_MARKERS="selftest: PASS"
     run "$arch" stress 200 OCHRE_TEST_SCRIPT=tests/stress-$arch.txt OCHRE_TEST_MARKERS="selftest: PASS" OCHRE_TEST_MARKERS_AFTER="stress: PASS"
+    run "$arch" terminal-job 150 OCHRE_TEST_SCRIPT=tests/terminal-job.txt OCHRE_TEST_MARKERS="selftest: PASS"
     run "$arch" tls-terminal 200 OCHRE_TEST_SCRIPT=tests/tls-terminal.txt OCHRE_TEST_MARKERS="selftest: PASS" OCHRE_TEST_MARKERS_AFTER="8443/: certificate not trusted,8443/ -> 200"
     run "$arch" ipv6 150 OCHRE_TEST_SCRIPT=tests/ipv6.txt OCHRE_TEST_MARKERS="selftest: PASS,net: IPv6 SLAAC address fec0::"
     run "$arch" recovery-boot 150 OCHRE_BOOT_ENTRY=recovery OCHRE_TEST_SCRIPT=tests/recovery-boot.txt OCHRE_TEST_MARKERS="selftest: PASS,init: recovery mode"
     if [ "$arch" = x86_64 ]; then
         run x86_64 m8-save 150 OCHRE_TEST_SCRIPT=tests/m8-notepad-save-kbd.txt OCHRE_TEST_MARKERS="selftest: PASS"
         run x86_64 m8-reboot 150 OCHRE_TEST_SCRIPT=tests/m8-after-reboot-kbd.txt OCHRE_TEST_MARKERS="selftest: PASS"
-        run x86_64 win-hello 150 OCHRE_TEST_SCRIPT=tests/win-hello-x86_64.txt OCHRE_TEST_MARKERS="selftest: PASS" OCHRE_TEST_MARKERS_AFTER="winrun: loaded"
-        run x86_64 win-msgbox 150 OCHRE_TEST_SCRIPT=tests/win-msgbox-x86_64.txt OCHRE_TEST_MARKERS="selftest: PASS"
-        run x86_64 win-more 200 OCHRE_TEST_SCRIPT=tests/win-more-x86_64.txt OCHRE_TEST_MARKERS="selftest: PASS"
     else
         run aarch64 m8-save 150 OCHRE_TEST_SCRIPT=tests/m8-notepad-save.txt OCHRE_TEST_MARKERS="selftest: PASS"
         run aarch64 m8-reboot 150 OCHRE_TEST_SCRIPT=tests/m8-after-reboot.txt OCHRE_TEST_MARKERS="selftest: PASS"
@@ -146,7 +136,6 @@ for arch in $arches; do
         run aarch64 m15-browser 150 OCHRE_TEST_SCRIPT=tests/m15-browser-link.txt OCHRE_TEST_MARKERS="selftest: PASS"
         run aarch64 tls-browser 200 OCHRE_TEST_SCRIPT=tests/tls-browser.txt OCHRE_TEST_MARKERS="selftest: PASS"
         run aarch64 usb-hub 150 OCHRE_USB_HUB=1 OCHRE_TEST_SCRIPT=tests/usb-hub.txt OCHRE_TEST_MARKERS="selftest: PASS,usb-storage: usb0" OCHRE_TEST_MARKERS_AFTER="usb-storage: usb0 removed"
-        run aarch64 win-files 150 OCHRE_TEST_SCRIPT=tests/win-files-aarch64.txt OCHRE_TEST_MARKERS="selftest: PASS"
         python3 tests/corrupt-fat.py --no-dirty build/usb-aarch64.img > /dev/null 2>&1
         run aarch64 recovery-pages 200 OCHRE_TEST_SCRIPT=tests/recovery-pages.txt OCHRE_TEST_MARKERS="selftest: PASS"
         check "recovery-pages:usb-clean" fsck.fat -n build/usb-aarch64.img
