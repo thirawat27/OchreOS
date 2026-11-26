@@ -387,6 +387,38 @@ fn shootdown() {
     }
 }
 
+/// A hardware random number (RDSEED, else RDRAND), if the CPU has one.
+pub fn hw_random() -> Option<u64> {
+    let (_, b7, _, _) = port::cpuid(7, 0);
+    let (_, _, c1, _) = port::cpuid(1, 0);
+    let try_insn = |seed: bool| -> Option<u64> {
+        for _ in 0..10 {
+            let v: u64;
+            let ok: u8;
+            unsafe {
+                if seed {
+                    core::arch::asm!("rdseed {v}", "setc {ok}", v = out(reg) v, ok = out(reg_byte) ok);
+                } else {
+                    core::arch::asm!("rdrand {v}", "setc {ok}", v = out(reg) v, ok = out(reg_byte) ok);
+                }
+            }
+            if ok != 0 {
+                return Some(v);
+            }
+        }
+        None
+    };
+    if b7 & (1 << 18) != 0 {
+        if let Some(v) = try_insn(true) {
+            return Some(v);
+        }
+    }
+    if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
+}
+
+/// x86 keeps instruction and data caches coherent.
+pub fn sync_icache(_kva: usize, _len: usize) {}
+
 pub fn tlb_shootdown_user(_asid: u16) {
     paging::flush_all();
     shootdown();

@@ -58,6 +58,7 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         // ---- memory
         sys::MMAP => sys_mmap(a[0], a[1]),
         sys::MUNMAP => sys_munmap(a[0], a[1]),
+        sys::MPROTECT => sys_mprotect(a[0], a[1], a[2]),
         // ---- files
         sys::OPEN => sys_open(a[0], a[1], a[2]),
         sys::READ => sys_read(a[0], a[1], a[2]),
@@ -82,6 +83,7 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         sys::UPTIME => Ok(crate::hal::now_ns() as isize),
         sys::SYSINFO => sys_sysinfo(a[0]),
         sys::CPU_STATS => sys_cpu_stats(a[0], a[1]),
+        sys::GETRANDOM => sys_getrandom(a[0], a[1]),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
             fs::sync_all();
@@ -187,6 +189,31 @@ fn sys_mmap(len: usize, prot: usize) -> SysResult {
     let p = cur();
     let mut a = p.aspace.lock();
     a.mmap_anon(len, fl).map(|v| v as isize).map_err(|_| -err::ENOMEM)
+}
+
+fn sys_mprotect(addr: usize, len: usize, prot: usize) -> SysResult {
+    let mut fl = 0;
+    if prot & abi::mmap::WRITE != 0 {
+        fl |= flags::WRITE;
+    }
+    if prot & abi::mmap::EXEC != 0 {
+        fl |= flags::EXEC;
+    }
+    let p = cur();
+    let mut a = p.aspace.lock();
+    a.protect(addr, len, fl).map(|_| 0).map_err(|_| -err::EINVAL)
+}
+
+fn sys_getrandom(buf: usize, len: usize) -> SysResult {
+    let mut tmp = [0u8; 256];
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(tmp.len());
+        crate::random::fill(&mut tmp[..n]);
+        user::copy_to_user(buf + done, &tmp[..n])?;
+        done += n;
+    }
+    Ok(len as isize)
 }
 
 fn sys_munmap(addr: usize, len: usize) -> SysResult {

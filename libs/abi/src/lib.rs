@@ -31,6 +31,8 @@ pub mod sys {
     // memory
     pub const MMAP: usize = 20;
     pub const MUNMAP: usize = 21;
+    /// Change the permissions of mapped memory (W^X still enforced).
+    pub const MPROTECT: usize = 22;
     // files
     pub const OPEN: usize = 30;
     pub const READ: usize = 31;
@@ -84,6 +86,8 @@ pub mod sys {
     pub const CONFIG_GET: usize = 98;
     pub const CONFIG_SET: usize = 99;
     pub const CPU_STATS: usize = 100;
+    /// Fill a buffer with cryptographically secure random bytes.
+    pub const GETRANDOM: usize = 101;
 }
 
 /// Error numbers (returned negated).

@@ -38,6 +38,8 @@ pub fn dispatch(irq: u32) {
         return;
     }
     COUNTS[irq as usize].fetch_add(1, Ordering::Relaxed);
+    // Interrupt arrival times are a cheap entropy source.
+    crate::random::add_entropy(crate::hal::now_ns() ^ ((irq as u64) << 56));
     // Copy the handlers out so handlers may take other locks.
     let slot = { TABLE.lock()[irq as usize] };
     for (h, ctx) in slot.handlers.iter().flatten() {

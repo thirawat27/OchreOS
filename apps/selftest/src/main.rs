@@ -29,6 +29,14 @@ fn main() -> i32 {
         }
         Some("float") => return float_work(),
         Some("threads") => return threads(),
+        Some("jit") => return jit(),
+        Some("jitwrite") => {
+            // Writing to code after it was made executable must fault (W^X).
+            let a = rt::heap::mmap(4096, rt::abi::mmap::READ | rt::abi::mmap::WRITE).unwrap();
+            let _ = rt::mprotect(a, 4096, rt::abi::mmap::READ | rt::abi::mmap::EXEC);
+            unsafe { core::ptr::write_volatile(a as *mut u8, 0) };
+            return 1;
+        }
         Some("spin") => loop {
             core::hint::spin_loop();
         },
@@ -86,6 +94,21 @@ fn float_work() -> i32 {
         y
     };
     if (x - expect).abs() < 1e-12 { 0 } else { 2 }
+}
+
+/// Write a tiny function into a RW page, flip it to RX with mprotect, call it.
+fn jit() -> i32 {
+    #[cfg(target_arch = "x86_64")]
+    let code: &[u8] = &[0xb8, 42, 0, 0, 0, 0xc3]; // mov eax, 42; ret
+    #[cfg(target_arch = "aarch64")]
+    let code: &[u8] = &[0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6]; // mov w0, #42; ret
+    let Some(a) = rt::heap::mmap(4096, rt::abi::mmap::READ | rt::abi::mmap::WRITE) else { return 2 };
+    unsafe { core::ptr::copy_nonoverlapping(code.as_ptr(), a as *mut u8, code.len()) };
+    if rt::mprotect(a, 4096, rt::abi::mmap::READ | rt::abi::mmap::EXEC).is_err() {
+        return 3;
+    }
+    let f: extern "C" fn() -> u32 = unsafe { core::mem::transmute(a) };
+    if f() == 42 { 0 } else { 4 }
 }
 
 static COUNTER: rt::sync::Mutex<u32> = rt::sync::Mutex::new(0);
@@ -307,6 +330,13 @@ fn orchestrate() -> i32 {
     let f2 = proc::spawn("/sys/apps/selftest", &["float"]).unwrap();
     check("FPU state isolated", proc::wait(f1) == Ok(0) && proc::wait(f2) == Ok(0));
     check("threads + futex mutex", run(&["threads"]) == 0);
+    check("mprotect RW -> RX runs code", run(&["jit"]) == 0);
+    let jw = run(&["jitwrite"]);
+    check("write to RX page killed", jw == -(100 + fault::PAGE_FAULT) || jw == -(100 + fault::PROTECTION));
+    let (mut r1, mut r2) = ([0u8; 32], [0u8; 32]);
+    rt::random_fill(&mut r1);
+    rt::random_fill(&mut r2);
+    check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     if rt::audio::info().present != 0 {
         check("audio stream plays", audio_tone());
     }

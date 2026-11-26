@@ -124,6 +124,16 @@ pub fn cpu_stats() -> Vec<abi::CpuStat> {
     v
 }
 
+/// Fill `buf` with cryptographically secure random bytes from the kernel.
+pub fn random_fill(buf: &mut [u8]) {
+    sys::call2(sys::GETRANDOM, buf.as_mut_ptr() as usize, buf.len());
+}
+
+/// Change the permissions of memory obtained from `heap::mmap` (`abi::mmap` flags; W^X is enforced).
+pub fn mprotect(addr: usize, len: usize, prot: usize) -> Result<(), isize> {
+    sys::check(sys::call3(sys::MPROTECT, addr, len, prot)).map(|_| ())
+}
+
 pub fn dmesg() -> String {
     let mut buf = alloc::vec![0u8; 128 * 1024];
     let n = sys::call2(sys::DMESG, buf.as_mut_ptr() as usize, buf.len());

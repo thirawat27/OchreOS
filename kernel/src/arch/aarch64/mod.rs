@@ -597,6 +597,40 @@ pub fn tlb_shootdown_user(_asid: u16) {
 
 pub fn tlb_shootdown_kernel() {}
 
+/// A hardware random number from RNDR (ARMv8.5-RNG), if implemented.
+pub fn hw_random() -> Option<u64> {
+    let isar0: u64;
+    unsafe { core::arch::asm!("mrs {}, id_aa64isar0_el1", out(reg) isar0) };
+    if (isar0 >> 60) & 0xf == 0 {
+        return None;
+    }
+    for _ in 0..10 {
+        let v: u64;
+        let ok: u64;
+        // RNDR is s3_3_c2_c4_0; it sets Z (and returns 0) on failure.
+        unsafe { core::arch::asm!("mrs {v}, s3_3_c2_c4_0", "cset {ok}, ne", v = out(reg) v, ok = out(reg) ok) };
+        if ok != 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Make code written through `kva` (a kernel alias) visible to instruction
+/// fetch on all cores: clean the data cache to the point of unification,
+/// then invalidate the instruction caches.
+pub fn sync_icache(kva: usize, len: usize) {
+    let ctr: u64;
+    unsafe { core::arch::asm!("mrs {}, ctr_el0", out(reg) ctr) };
+    let dline = 4usize << ((ctr >> 16) & 0xf);
+    let mut a = kva & !(dline - 1);
+    while a < kva + len {
+        unsafe { core::arch::asm!("dc cvau, {}", in(reg) a) };
+        a += dline;
+    }
+    unsafe { core::arch::asm!("dsb ish", "ic ialluis", "dsb ish", "isb") };
+}
+
 /// Busy-wait hook (TLB maintenance is broadcast in hardware on ARM).
 #[inline]
 pub fn spin_hook() {}

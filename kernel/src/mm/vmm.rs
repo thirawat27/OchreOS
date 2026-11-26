@@ -145,6 +145,43 @@ impl AddressSpace {
         Ok(addr)
     }
 
+    /// Change the permissions of [start, start+len) inside one anonymous area
+    /// (splitting it as needed). Still enforces W^X. Pages made executable
+    /// get their instruction cache synchronised.
+    pub fn protect(&mut self, start: usize, len: usize, fl: usize) -> Result<(), VmError> {
+        if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
+            return Err(VmError::Invalid);
+        }
+        if start % PAGE_SIZE != 0 || len == 0 {
+            return Err(VmError::Invalid);
+        }
+        let end = start.checked_add(align_up(len, PAGE_SIZE)).ok_or(VmError::Invalid)?;
+        let v = self.find(start).cloned().ok_or(VmError::Invalid)?;
+        if end > v.end || v.kind != VmaKind::Anon {
+            return Err(VmError::Invalid);
+        }
+        self.vmas.remove(&v.start);
+        if v.start < start {
+            self.vmas.insert(v.start, Vma { start: v.start, end: start, ..v.clone() });
+        }
+        self.vmas.insert(start, Vma { start, end, flags: fl | flags::USER, kind: VmaKind::Anon });
+        if end < v.end {
+            self.vmas.insert(end, Vma { start: end, end: v.end, ..v.clone() });
+        }
+        let mut va = start;
+        while va < end {
+            if let Some((pa, _)) = self.pt.translate(va) {
+                if fl & flags::EXEC != 0 {
+                    crate::arch::sync_icache(p2v(pa & !(PAGE_SIZE - 1)), PAGE_SIZE);
+                }
+                self.pt.protect(va, fl | flags::USER);
+            }
+            va += PAGE_SIZE;
+        }
+        crate::arch::tlb_shootdown_user(self.asid);
+        Ok(())
+    }
+
     /// Remove all areas intersecting [start, start+len). Areas are removed whole.
     pub fn unmap(&mut self, start: usize, len: usize) -> Result<(), VmError> {
         let end = start + align_up(len, PAGE_SIZE);

@@ -28,6 +28,7 @@ mod panic;
 mod percpu;
 mod power;
 mod proc;
+mod random;
 mod sched;
 mod smp;
 mod sync;

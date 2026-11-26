@@ -75,6 +75,17 @@ pub fn load(image: &[u8], aspace: &mut AddressSpace) -> Result<usize, isize> {
         let end = align_up(vaddr + memsz, PAGE_SIZE);
         aspace.add_vma(start, end - start, fl, VmaKind::Anon).map_err(|_| -err::ENOEXEC)?;
         aspace.populate(start, end - start, &image[off..off + filesz], vaddr - start).map_err(|_| -err::ENOMEM)?;
+        if fl & flags::EXEC != 0 {
+            // Code was written through the kernel's alias: make it visible to
+            // instruction fetch (needed on real ARM cores).
+            let mut va = start;
+            while va < end {
+                if let Some((pa, _)) = aspace.pt.translate(va) {
+                    crate::arch::sync_icache(crate::mm::p2v(pa & !(PAGE_SIZE - 1)), PAGE_SIZE);
+                }
+                va += PAGE_SIZE;
+            }
+        }
         loaded += 1;
     }
     if loaded == 0 {
