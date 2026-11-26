@@ -1,0 +1,18 @@
+# M15: open a page in the Browser and follow a link.
+# Serve two pages on the host first: python3 -m http.server 8000 (QEMU's host is 10.0.2.2).
+screen 1280 800
+sleep 5000
+move 707 758
+click
+sleep 4000
+move 600 67
+click
+sleep 500
+type 10.0.2.2:8000/
+key ret
+sleep 6000
+shot m15_page1
+move 200 157
+click
+sleep 6000
+shot m15_page2

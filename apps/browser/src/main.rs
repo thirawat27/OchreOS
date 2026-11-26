@@ -74,6 +74,38 @@ fn entity(name: &str) -> Option<char> {
         "times" => '×',
         "deg" => '°',
         "euro" => '€',
+        "pound" => '£',
+        "yen" => '¥',
+        "cent" => '¢',
+        "sect" => '§',
+        "para" => '¶',
+        "plusmn" => '±',
+        "divide" => '÷',
+        "frac12" => '½',
+        "frac14" => '¼',
+        "frac34" => '¾',
+        "trade" => '™',
+        "larr" => '←',
+        "rarr" => '→',
+        "uarr" => '↑',
+        "darr" => '↓',
+        "harr" => '↔',
+        "lArr" => '⇐',
+        "rArr" => '⇒',
+        "check" => '✓',
+        "hearts" => '♥',
+        "star" => '☆',
+        "minus" => '−',
+        "le" => '≤',
+        "ge" => '≥',
+        "ne" => '≠',
+        "infin" => '∞',
+        "shy" => '\u{ad}',
+        "zwj" => '\u{200d}',
+        "zwnj" => '\u{200c}',
+        "thinsp" => '\u{2009}',
+        "ensp" => '\u{2002}',
+        "emsp" => '\u{2003}',
         _ => {
             if let Some(h) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
                 return u32::from_str_radix(h, 16).ok().and_then(char::from_u32);
@@ -729,7 +761,11 @@ fn main() -> i32 {
         c.hline(0, sy, w, t.border);
         let status = match br.hover_link {
             Some(l) => lay.links[l].clone(),
-            None => format!("{} {}", lay.links.len(), tr("links")),
+            None => match lay.links.len() {
+                0 => tr("No links"),
+                1 => tr("1 link"),
+                n => format!("{} {}", n, tr("links")),
+            },
         };
         ui::text(&mut c, 12, sy + 6, &status, t.text2);
         win.invalidate_all();

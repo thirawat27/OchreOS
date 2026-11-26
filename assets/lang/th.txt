@@ -261,3 +261,5 @@ Calendar = ปฏิทิน
 All apps = แอปทั้งหมด
 Best matches = ผลลัพธ์ที่ตรงที่สุด
 Core = คอร์ที่รัน
+No links = ไม่มีลิงก์
+1 link = 1 ลิงก์

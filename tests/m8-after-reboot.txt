@@ -1,0 +1,13 @@
+# M8 part 2 (next boot): show the file from the Terminal
+screen 1280 800
+sleep 5000
+move 589 758
+click
+sleep 3000
+type cat /home/Documents/m8.txt
+key ret
+sleep 1500
+type ls /home/Documents
+key ret
+sleep 1500
+shot m8_reboot
