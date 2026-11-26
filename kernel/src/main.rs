@@ -15,6 +15,7 @@ mod boot;
 mod config;
 mod console;
 mod drivers;
+mod dtb;
 mod elf;
 mod fs;
 mod futex;

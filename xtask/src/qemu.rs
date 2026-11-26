@@ -88,7 +88,16 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
         }
         Arch::Aarch64 => {
             bin = "qemu-system-aarch64".to_string();
-            for s in ["-machine", "virt,gic-version=3", "-cpu", "cortex-a76"] {
+            // OCHRE_GIC=2 selects a GICv2 (like the Raspberry Pi 4's GIC-400),
+            // OCHRE_ACPI=off makes the firmware pass a device tree only, and
+            // OCHRE_CPU overrides the CPU model (e.g. cortex-a72 = RPi4).
+            let gic = std::env::var("OCHRE_GIC").unwrap_or_else(|_| "3".into());
+            let mut machine = format!("virt,gic-version={gic}");
+            if let Ok(acpi) = std::env::var("OCHRE_ACPI") {
+                machine.push_str(&format!(",acpi={acpi}"));
+            }
+            let cpu = std::env::var("OCHRE_CPU").unwrap_or_else(|_| "cortex-a76".into());
+            for s in ["-machine", machine.as_str(), "-cpu", cpu.as_str()] {
                 push(s);
             }
         }

@@ -2,7 +2,7 @@
 //! Raspberry Pi 4).
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use crate::mm::kvm;
 
@@ -14,7 +14,21 @@ static VERSION: AtomicU8 = AtomicU8::new(3);
 pub const SGI_RESCHED: u32 = 0;
 pub const SGI_TLB: u32 = 1;
 pub const SGI_HALT: u32 = 2;
-pub const TIMER_PPI: u32 = 27;
+/// EL1 virtual timer PPI (27 on QEMU virt and the Raspberry Pi 4; taken from
+/// GTDT or the DT timer node when present).
+static TIMER_IRQ: AtomicU32 = AtomicU32::new(27);
+/// GICv2: CPU interface mask (GICD_ITARGETSR bit) of each CPU, indexed by
+/// MPIDR Aff0. Read from the banked ITARGETSR0 on each CPU.
+static V2_TARGET: [AtomicU8; 8] = [const { AtomicU8::new(0) }; 8];
+
+pub fn set_timer_irq(id: u32) {
+    TIMER_IRQ.store(id, Ordering::Relaxed);
+}
+
+#[inline]
+pub fn timer_irq() -> u32 {
+    TIMER_IRQ.load(Ordering::Relaxed)
+}
 
 #[inline]
 fn d32(off: usize) -> *mut u32 {
@@ -83,7 +97,7 @@ pub fn init_cpu() {
             for i in 0..8 {
                 ((sgi + 0x400 + i * 4) as *mut u32).write_volatile(0xa0a0_a0a0);
             }
-            ((sgi + 0x100) as *mut u32).write_volatile((1 << SGI_RESCHED) | (1 << SGI_TLB) | (1 << SGI_HALT) | (1 << TIMER_PPI));
+            ((sgi + 0x100) as *mut u32).write_volatile((1 << SGI_RESCHED) | (1 << SGI_TLB) | (1 << SGI_HALT) | (1 << timer_irq()));
             // CPU interface (system registers)
             let mut sre: u64;
             asm!("mrs {}, S3_0_C12_C12_5", out(reg) sre);
@@ -95,7 +109,15 @@ pub fn init_cpu() {
             asm!("msr S3_0_C12_C12_7, {}", "isb", in(reg) 1u64); // IGRPEN1
         } else {
             // Banked SGI/PPI enables in the distributor.
-            d32(0x100).write_volatile((1 << SGI_RESCHED) | (1 << SGI_TLB) | (1 << SGI_HALT) | (1 << TIMER_PPI));
+            d32(0x100).write_volatile((1 << SGI_RESCHED) | (1 << SGI_TLB) | (1 << SGI_HALT) | (1 << timer_irq()));
+            // ITARGETSR0..7 are banked and read back this CPU's interface bit.
+            let mpidr: u64;
+            asm!("mrs {}, mpidr_el1", out(reg) mpidr);
+            let w = d32(0x800).read_volatile();
+            let mask = (w | w >> 8 | w >> 16 | w >> 24) as u8;
+            if mask != 0 {
+                V2_TARGET[(mpidr & 7) as usize].store(mask, Ordering::Relaxed);
+            }
             for i in 0..8 {
                 d32(0x400 + i * 4).write_volatile(0xa0a0_a0a0);
             }
@@ -148,7 +170,9 @@ pub fn enable_spi(id: u32, level: bool) {
             route.write_volatile(mpidr & 0xff_00ff_ffff);
         } else {
             let t = (GICD.load(Ordering::Relaxed) + 0x800 + id as usize) as *mut u8;
-            t.write_volatile(1);
+            let cpu0 = crate::percpu::get(0).hw_id.load(Ordering::Relaxed);
+            let m = V2_TARGET[(cpu0 & 7) as usize].load(Ordering::Relaxed);
+            t.write_volatile(if m != 0 { m } else { 1 });
         }
         d32(0x100 + (id as usize / 32) * 4).write_volatile(1 << (id % 32));
     }
@@ -171,7 +195,11 @@ pub fn send_sgi(id: u32, mpidr: Option<u64>) {
             asm!("msr S3_0_C12_C11_5, {}", "isb", in(reg) v);
         } else {
             let v = match mpidr {
-                Some(m) => (1u32 << (16 + (m & 7))) | id,
+                Some(m) => {
+                    let t = V2_TARGET[(m & 7) as usize].load(Ordering::Relaxed);
+                    let t = if t != 0 { t as u32 } else { 1 << (m & 7) };
+                    (t << 16) | id
+                }
                 None => (1 << 24) | id,
             };
             d32(0xf00).write_volatile(v);

@@ -199,19 +199,24 @@ fn intx_irq(d: &PciDevice) -> Option<u32> {
 static INTX_BASE: AtomicUsize = AtomicUsize::new(32 + 3);
 
 pub fn init() {
-    let Some(info) = crate::acpi::info() else {
-        klog!("pci: no ACPI MCFG, using QEMU virt defaults");
-        #[cfg(target_arch = "aarch64")]
-        add_ecam(0x40_1000_0000, 0, 0, 255);
-        scan();
-        return;
-    };
-    for &(base, seg, s, e) in &info.ecam {
-        add_ecam(base as usize, seg, s, e);
+    // AArch64: the platform layer merges ACPI MCFG, DT `pci-host-ecam-generic`
+    // and the QEMU virt default, and leaves the list empty on boards whose
+    // PCIe is not ECAM-compatible (Raspberry Pi 4).
+    #[cfg(target_arch = "aarch64")]
+    if let Some(p) = crate::arch::platform::get() {
+        for &(base, s, e) in &p.ecam {
+            add_ecam(base as usize, 0, s, e);
+        }
     }
-    if info.ecam.is_empty() {
-        #[cfg(target_arch = "aarch64")]
-        add_ecam(0x40_1000_0000, 0, 0, 255);
+    #[cfg(not(target_arch = "aarch64"))]
+    if let Some(info) = crate::acpi::info() {
+        for &(base, seg, s, e) in &info.ecam {
+            add_ecam(base as usize, seg, s, e);
+        }
+    }
+    if ECAMS.lock().is_empty() {
+        klog!("pci: no ECAM window, skipping PCI enumeration");
+        return;
     }
     scan();
 }

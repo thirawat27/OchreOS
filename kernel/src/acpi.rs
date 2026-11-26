@@ -75,6 +75,12 @@ pub struct Info {
     pub uart_irq: u32,
     // \_S5
     pub s5: Option<(u8, u8)>,
+    // GTDT (arm): INTID of the EL1 virtual timer
+    pub virt_timer_gsiv: u32,
+    // OEM ID / OEM table ID of the XSDT/RSDT ("BOCHS "/"BXPC    " on QEMU,
+    // "RPIFDN"/"RPI4    " on the Raspberry Pi 4 UEFI firmware)
+    pub oem_id: [u8; 6],
+    pub oem_table_id: [u8; 8],
 }
 
 static INFO: Once<Info> = Once::new();
@@ -90,8 +96,12 @@ fn map_table(pa: usize) -> &'static [u8] {
     unsafe { core::slice::from_raw_parts(va as *const u8, len.max(36)) }
 }
 
-/// Parse the tables starting at the RSDP (physical address).
+/// Parse the tables starting at the RSDP (physical address). Idempotent: on
+/// AArch64 the tables are parsed early to find the console UART.
 pub fn init(rsdp_pa: usize) {
+    if INFO.is_init() {
+        return;
+    }
     let mut info = Info::default();
     let r = unsafe { core::slice::from_raw_parts(kvm::map_normal(rsdp_pa, 36) as *const u8, 36) };
     if &r[0..8] != b"RSD PTR " {
@@ -101,6 +111,8 @@ pub fn init(rsdp_pa: usize) {
     let rev = r[15];
     let (root, entry_size) = if rev >= 2 && rd64(r, 24) != 0 { (rd64(r, 24) as usize, 8) } else { (rd32(r, 16) as usize, 4) };
     let sdt = map_table(root);
+    info.oem_id.copy_from_slice(&sdt[10..16]);
+    info.oem_table_id.copy_from_slice(&sdt[16..24]);
     let n = (sdt.len() - 36) / entry_size;
     for i in 0..n {
         let pa = if entry_size == 8 { rd64(sdt, 36 + i * 8) as usize } else { rd32(sdt, 36 + i * 4) as usize };
@@ -122,6 +134,7 @@ pub fn init(rsdp_pa: usize) {
             }
             b"FACP" => parse_fadt(&mut info, t),
             b"HPET" => info.hpet_base = rd64(t, 44),
+            b"GTDT" if t.len() >= 72 => info.virt_timer_gsiv = rd32(t, 64),
             b"SPCR" => {
                 info.uart_type = t[36];
                 info.uart = Some(rd_gas(t, 40));
@@ -135,7 +148,8 @@ pub fn init(rsdp_pa: usize) {
         info.s5 = find_s5(d);
     }
     let sigs: Vec<&str> = info.tables.iter().map(|(s, _)| core::str::from_utf8(s).unwrap_or("?")).collect();
-    klog!("acpi: rev {} tables {:?}", rev, sigs);
+    let oem = core::str::from_utf8(&info.oem_id).unwrap_or("?");
+    klog!("acpi: rev {} oem '{}' tables {:?}", rev, oem.trim_end(), sigs);
     INFO.set(info);
 }
 
