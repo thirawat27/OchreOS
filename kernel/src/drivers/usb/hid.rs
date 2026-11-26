@@ -219,12 +219,13 @@ impl Hid {
                 if r.len() < 3 {
                     return;
                 }
-                self.set_buttons(r[0] as u32 & 7);
+                // Move first so a click lands where the pointer went.
                 let (dx, dy) = (r[1] as i8 as i32, r[2] as i8 as i32);
                 let wheel = r.get(3).map_or(0, |&w| w as i8 as i32);
                 if dx != 0 || dy != 0 || wheel != 0 {
                     crate::input::mouse_rel(dx, dy, wheel);
                 }
+                self.set_buttons(r[0] as u32 & 7);
             }
             Kind::Pointer(l) => self.pointer(l, r),
         }
@@ -290,8 +291,8 @@ impl Hid {
                 };
             }
         }
-        self.set_buttons(b);
         let (Some(x), Some(y)) = (l.x.extract(data), l.y.extract(data)) else {
+            self.set_buttons(b);
             return;
         };
         let wheel = l.wheel.and_then(|w| w.extract(data)).unwrap_or(0);
@@ -306,6 +307,8 @@ impl Hid {
             };
             crate::input::mouse_abs(scale(x, &l.x), scale(y, &l.y), wheel);
         }
+        // Move first so a click lands where the pointer went.
+        self.set_buttons(b);
     }
 }
 

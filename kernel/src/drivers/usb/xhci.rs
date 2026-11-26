@@ -389,8 +389,10 @@ impl Device {
 
     /// Control transfer with an IN data stage. Returns the bytes received.
     pub fn control_in(&self, rt: u8, req: u8, value: u16, index: u16, buf: &mut [u8]) -> Result<usize, UsbError> {
+        let ep0 = self.ep(1).ok_or(UsbError::Gone)?;
+        let _g = ep0.lock.lock();
         let len = buf.len().min(CTRL_BUF);
-        let n = self.control(rt, req, value, index, len, true)?;
+        let n = self.control_locked(&ep0, rt, req, value, index, len, true)?.min(len);
         buf[..n].copy_from_slice(&self.ctrl_buf.as_slice()[..n]);
         Ok(n)
     }
@@ -402,12 +404,6 @@ impl Device {
         let len = data.len().min(CTRL_BUF);
         self.ctrl_buf.as_mut_slice()[..len].copy_from_slice(&data[..len]);
         self.control_locked(&ep0, rt, req, value, index, len, false).map(|_| ())
-    }
-
-    fn control(&self, rt: u8, req: u8, value: u16, index: u16, len: usize, dir_in: bool) -> Result<usize, UsbError> {
-        let ep0 = self.ep(1).ok_or(UsbError::Gone)?;
-        let _g = ep0.lock.lock();
-        self.control_locked(&ep0, rt, req, value, index, len, dir_in)
     }
 
     fn control_locked(
@@ -635,6 +631,16 @@ fn bios_handoff(name: &str, base: Mmio, hcc1: u32) {
     }
 }
 
+/// Intel 7/8/9-series chipsets power up with their ports routed to the EHCI
+/// controllers; switch the SuperSpeed terminations and USB2 ports to xHCI.
+fn intel_route_ports(pci: &PciDevice) {
+    if pci.vendor != 0x8086 || ![0x1e31, 0x8c31, 0x8cb1, 0x9c31, 0x9cb1].contains(&pci.device) {
+        return;
+    }
+    pci.write32(0xd8, pci.read32(0xdc)); // USB3_PSSEN <- USB3PRM
+    pci.write32(0xd0, pci.read32(0xd4)); // XUSB2PR <- XUSB2PRM
+}
+
 /// Major USB revision per port from the Supported Protocol capabilities.
 fn port_protocols(base: Mmio, hcc1: u32, ports: usize) -> Vec<u8> {
     let mut v = alloc::vec![0u8; ports];
@@ -668,6 +674,7 @@ impl Xhci {
     fn start(pci: PciDevice, idx: usize) -> Option<&'static Xhci> {
         let name = alloc::format!("xhci{}", idx);
         pci.enable(false);
+        intel_route_ports(&pci);
         let Some(base) = pci.map_bar(0) else {
             klog!("{}: no memory BAR", name);
             return None;
