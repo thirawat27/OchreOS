@@ -237,8 +237,10 @@ pub mod mmap {
 
 /// Memory layout constants of a user address space.
 pub mod layout {
-    /// Lowest address an ELF may be linked at.
-    pub const USER_MIN: usize = 0x0000_0000_0040_0000;
+    /// Lowest user address (like Linux's default `mmap_min_addr`, so that
+    /// Linux binaries linked at 0x200000 by lld load; Ochre apps are linked
+    /// at 0x400000). Everything below stays unmapped to catch NULL pointers.
+    pub const USER_MIN: usize = 0x0000_0000_0001_0000;
     /// Start of the region used by `mmap` and window buffers.
     pub const MMAP_BASE: usize = 0x0000_1000_0000_0000;
     /// Top of the main thread's stack (exclusive).

@@ -32,7 +32,28 @@ struct Term {
     sel: Option<((usize, usize), (usize, usize))>, // (line, byte) start/end of mouse selection
     selecting: bool,
     ping: Option<PingJob>,
+    job: Option<Job>,
 }
+
+/// A Linux program running in the foreground: its output is shown as it
+/// arrives and typed lines go to its standard input.
+struct Job {
+    pid: u32,
+    name: String,
+    /// Write end of the program's stdin pipe (None after Ctrl+D).
+    stdin: Option<usize>,
+    /// Read end of the pipe carrying its stdout and stderr.
+    out: usize,
+    /// Output after the last newline (shown on the input row, e.g. a prompt).
+    pending: String,
+    /// Partial UTF-8 sequence at the end of the last read.
+    partial: Vec<u8>,
+    /// Inside an ANSI escape sequence that is being skipped.
+    esc: u8,
+}
+
+/// Timer that polls a running job's output.
+const JOB_TIMER: u32 = 2;
 
 struct PingJob {
     ip: [u8; 4],
@@ -73,7 +94,10 @@ impl Term {
         self.print(s, 2);
     }
     fn prompt(&self) -> String {
-        alloc::format!("ochre:{}$ ", self.cwd)
+        match &self.job {
+            Some(j) => j.pending.clone(),
+            None => alloc::format!("ochre:{}$ ", self.cwd),
+        }
     }
     fn abs(&self, p: &str) -> String {
         if p.starts_with('/') {
@@ -113,12 +137,17 @@ fn main() -> i32 {
         sel: None,
         selecting: false,
         ping: None,
+        job: None,
     };
     let info = rt::sysinfo();
     t.print(&alloc::format!("Ochre OS 0.1 — {} · {} CPUs · {} MB RAM", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20), 1);
     t.print("Type 'help' for a list of commands.", 3);
     t.out("");
     let r = ui::App::run(&mut win, |win, e| {
+        // Polling a quiet job must not redraw the window every tick.
+        if e.kind == ev::TIMER && e.code == JOB_TIMER && !pump(&mut t) {
+            return true;
+        }
         handle(win, &mut t, e);
         draw(win, &mut t);
         true
@@ -185,6 +214,9 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
                     rt::win::clip_set(&s);
                 }
                 t.sel = None;
+                return;
+            }
+            if t.job.is_some() && job_key(t, e) {
                 return;
             }
             if ctrl && e.code == key::letter(b'c') {
@@ -290,6 +322,7 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
             }
         }
         ev::TIMER if e.code == 1 => ping_tick(t),
+        ev::CHILD_EXIT if t.job.as_ref().is_some_and(|j| j.pid == e.code) => job_exited(t, e.x),
         _ => {}
     }
 }
@@ -359,6 +392,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("ps", "list processes"),
                 ("kill <pid>", "stop a process"),
                 ("run <app> [args]", "start an app (e.g. run notepad)"),
+                ("<program> [args]", "Linux programs run here (/home/linux)"),
+                ("  Ctrl+C / Ctrl+D", "stop the program / end its input"),
                 ("open <file>", "open a file with its app"),
                 ("mem, df, uptime, uname", "system information"),
                 ("dmesg", "kernel log"),
@@ -532,9 +567,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 (path, args[2..].iter().map(|s| s.to_string()).collect())
             };
             let av: Vec<&str> = aargs.iter().map(|s| s.as_str()).collect();
-            match rt::proc::spawn(&app, &av) {
-                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", app, pid), 5),
-                Err(e) => t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e))),
+            if let Err(e) = launch(t, &app, &av) {
+                t.err(&alloc::format!("{}: {}: {}", cmd, app, errstr(e)));
             }
         }
         "mem" => {
@@ -688,12 +722,172 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         _ => {
             // Try to run it as a program.
             let av: Vec<&str> = args[1..].to_vec();
-            match rt::proc::spawn(cmd, &av) {
-                Ok(pid) => t.print(&alloc::format!("started {} (pid {})", cmd, pid), 5),
-                Err(_) => t.err(&alloc::format!("{}: command not found (try 'help')", cmd)),
+            let path = if cmd.contains('/') { t.abs(cmd) } else { cmd.to_string() };
+            match launch(t, &path, &av) {
+                Ok(()) => {}
+                Err(e) if e == -abi::err::ENOENT => t.err(&alloc::format!("{}: command not found (try 'help')", cmd)),
+                Err(e) => t.err(&alloc::format!("{}: {}", cmd, errstr(e))),
             }
         }
     }
+}
+
+/// Start a program. Linux programs run as a foreground job with their
+/// stdio connected to this terminal; native apps just start.
+fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
+    use abi::pipe::*;
+    if t.job.is_some() {
+        return Err(-abi::err::EBUSY);
+    }
+    let (in_r, in_w) = rt::proc::pipe(NONBLOCK_WRITE | TTY)?;
+    let (out_r, out_w) = match rt::proc::pipe(NONBLOCK_READ | TTY) {
+        Ok(p) => p,
+        Err(e) => {
+            rt::fs::close_fd(in_r);
+            rt::fs::close_fd(in_w);
+            return Err(e);
+        }
+    };
+    let r = rt::proc::spawn_ex(path, args, &t.cwd, [in_r as i32, out_w as i32, out_w as i32], 0);
+    // The child holds its own references to its ends.
+    rt::fs::close_fd(in_r);
+    rt::fs::close_fd(out_w);
+    match r {
+        Ok(s) if s.linux => {
+            let name = String::from(path.rsplit('/').next().unwrap_or(path));
+            t.job = Some(Job { pid: s.pid, name, stdin: Some(in_w), out: out_r, pending: String::new(), partial: Vec::new(), esc: 0 });
+            rt::win::timer_set(JOB_TIMER, 30);
+            Ok(())
+        }
+        Ok(s) => {
+            rt::fs::close_fd(in_w);
+            rt::fs::close_fd(out_r);
+            t.print(&alloc::format!("started {} (pid {})", path, s.pid), 5);
+            Ok(())
+        }
+        Err(e) => {
+            rt::fs::close_fd(in_w);
+            rt::fs::close_fd(out_r);
+            Err(e)
+        }
+    }
+}
+
+/// Keys while a job runs. Returns true if the key was consumed.
+fn job_key(t: &mut Term, e: &Event) -> bool {
+    let ctrl = e.mods & mods::CTRL != 0;
+    let Some(j) = t.job.as_mut() else { return false };
+    if ctrl && e.code == key::letter(b'c') {
+        let _ = rt::proc::kill(j.pid);
+        let line = alloc::format!("{}{}^C", j.pending, t.input.text);
+        j.pending.clear();
+        t.print(&line, 3);
+        t.input.set("");
+        return true;
+    }
+    if ctrl && e.code == key::letter(b'd') {
+        // End of input: close our end of the stdin pipe.
+        if let Some(fd) = j.stdin.take() {
+            rt::fs::close_fd(fd);
+        }
+        return true;
+    }
+    if e.code == key::ENTER || e.code == key::KP_ENTER {
+        let text = core::mem::take(&mut t.input.text);
+        t.input.cursor = 0;
+        let line = alloc::format!("{}{}", j.pending, text);
+        j.pending.clear();
+        let mut data = text.into_bytes();
+        data.push(b'\n');
+        let sent = match j.stdin {
+            Some(fd) => rt::fs::write_fd(fd, &data).map(|n| n == data.len()).unwrap_or(false),
+            None => false,
+        };
+        t.print(&line, 1);
+        if !sent {
+            t.err("(input not delivered: the program's input is closed or full)");
+        }
+        return true;
+    }
+    false
+}
+
+/// Show what the running job wrote since the last call. Returns false
+/// when there was nothing to read.
+fn pump(t: &mut Term) -> bool {
+    let mut buf = [0u8; 4096];
+    let mut got = false;
+    // A bounded amount per tick keeps the window responsive.
+    for _ in 0..16 {
+        let Some(j) = t.job.as_mut() else { return got };
+        let n = match rt::fs::read_fd(j.out, &mut buf) {
+            Ok(n) if n > 0 => n,
+            _ => return got, // nothing now (EAGAIN) or end of output
+        };
+        got = true;
+        let mut bytes = core::mem::take(&mut j.partial);
+        bytes.extend_from_slice(&buf[..n]);
+        // Keep an incomplete UTF-8 sequence for the next read.
+        let valid = match core::str::from_utf8(&bytes) {
+            Ok(_) => bytes.len(),
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => bytes.len(),
+        };
+        j.partial = bytes.split_off(valid);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let mut done: Vec<String> = Vec::new();
+        for c in text.chars() {
+            // Skip ANSI escape sequences (colours, cursor movement).
+            match (j.esc, c) {
+                (0, '\x1b') => j.esc = 1,
+                (1, '[') => j.esc = 2,
+                (1, _) => j.esc = 0,
+                (2, c) if ('\x40'..='\x7e').contains(&c) => j.esc = 0,
+                (2, _) => {}
+                (_, '\n') => done.push(core::mem::take(&mut j.pending)),
+                (_, '\r') => {}
+                (_, '\x08') => {
+                    j.pending.pop();
+                }
+                (_, c) if c >= ' ' || c == '\t' => j.pending.push(c),
+                _ => {}
+            }
+        }
+        for l in done {
+            t.print(&l, 0);
+        }
+    }
+    got
+}
+
+/// The job's process ended: show the rest of its output and the status.
+fn job_exited(t: &mut Term, code: i32) {
+    rt::win::timer_set(JOB_TIMER, 0);
+    // All writers are gone now, so this reads up to end of file.
+    for _ in 0..64 {
+        if !pump(t) {
+            break;
+        }
+    }
+    let Some(j) = t.job.take() else { return };
+    if !j.pending.is_empty() {
+        t.print(&j.pending, 0);
+    }
+    if let Some(fd) = j.stdin {
+        rt::fs::close_fd(fd);
+    }
+    rt::fs::close_fd(j.out);
+    match code {
+        0 => {}
+        c if c <= -100 => t.err(&alloc::format!("{}: crashed ({})", j.name, crash_name(-(c + 100)))),
+        -9 => t.print(&alloc::format!("{}: killed", j.name), 3),
+        c if c > 128 && c < 128 + 65 => t.err(&alloc::format!("{}: terminated by signal {}", j.name, c - 128)),
+        c => t.err(&alloc::format!("{}: exit status {}", j.name, c)),
+    }
+}
+
+fn crash_name(kind: i32) -> &'static str {
+    abi::fault::name(kind)
 }
 
 fn save_setting(k: &str, v: i64) {
