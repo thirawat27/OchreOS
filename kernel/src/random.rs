@@ -3,7 +3,7 @@
 //! Seeded at boot from the CPU's hardware generator when present (RDSEED /
 //! RDRAND on x86, RNDR on ARMv8.5) plus timer jitter, and continuously
 //! stirred with interrupt timestamps. Used by `GETRANDOM` (TLS keys,
-//! Linux `getrandom`, ...).
+//! ...).
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,7 +35,22 @@ fn qr(s: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
 /// One ChaCha20 block (RFC 8439 layout with a 64-bit counter).
 pub fn chacha20_block(key: &[u32; 8], counter: u64, nonce: [u32; 2]) -> [u8; 64] {
     let mut s: [u32; 16] = [
-        0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574, key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], counter as u32, (counter >> 32) as u32, nonce[0], nonce[1],
+        0x6170_7865,
+        0x3320_646e,
+        0x7962_2d32,
+        0x6b20_6574,
+        key[0],
+        key[1],
+        key[2],
+        key[3],
+        key[4],
+        key[5],
+        key[6],
+        key[7],
+        counter as u32,
+        (counter >> 32) as u32,
+        nonce[0],
+        nonce[1],
     ];
     let init = s;
     for _ in 0..10 {

@@ -226,11 +226,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             pos = node.ents.partition_point(|x| x.lblk < e.lblk);
             if pos > 0 {
                 let p = &mut node.ents[pos - 1];
-                if !p.unwritten()
-                    && p.lblk as u64 + p.len() as u64 == e.lblk as u64
-                    && p.pblk + p.len() as u64 == e.pblk
-                    && p.len() + e.len() <= MAX_INIT_LEN
-                {
+                if !p.unwritten() && p.lblk as u64 + p.len() as u64 == e.lblk as u64 && p.pblk + p.len() as u64 == e.pblk && p.len() + e.len() <= MAX_INIT_LEN {
                     p.raw_len = (p.len() + e.len()) as u16;
                     self.store_node(ind, loc, &node)?;
                     return Ok(InsRes { first: node.ents[0].lblk, split: None });
@@ -238,11 +234,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             }
             if pos < node.ents.len() {
                 let q = &mut node.ents[pos];
-                if !q.unwritten()
-                    && e.lblk as u64 + e.len() as u64 == q.lblk as u64
-                    && e.pblk + e.len() as u64 == q.pblk
-                    && q.len() + e.len() <= MAX_INIT_LEN
-                {
+                if !q.unwritten() && e.lblk as u64 + e.len() as u64 == q.lblk as u64 && e.pblk + e.len() as u64 == q.pblk && q.len() + e.len() <= MAX_INIT_LEN {
                     q.raw_len = (q.len() + e.len()) as u16;
                     q.lblk = e.lblk;
                     q.pblk = e.pblk;

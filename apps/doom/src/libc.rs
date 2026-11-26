@@ -82,7 +82,7 @@ pub unsafe extern "C" fn realloc(p: *mut u8, n: usize) -> *mut u8 {
 pub static mut DATA_DIR: &str = "/home/.doom";
 
 unsafe fn c_path(p: *const c_char, len: usize) -> String {
-    let bytes = unsafe { core::slice::from_raw_parts(p as *const u8, len) };
+    let bytes = unsafe { core::slice::from_raw_parts(p.cast::<u8>(), len) };
     let s = String::from_utf8_lossy(bytes).into_owned();
     if s.starts_with('/') {
         return s;

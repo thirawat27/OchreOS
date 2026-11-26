@@ -178,15 +178,15 @@ fn main() -> i32 {
             v.zoom = 0.0;
             v.pan = (0, 0);
         }
-        if rot.event(e) {
-            if let Some(p) = &v.pic {
-                v.pic = Some(rotate(p));
-            }
+        if rot.event(e)
+            && let Some(p) = &v.pic
+        {
+            v.pic = Some(rotate(p));
         }
-        if open.event(e) {
-            if let Some(p) = dialog::open_file(&tr("Open"), &v.path, &["png", "bmp"]) {
-                v.open(&p);
-            }
+        if open.event(e)
+            && let Some(p) = dialog::open_file(&tr("Open"), &v.path, &["png", "bmp"])
+        {
+            v.open(&p);
         }
         let on_bar = bar.contains(e.x, e.y);
         match e.kind {
@@ -223,7 +223,12 @@ fn main() -> i32 {
             }
             ev::MOUSE_DOWN if !on_bar => {
                 if win.is_double_click(e) {
-                    if v.zoom == 0.0 { v.set_zoom(1.0, area) } else { v.zoom = 0.0; v.pan = (0, 0) }
+                    if v.zoom == 0.0 {
+                        v.set_zoom(1.0, area)
+                    } else {
+                        v.zoom = 0.0;
+                        v.pan = (0, 0)
+                    }
                 } else {
                     v.drag = Some((e.x, e.y, v.pan.0, v.pan.1));
                 }

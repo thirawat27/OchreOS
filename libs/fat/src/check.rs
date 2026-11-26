@@ -71,15 +71,9 @@ pub struct CheckOptions {
 
 impl CheckOptions {
     /// Only check, never write.
-    pub const CHECK: CheckOptions = CheckOptions {
-        repair: false,
-        lost: LostAction::Save,
-    };
+    pub const CHECK: CheckOptions = CheckOptions { repair: false, lost: LostAction::Save };
     /// Check and repair, saving lost data as `.CHK` files.
-    pub const REPAIR: CheckOptions = CheckOptions {
-        repair: true,
-        lost: LostAction::Save,
-    };
+    pub const REPAIR: CheckOptions = CheckOptions { repair: true, lost: LostAction::Save };
 }
 
 /// The kind of a problem found by the checker.
@@ -226,13 +220,7 @@ impl Report {
         );
         for i in &self.issues {
             let clean = |t: &str| t.replace(['\t', '\n'], " ");
-            s.push_str(&format!(
-                "issue\t{}\t{}\t{}\t{}\n",
-                i.kind.id(),
-                i.fixed as u8,
-                clean(&i.path),
-                clean(&i.detail)
-            ));
+            s.push_str(&format!("issue\t{}\t{}\t{}\t{}\n", i.kind.id(), i.fixed as u8, clean(&i.path), clean(&i.detail)));
         }
         s
     }
@@ -304,21 +292,11 @@ struct Ck {
 impl Ck {
     fn issue(&mut self, kind: IssueKind, path: &str, detail: String) {
         let fixed = self.opts.repair;
-        self.report.issues.push(Issue {
-            kind,
-            path: path.to_string(),
-            detail,
-            fixed,
-        });
+        self.report.issues.push(Issue { kind, path: path.to_string(), detail, fixed });
     }
 
     fn issue_unfixed(&mut self, kind: IssueKind, path: &str, detail: String) {
-        self.report.issues.push(Issue {
-            kind,
-            path: path.to_string(),
-            detail,
-            fixed: false,
-        });
+        self.report.issues.push(Issue { kind, path: path.to_string(), detail, fixed: false });
     }
 }
 
@@ -331,11 +309,7 @@ struct Walk {
 }
 
 fn join(dir: &str, name: &str) -> String {
-    if dir == "/" {
-        format!("/{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
+    if dir == "/" { format!("/{name}") } else { format!("{dir}/{name}") }
 }
 
 /// Characters never allowed in a short name (dosfstools' list).
@@ -348,9 +322,7 @@ fn bad_short_name(n: &[u8; 11]) -> bool {
     if n[0] == b' ' {
         return true;
     }
-    n.iter()
-        .enumerate()
-        .any(|(i, &b)| !(i == 0 && b == 0x05) && bad_short_char(b))
+    n.iter().enumerate().any(|(i, &b)| !(i == 0 && b == 0x05) && bad_short_char(b))
 }
 
 /// Replace invalid characters of a short name and make it unique among
@@ -368,10 +340,7 @@ fn fix_short_name(n: &[u8; 11], taken: &BTreeSet<[u8; 11]>) -> [u8; 11] {
     if !taken.contains(&out) {
         return out;
     }
-    let base_len = out[..8]
-        .iter()
-        .rposition(|&b| b != b' ')
-        .map_or(0, |p| p + 1);
+    let base_len = out[..8].iter().rposition(|&b| b != b' ').map_or(0, |p| p + 1);
     for k in 1..1_000_000u32 {
         let tail = format!("~{k}");
         let keep = base_len.min(8 - tail.len());
@@ -405,12 +374,7 @@ impl<D: BlockDev> FatFs<D> {
         let n = self.geo.max_cluster + 1;
         let mut ck = Ck {
             opts: *opts,
-            report: Report {
-                repair: opts.repair,
-                total_clusters: self.geo.cluster_count,
-                cluster_size: self.geo.cluster_bytes,
-                ..Report::default()
-            },
+            report: Report { repair: opts.repair, total_clusters: self.geo.cluster_count, cluster_size: self.geo.cluster_bytes, ..Report::default() },
             used: Bits::new(n),
             cur: Bits::new(n),
             fat_changed: false,
@@ -520,11 +484,7 @@ impl<D: BlockDev> FatFs<D> {
     fn ck_boot_sector(&mut self, ck: &mut Ck) -> Result<(), Error> {
         let mut bs = self.read_raw(0)?;
         if bs[510] != 0x55 || bs[511] != 0xAA {
-            ck.issue(
-                IssueKind::BootSector,
-                "/",
-                "boot sector signature 0x55AA is missing".into(),
-            );
+            ck.issue(IssueKind::BootSector, "/", "boot sector signature 0x55AA is missing".into());
             if ck.opts.repair {
                 bs[510] = 0x55;
                 bs[511] = 0xAA;
@@ -544,11 +504,7 @@ impl<D: BlockDev> FatFs<D> {
         let differs = (0..SS).any(|i| i != so && bs[i] != bk[i]);
         if differs {
             let n = (0..SS).filter(|&i| i != so && bs[i] != bk[i]).count();
-            ck.issue(
-                IssueKind::BackupBootSector,
-                "/",
-                format!("backup boot sector differs from the primary in {n} bytes; rewritten from the primary"),
-            );
+            ck.issue(IssueKind::BackupBootSector, "/", format!("backup boot sector differs from the primary in {n} bytes; rewritten from the primary"));
             if ck.opts.repair {
                 let mut nb = bs;
                 nb[so] = bk[so];
@@ -584,16 +540,10 @@ impl<D: BlockDev> FatFs<D> {
             return Ok(());
         }
         let mut fi = self.read_raw(lba)?;
-        let sig_ok = rd32(&fi, 0) == 0x4161_5252
-            && rd32(&fi, 0x1E4) == 0x6141_7272
-            && rd32(&fi, 0x1FC) == 0xAA55_0000;
+        let sig_ok = rd32(&fi, 0) == 0x4161_5252 && rd32(&fi, 0x1E4) == 0x6141_7272 && rd32(&fi, 0x1FC) == 0xAA55_0000;
         let mut write = false;
         if !sig_ok {
-            ck.issue(
-                IssueKind::FsInfo,
-                "/",
-                "FSInfo sector signatures are invalid; rebuilt".into(),
-            );
+            ck.issue(IssueKind::FsInfo, "/", "FSInfo sector signatures are invalid; rebuilt".into());
             fi = [0u8; SS];
             wr32(&mut fi, 0, 0x4161_5252);
             wr32(&mut fi, 0x1E4, 0x6141_7272);
@@ -608,21 +558,13 @@ impl<D: BlockDev> FatFs<D> {
                 wr32(&mut fi, 0x1E8, free);
                 write = true;
             } else if stored != 0xFFFF_FFFF && stored != free {
-                ck.issue(
-                    IssueKind::FreeCount,
-                    "/",
-                    format!("free cluster count is {stored}, actually {free}"),
-                );
+                ck.issue(IssueKind::FreeCount, "/", format!("free cluster count is {stored}, actually {free}"));
                 wr32(&mut fi, 0x1E8, free);
                 write = true;
             }
             let hint = rd32(&fi, 0x1EC);
             if hint != 0xFFFF_FFFF && (hint < 2 || hint > self.geo.max_cluster) {
-                ck.issue(
-                    IssueKind::FsInfo,
-                    "/",
-                    format!("next free cluster hint {hint} is out of range"),
-                );
+                ck.issue(IssueKind::FsInfo, "/", format!("next free cluster hint {hint} is out of range"));
                 wr32(&mut fi, 0x1EC, 0xFFFF_FFFF);
                 write = true;
             }
@@ -648,11 +590,7 @@ impl<D: BlockDev> FatFs<D> {
             if c < 2 || c > max {
                 continue;
             }
-            let v = if width == 4 {
-                (rd32(e, 0) & 0x0FFF_FFFF) as u64
-            } else {
-                rd16(e, 0) as u64
-            };
+            let v = if width == 4 { (rd32(e, 0) & 0x0FFF_FFFF) as u64 } else { rd16(e, 0) as u64 };
             if v == 1 || (v > max && v < bad_mark) || v == c {
                 n += 1;
             }
@@ -689,9 +627,7 @@ impl<D: BlockDev> FatFs<D> {
         // copy (number of invalid entries in those sectors).
         let mut diff: Vec<u64> = Vec::new();
         let mut score = vec![0u32; copies as usize];
-        let mut bufs: Vec<Vec<u8>> = (0..copies)
-            .map(|_| vec![0u8; FAT_CMP_CHUNK as usize * SS])
-            .collect();
+        let mut bufs: Vec<Vec<u8>> = (0..copies).map(|_| vec![0u8; FAT_CMP_CHUNK as usize * SS]).collect();
         let mut off = 0;
         while off < len {
             let n = (len - off).min(FAT_CMP_CHUNK);
@@ -742,13 +678,7 @@ impl<D: BlockDev> FatFs<D> {
         ck.issue(
             IssueKind::FatCopies,
             "/",
-            format!(
-                "the {} FAT copies differ in {} sectors; copy {} was used (invalid entries per copy: {:?})",
-                copies,
-                diff.len(),
-                best + 1,
-                score
-            ),
+            format!("the {} FAT copies differ in {} sectors; copy {} was used (invalid entries per copy: {:?})", copies, diff.len(), best + 1, score),
         );
         if !ck.opts.repair {
             return Ok(());
@@ -780,11 +710,7 @@ impl<D: BlockDev> FatFs<D> {
         };
         let v = self.fat_get(0)?;
         if v != want {
-            ck.issue(
-                IssueKind::FatMedia,
-                "/",
-                format!("FAT entry 0 is {v:#x}, expected {want:#x}"),
-            );
+            ck.issue(IssueKind::FatMedia, "/", format!("FAT entry 0 is {v:#x}, expected {want:#x}"));
             if ck.opts.repair {
                 self.fat_write(0, want)?;
             }
@@ -819,13 +745,7 @@ impl<D: BlockDev> FatFs<D> {
     /// `expect` is the cluster count a file needs (`None` for directories).
     /// Bad links, loops and too-long chains are cut; a chain that runs into
     /// clusters owned by another file gets copies of the shared clusters.
-    fn ck_walk(
-        &mut self,
-        ck: &mut Ck,
-        first: u32,
-        expect: Option<u32>,
-        path: &str,
-    ) -> Result<Walk, Error> {
+    fn ck_walk(&mut self, ck: &mut Ck, first: u32, expect: Option<u32>, path: &str) -> Result<Walk, Error> {
         let mut list = Vec::new();
         let mut cross_unfixed = false;
         let mut c = first;
@@ -837,11 +757,7 @@ impl<D: BlockDev> FatFs<D> {
             let is_end = v >= self.eoc_min();
             if expect == Some(list.len() as u32) {
                 if !is_end {
-                    ck.issue(
-                        IssueKind::ChainTooLong,
-                        path,
-                        format!("cluster chain is longer than the file size needs ({} clusters); truncated", list.len()),
-                    );
+                    ck.issue(IssueKind::ChainTooLong, path, format!("cluster chain is longer than the file size needs ({} clusters); truncated", list.len()));
                     self.ck_cut(ck, c)?;
                 }
                 break;
@@ -850,29 +766,17 @@ impl<D: BlockDev> FatFs<D> {
                 break;
             }
             if v < 2 || v > self.geo.max_cluster {
-                ck.issue(
-                    IssueKind::BadLink,
-                    path,
-                    format!("cluster {c} links to invalid cluster {v:#x}; chain ends there"),
-                );
+                ck.issue(IssueKind::BadLink, path, format!("cluster {c} links to invalid cluster {v:#x}; chain ends there"));
                 self.ck_cut(ck, c)?;
                 break;
             }
             if !self.ck_startable(v)? {
-                ck.issue(
-                    IssueKind::BadLink,
-                    path,
-                    format!("cluster {c} links to cluster {v}, which is free or bad; chain ends there"),
-                );
+                ck.issue(IssueKind::BadLink, path, format!("cluster {c} links to cluster {v}, which is free or bad; chain ends there"));
                 self.ck_cut(ck, c)?;
                 break;
             }
             if ck.cur.get(v) {
-                ck.issue(
-                    IssueKind::ChainLoop,
-                    path,
-                    format!("cluster chain loops (cluster {c} links back to {v}); cut"),
-                );
+                ck.issue(IssueKind::ChainLoop, path, format!("cluster chain loops (cluster {c} links back to {v}); cut"));
                 self.ck_cut(ck, c)?;
                 break;
             }
@@ -889,10 +793,7 @@ impl<D: BlockDev> FatFs<D> {
         for &x in &list {
             ck.cur.clear(x);
         }
-        Ok(Walk {
-            clusters: list,
-            cross_unfixed,
-        })
+        Ok(Walk { clusters: list, cross_unfixed })
     }
 
     /// A chain (after `prev`, or from the directory entry if `prev` is
@@ -901,14 +802,7 @@ impl<D: BlockDev> FatFs<D> {
     /// after `prev`; the caller links a copied first cluster); directories
     /// (`need == None`) and files on a full volume are cut instead.
     /// Returns the copied clusters, if any.
-    fn ck_cross(
-        &mut self,
-        ck: &mut Ck,
-        path: &str,
-        prev: Option<u32>,
-        shared: u32,
-        need: Option<u32>,
-    ) -> Result<Option<Vec<u32>>, Error> {
+    fn ck_cross(&mut self, ck: &mut Ck, path: &str, prev: Option<u32>, shared: u32, need: Option<u32>) -> Result<Option<Vec<u32>>, Error> {
         // The shared part as the other owner sees it.
         let mut src = Vec::new();
         if let Some(need) = need {
@@ -949,11 +843,7 @@ impl<D: BlockDev> FatFs<D> {
                 v
             }
             Err(Error::NoSpace) => {
-                ck.issue(
-                    IssueKind::CrossLinked,
-                    path,
-                    format!("shares cluster {shared} with another file; no space to copy it, so the file was truncated"),
-                );
+                ck.issue(IssueKind::CrossLinked, path, format!("shares cluster {shared} with another file; no space to copy it, so the file was truncated"));
                 if let Some(p) = prev {
                     self.ck_cut(ck, p)?;
                 }
@@ -975,11 +865,7 @@ impl<D: BlockDev> FatFs<D> {
         if let Some(p) = prev {
             self.fat_set(p, copies[0])?;
         }
-        ck.issue(
-            IssueKind::CrossLinked,
-            path,
-            format!("shared {} clusters (from cluster {shared}) with another file; gave it its own copy", copies.len()),
-        );
+        ck.issue(IssueKind::CrossLinked, path, format!("shared {} clusters (from cluster {shared}) with another file; gave it its own copy", copies.len()));
         Ok(Some(copies))
     }
 
@@ -992,11 +878,7 @@ impl<D: BlockDev> FatFs<D> {
     }
 
     fn loc_entries(&self, loc: &DirLoc) -> u32 {
-        if loc.fixed {
-            self.geo.root_entries
-        } else {
-            (loc.clusters.len() as u32).saturating_mul(self.epc()).min(65536)
-        }
+        if loc.fixed { self.geo.root_entries } else { (loc.clusters.len() as u32).saturating_mul(self.epc()).min(65536) }
     }
 
     fn loc_lba(&self, loc: &DirLoc, idx: u32) -> (u64, usize) {
@@ -1043,11 +925,7 @@ impl<D: BlockDev> FatFs<D> {
             let rc = self.geo.root_cluster;
             if !self.ck_startable(rc)? {
                 // The root cluster is marked free/bad in the FAT: claim it.
-                ck.issue(
-                    IssueKind::BadLink,
-                    "/",
-                    format!("root directory cluster {rc} is not allocated in the FAT"),
-                );
+                ck.issue(IssueKind::BadLink, "/", format!("root directory cluster {rc} is not allocated in the FAT"));
                 if ck.opts.repair {
                     let eoc = self.eoc();
                     self.fat_set(rc, eoc)?;
@@ -1060,24 +938,11 @@ impl<D: BlockDev> FatFs<D> {
                 }
             }
             let w = self.ck_walk(ck, rc, None, "/")?;
-            DirLoc {
-                fixed: false,
-                key: rc,
-                clusters: w.clusters,
-            }
+            DirLoc { fixed: false, key: rc, clusters: w.clusters }
         } else {
-            DirLoc {
-                fixed: true,
-                key: 0,
-                clusters: Vec::new(),
-            }
+            DirLoc { fixed: true, key: 0, clusters: Vec::new() }
         };
-        let mut stack = vec![PendingDir {
-            loc: root,
-            path: "/".into(),
-            parent: 0,
-            depth: 0,
-        }];
+        let mut stack = vec![PendingDir { loc: root, path: "/".into(), parent: 0, depth: 0 }];
         while let Some(d) = stack.pop() {
             ck.report.dirs += 1;
             self.ck_dir(ck, d, &mut stack)?;
@@ -1088,11 +953,7 @@ impl<D: BlockDev> FatFs<D> {
     /// Finish a run of LFN entries that has no matching short entry.
     fn ck_orphans(&mut self, ck: &mut Ck, loc: &DirLoc, run: &mut Option<LfnRun>, path: &str) -> Result<(), Error> {
         if let Some(r) = run.take() {
-            ck.issue(
-                IssueKind::OrphanLfn,
-                path,
-                format!("{} long-name entries (from entry {}) belong to no file; removed", r.count, r.start),
-            );
+            ck.issue(IssueKind::OrphanLfn, path, format!("{} long-name entries (from entry {}) belong to no file; removed", r.count, r.start));
             self.loc_delete(ck, loc, r.start, r.start + r.count - 1)?;
         }
         Ok(())
@@ -1123,14 +984,7 @@ impl<D: BlockDev> FatFs<D> {
                 let valid_entry = e.0[12] == 0 && rd16(&e.0, 26) == 0;
                 if ord & 0x40 != 0 {
                     self.ck_orphans(ck, &loc, &mut run, &d.path)?;
-                    let mut r = LfnRun {
-                        start: idx,
-                        count: 1,
-                        expect: seq.wrapping_sub(1),
-                        total: seq,
-                        csum: e.0[13],
-                        units: [0; 20 * LFN_CHARS],
-                    };
+                    let mut r = LfnRun { start: idx, count: 1, expect: seq.wrapping_sub(1), total: seq, csum: e.0[13], units: [0; 20 * LFN_CHARS] };
                     if seq == 0 || seq > 20 || !valid_entry {
                         // Not a usable start: an orphan on its own.
                         r.expect = 0xFF;
@@ -1141,9 +995,7 @@ impl<D: BlockDev> FatFs<D> {
                     if run.as_ref().is_some_and(|r| r.expect == 0xFF) {
                         self.ck_orphans(ck, &loc, &mut run, &d.path)?;
                     }
-                } else if let Some(r) = run.as_mut().filter(|r| {
-                    r.expect != 0 && seq == r.expect && e.0[13] == r.csum && valid_entry
-                }) {
+                } else if let Some(r) = run.as_mut().filter(|r| r.expect != 0 && seq == r.expect && e.0[13] == r.csum && valid_entry) {
                     store_lfn(r, seq, &e);
                     r.count += 1;
                     r.expect -= 1;
@@ -1153,14 +1005,7 @@ impl<D: BlockDev> FatFs<D> {
                         Some(r) if r.start + r.count == idx => r.count += 1,
                         _ => {
                             self.ck_orphans(ck, &loc, &mut run, &d.path)?;
-                            run = Some(LfnRun {
-                                start: idx,
-                                count: 1,
-                                expect: 0xFF,
-                                total: 0,
-                                csum: 0,
-                                units: [0; 20 * LFN_CHARS],
-                            });
+                            run = Some(LfnRun { start: idx, count: 1, expect: 0xFF, total: 0, csum: 0, units: [0; 20 * LFN_CHARS] });
                         }
                     }
                     self.ck_orphans(ck, &loc, &mut run, &d.path)?;
@@ -1190,11 +1035,7 @@ impl<D: BlockDev> FatFs<D> {
                 if is_root && !label_seen && lfn_start == idx {
                     label_seen = true;
                 } else {
-                    ck.issue(
-                        IssueKind::BadEntry,
-                        &path,
-                        "volume label entry outside the root directory (or a second one); removed".into(),
-                    );
+                    ck.issue(IssueKind::BadEntry, &path, "volume label entry outside the root directory (or a second one); removed".into());
                     self.loc_delete(ck, &loc, lfn_start, idx)?;
                 }
                 continue;
@@ -1202,11 +1043,7 @@ impl<D: BlockDev> FatFs<D> {
             if e.is_dot() {
                 let want_idx = if short == DOT_NAME { 0 } else { 1 };
                 if is_root || idx != want_idx || lfn_start != idx {
-                    ck.issue(
-                        IssueKind::DotEntry,
-                        &d.path,
-                        format!("misplaced \"{}\" entry (entry {idx}); removed", short_str(&short)),
-                    );
+                    ck.issue(IssueKind::DotEntry, &d.path, format!("misplaced \"{}\" entry (entry {idx}); removed", short_str(&short)));
                     self.loc_delete(ck, &loc, lfn_start, idx)?;
                     continue;
                 }
@@ -1220,11 +1057,7 @@ impl<D: BlockDev> FatFs<D> {
                 // ".." of a top-level folder may also name the FAT32 root cluster.
                 let root_alias = want_idx == 1 && want == 0 && fat32 && cur == self.geo.root_cluster;
                 if (cur != want && !root_alias) || !e.is_dir() {
-                    ck.issue(
-                        IssueKind::DotEntry,
-                        &d.path,
-                        format!("\"{}\" points to cluster {cur} instead of {want}; fixed", short_str(&short)),
-                    );
+                    ck.issue(IssueKind::DotEntry, &d.path, format!("\"{}\" points to cluster {cur} instead of {want}; fixed", short_str(&short)));
                     e.set_first_cluster(want);
                     e.set_attr(e.attr() | ATTR_DIRECTORY);
                     self.loc_write(ck, &loc, idx, &e)?;
@@ -1260,10 +1093,7 @@ impl<D: BlockDev> FatFs<D> {
             }
             let first = e.first_cluster(fat32);
             if e.is_dir() {
-                let ok = first != 0
-                    && first != self.root_key()
-                    && self.ck_startable(first)?
-                    && !ck.used.get(first);
+                let ok = first != 0 && first != self.root_key() && self.ck_startable(first)? && !ck.used.get(first);
                 if !ok {
                     let why = if first != 0 && first <= self.geo.max_cluster && ck.used.get(first) {
                         format!("folder shares cluster {first} with another folder or file; entry removed")
@@ -1279,29 +1109,17 @@ impl<D: BlockDev> FatFs<D> {
                     continue;
                 }
                 if e.size() != 0 {
-                    ck.issue(
-                        IssueKind::DirSize,
-                        &path,
-                        format!("folder entry records a size of {} bytes; set to 0", e.size()),
-                    );
+                    ck.issue(IssueKind::DirSize, &path, format!("folder entry records a size of {} bytes; set to 0", e.size()));
                     e.set_size(0);
                     self.loc_write(ck, &loc, idx, &e)?;
                 }
                 let w = self.ck_walk(ck, first, None, &path)?;
                 if d.depth + 1 >= MAX_DEPTH {
-                    ck.issue_unfixed(
-                        IssueKind::BadEntry,
-                        &path,
-                        "folders are nested too deeply to be checked".into(),
-                    );
+                    ck.issue_unfixed(IssueKind::BadEntry, &path, "folders are nested too deeply to be checked".into());
                     continue;
                 }
                 stack.push(PendingDir {
-                    loc: DirLoc {
-                        fixed: false,
-                        key: first,
-                        clusters: w.clusters,
-                    },
+                    loc: DirLoc { fixed: false, key: first, clusters: w.clusters },
                     path,
                     parent: if is_root { 0 } else { loc.key },
                     depth: d.depth + 1,
@@ -1314,11 +1132,7 @@ impl<D: BlockDev> FatFs<D> {
         }
         self.ck_orphans(ck, &loc, &mut run, &d.path)?;
         if !have_dot || !have_dotdot {
-            ck.issue_unfixed(
-                IssueKind::DotEntry,
-                &d.path,
-                format!("folder has no \"{}\" entry", if !have_dot { "." } else { ".." }),
-            );
+            ck.issue_unfixed(IssueKind::DotEntry, &d.path, format!("folder has no \"{}\" entry", if !have_dot { "." } else { ".." }));
         }
         Ok(())
     }
@@ -1332,32 +1146,20 @@ impl<D: BlockDev> FatFs<D> {
         let need = size.div_ceil(cs) as u32;
         if first == 0 {
             if size != 0 {
-                ck.issue(
-                    IssueKind::ChainTooShort,
-                    path,
-                    format!("file size is {size} bytes but it has no clusters; size set to 0"),
-                );
+                ck.issue(IssueKind::ChainTooShort, path, format!("file size is {size} bytes but it has no clusters; size set to 0"));
                 e.set_size(0);
                 self.loc_write(ck, loc, idx, e)?;
             }
             return Ok(());
         }
         if !self.ck_startable(first)? {
-            ck.issue(
-                IssueKind::BadFirstCluster,
-                path,
-                format!("file starts at invalid cluster {first}; emptied"),
-            );
+            ck.issue(IssueKind::BadFirstCluster, path, format!("file starts at invalid cluster {first}; emptied"));
             e.set_first_cluster(0);
             e.set_size(0);
             return self.loc_write(ck, loc, idx, e);
         }
         if need == 0 {
-            ck.issue(
-                IssueKind::ChainTooLong,
-                path,
-                "empty file has clusters; they are released".into(),
-            );
+            ck.issue(IssueKind::ChainTooLong, path, "empty file has clusters; they are released".into());
             e.set_first_cluster(0);
             return self.loc_write(ck, loc, idx, e);
         }
@@ -1387,11 +1189,7 @@ impl<D: BlockDev> FatFs<D> {
         };
         if have < need {
             let new = have as u64 * cs;
-            ck.issue(
-                IssueKind::ChainTooShort,
-                path,
-                format!("file size is {size} bytes but its clusters hold only {new}; size reduced"),
-            );
+            ck.issue(IssueKind::ChainTooShort, path, format!("file size is {size} bytes but its clusters hold only {new}; size reduced"));
             e.set_size(new as u32);
             self.loc_write(ck, loc, idx, e)?;
         }

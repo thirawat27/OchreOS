@@ -61,7 +61,6 @@ pub fn column(r: Rect, gap: i32, sizes: &[Size]) -> Vec<Rect> {
         .collect()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

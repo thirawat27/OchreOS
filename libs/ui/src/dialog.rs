@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::widgets::*;
-use crate::{App, Event, Icon, Rect, Style, Window, ev, key, measure, tr};
+use crate::{App, Icon, Rect, Style, Window, ev, key, measure, tr};
 
 /// Show a message; returns the index of the button pressed (or the last on close).
 pub fn message(title: &str, text: &str, icon: Icon, buttons: &[&str]) -> usize {
@@ -187,15 +187,13 @@ pub fn file_dialog(title: &str, start: &str, exts: &[&str], save: bool, default_
             _ => {}
         }
         name.event(e);
-        if ok.event(e) || name.submitted(e) {
-            if !name.text().is_empty() {
-                let n = name.text();
-                let p = if n.starts_with('/') { n.to_string() } else { rt::fs::join(&dir, n) };
-                if rt::fs::stat(&p).map(|s| s.is_dir != 0).unwrap_or(false) {
-                    go = Some(p);
-                } else if save || rt::fs::exists(&p) {
-                    accept = Some(p);
-                }
+        if (ok.event(e) || name.submitted(e)) && !name.text().is_empty() {
+            let n = name.text();
+            let p = if n.starts_with('/') { n.to_string() } else { rt::fs::join(&dir, n) };
+            if rt::fs::stat(&p).map(|s| s.is_dir != 0).unwrap_or(false) {
+                go = Some(p);
+            } else if save || rt::fs::exists(&p) {
+                accept = Some(p);
             }
         }
         if cancel.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::ESCAPE) {
@@ -249,7 +247,7 @@ pub fn file_icon(name: &str) -> Icon {
         Icon::Music
     } else if n.ends_with(".txt") || n.ends_with(".md") || n.ends_with(".ini") || n.ends_with(".conf") || n.ends_with(".log") {
         Icon::Document
-    } else if !n.contains('.') || n.ends_with(".exe") {
+    } else if !n.contains('.') {
         Icon::App
     } else {
         Icon::Document
@@ -268,9 +266,6 @@ pub fn human_size(s: u64) -> String {
     }
 }
 
-#[allow(dead_code)]
-fn _unused(_: &Event) {}
-
 /// The application that opens a file, by extension.
 pub fn app_for(path: &str) -> Option<&'static str> {
     let n = path.to_ascii_lowercase();
@@ -280,7 +275,6 @@ pub fn app_for(path: &str) -> Option<&'static str> {
         "wav" => "wavplay",
         "htm" | "html" => "browser",
         "wad" => "doom",
-        "exe" => "winrun",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "notepad",
         _ => return None,
     })

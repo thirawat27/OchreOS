@@ -51,14 +51,7 @@ impl Cache {
         let cap = capacity.max(MIN_CAPACITY);
         Cache {
             data: vec![0; cap * SS],
-            slots: vec![
-                SlotMeta {
-                    lba: 0,
-                    used: 0,
-                    dirty: false
-                };
-                cap
-            ],
+            slots: vec![SlotMeta { lba: 0, used: 0, dirty: false }; cap],
             map: BTreeMap::new(),
             free: (0..cap).rev().collect(),
             tick: 0,
@@ -130,11 +123,7 @@ impl Cache {
     }
 
     fn install(&mut self, slot: usize, lba: u64) {
-        self.slots[slot] = SlotMeta {
-            lba,
-            used: 0,
-            dirty: false,
-        };
+        self.slots[slot] = SlotMeta { lba, used: 0, dirty: false };
         self.map.insert(lba, slot);
         self.touch(slot);
     }
@@ -210,12 +199,7 @@ impl Cache {
 
     /// Write back all dirty sectors, coalescing consecutive LBAs.
     pub fn flush<D: BlockDev>(&mut self, dev: &D) -> Result<(), Error> {
-        let dirty: Vec<(u64, usize)> = self
-            .map
-            .iter()
-            .filter(|&(_, &s)| self.slots[s].dirty)
-            .map(|(&l, &s)| (l, s))
-            .collect();
+        let dirty: Vec<(u64, usize)> = self.map.iter().filter(|&(_, &s)| self.slots[s].dirty).map(|(&l, &s)| (l, s)).collect();
         let mut buf = Vec::new();
         let mut i = 0;
         while i < dirty.len() {

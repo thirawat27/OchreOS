@@ -80,11 +80,7 @@ impl Geometry {
             n => n as u64,
         };
         let fat16_size = rd16(bs, 0x16) as u64;
-        let fat_sectors = if fat16_size != 0 {
-            fat16_size
-        } else {
-            rd32(bs, 0x24) as u64
-        };
+        let fat_sectors = if fat16_size != 0 { fat16_size } else { rd32(bs, 0x24) as u64 };
         if fat_sectors == 0 {
             return Err(Error::Corrupt);
         }
@@ -133,11 +129,7 @@ impl Geometry {
             max_cluster,
             root_cluster: 0,
             fsinfo: None,
-            mirror: (nfats > 1).then_some(Mirror {
-                start: rsvd,
-                len: fat_sectors,
-                copies: nfats as u32 - 1,
-            }),
+            mirror: (nfats > 1).then_some(Mirror { start: rsvd, len: fat_sectors, copies: nfats as u32 - 1 }),
         };
         if is32 {
             if rd16(bs, 0x2A) != 0 {
@@ -349,16 +341,8 @@ impl<D: BlockDev> FatFs<D> {
                 return Ok(label_str(&e.0[..11]));
             }
         }
-        let (sig, off) = if self.is_fat32() {
-            (0x42, 0x47)
-        } else {
-            (0x26, 0x2B)
-        };
-        Ok(if bs[sig] == 0x29 {
-            label_str(&bs[off..off + 11])
-        } else {
-            String::new()
-        })
+        let (sig, off) = if self.is_fat32() { (0x42, 0x47) } else { (0x26, 0x2B) };
+        Ok(if bs[sig] == 0x29 { label_str(&bs[off..off + 11]) } else { String::new() })
     }
 
     // ----------------------------------------------------------------
@@ -370,11 +354,7 @@ impl<D: BlockDev> FatFs<D> {
     }
 
     pub(crate) fn check_cluster(&self, c: u32) -> Result<(), Error> {
-        if c < 2 || c > self.geo.max_cluster {
-            Err(Error::Corrupt)
-        } else {
-            Ok(())
-        }
+        if c < 2 || c > self.geo.max_cluster { Err(Error::Corrupt) } else { Ok(()) }
     }
 
     pub(crate) fn eoc_min(&self) -> u32 {
@@ -457,31 +437,18 @@ impl<D: BlockDev> FatFs<D> {
                 wr32(s, off, (old & 0xF000_0000) | (v & 0x0FFF_FFFF));
             }
             FatType::Fat16 => {
-                self.cache.sector_mut(slot)[off..off + 2]
-                    .copy_from_slice(&(v as u16).to_le_bytes());
+                self.cache.sector_mut(slot)[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
             }
             FatType::Fat12 => {
                 let odd = c & 1 != 0;
                 {
                     let s = self.cache.sector_mut(slot);
-                    s[off] = if odd {
-                        (s[off] & 0x0F) | ((v & 0xF) << 4) as u8
-                    } else {
-                        v as u8
-                    };
+                    s[off] = if odd { (s[off] & 0x0F) | ((v & 0xF) << 4) as u8 } else { v as u8 };
                 }
-                let (l1, o1) = if off + 1 < SECTOR_SIZE {
-                    (lba, off + 1)
-                } else {
-                    (lba + 1, 0)
-                };
+                let (l1, o1) = if off + 1 < SECTOR_SIZE { (lba, off + 1) } else { (lba + 1, 0) };
                 let s1 = self.fat_slot(l1)?;
                 let s = self.cache.sector_mut(s1);
-                s[o1] = if odd {
-                    (v >> 4) as u8
-                } else {
-                    (s[o1] & 0xF0) | ((v >> 8) & 0xF) as u8
-                };
+                s[o1] = if odd { (v >> 4) as u8 } else { (s[o1] & 0xF0) | ((v >> 8) & 0xF) as u8 };
             }
         }
         Ok(())
@@ -508,11 +475,7 @@ impl<D: BlockDev> FatFs<D> {
         if let Some(c) = self.scan_free(start, max)? {
             return Ok(Some(c));
         }
-        if start > 2 {
-            self.scan_free(2, start - 1)
-        } else {
-            Ok(None)
-        }
+        if start > 2 { self.scan_free(2, start - 1) } else { Ok(None) }
     }
 
     fn scan_free(&mut self, from: u32, to: u32) -> Result<Option<u32>, Error> {
@@ -534,11 +497,7 @@ impl<D: BlockDev> FatFs<D> {
             let slot = self.fat_slot(lba)?;
             let s = self.cache.sector(slot);
             while off < SECTOR_SIZE && c <= to {
-                let v = if width == 4 {
-                    rd32(s, off) & 0x0FFF_FFFF
-                } else {
-                    rd16(s, off) as u32
-                };
+                let v = if width == 4 { rd32(s, off) & 0x0FFF_FFFF } else { rd16(s, off) as u32 };
                 if v == 0 {
                     return Ok(Some(c));
                 }
@@ -580,11 +539,7 @@ impl<D: BlockDev> FatFs<D> {
                     if c < 2 || c > max as u64 {
                         continue;
                     }
-                    let v = if width == 4 {
-                        u32::from_le_bytes([e[0], e[1], e[2], e[3]]) & 0x0FFF_FFFF
-                    } else {
-                        u16::from_le_bytes([e[0], e[1]]) as u32
-                    };
+                    let v = if width == 4 { u32::from_le_bytes([e[0], e[1], e[2], e[3]]) & 0x0FFF_FFFF } else { u16::from_le_bytes([e[0], e[1]]) as u32 };
                     if v == 0 {
                         free += 1;
                     }
@@ -719,18 +674,10 @@ impl<D: BlockDev> FatFs<D> {
             return;
         }
         if let Some(e) = self.pos.iter_mut().find(|e| e.first == first) {
-            *e = PosEntry {
-                first,
-                idx,
-                cluster,
-            };
+            *e = PosEntry { first, idx, cluster };
             return;
         }
-        self.pos[self.pos_next] = PosEntry {
-            first,
-            idx,
-            cluster,
-        };
+        self.pos[self.pos_next] = PosEntry { first, idx, cluster };
         self.pos_next = (self.pos_next + 1) % POS_SLOTS;
     }
 
@@ -808,12 +755,7 @@ impl<D: BlockDev> FatFs<D> {
     /// Metadata of a node.
     pub fn meta(&mut self, n: Node) -> Result<Meta, Error> {
         if n.is_root() {
-            return Ok(Meta {
-                size: 0,
-                is_dir: true,
-                mtime: 0,
-                read_only: false,
-            });
+            return Ok(Meta { size: 0, is_dir: true, mtime: 0, read_only: false });
         }
         let e = self.load(n)?;
         Ok(meta_of(&e))
@@ -855,13 +797,7 @@ impl<D: BlockDev> FatFs<D> {
 
     /// Read `buf` from physically contiguous sectors starting at byte `off`
     /// of sector `lba`. `avail` sectors from `lba` may be prefetched.
-    fn read_span(
-        &mut self,
-        mut lba: u64,
-        mut off: usize,
-        buf: &mut [u8],
-        avail: u64,
-    ) -> Result<(), Error> {
+    fn read_span(&mut self, mut lba: u64, mut off: usize, buf: &mut [u8], avail: u64) -> Result<(), Error> {
         let end_lba = lba + avail;
         let mut i = 0;
         while i < buf.len() {
@@ -885,8 +821,7 @@ impl<D: BlockDev> FatFs<D> {
                     let l = lba + j as u64;
                     let pf = (end_lba.saturating_sub(l)).clamp(1, PREFETCH_SECTORS) as u32;
                     let slot = self.cache.get(&self.dev, l, pf)?;
-                    buf[i + j * SECTOR_SIZE..][..SECTOR_SIZE]
-                        .copy_from_slice(self.cache.sector(slot));
+                    buf[i + j * SECTOR_SIZE..][..SECTOR_SIZE].copy_from_slice(self.cache.sector(slot));
                 }
             }
             i += full * SECTOR_SIZE;
@@ -902,10 +837,7 @@ impl<D: BlockDev> FatFs<D> {
         if data.is_empty() {
             return Ok(0);
         }
-        let end = offset
-            .checked_add(data.len() as u64)
-            .filter(|&x| x <= MAX_FILE_SIZE)
-            .ok_or(Error::NoSpace)?;
+        let end = offset.checked_add(data.len() as u64).filter(|&x| x <= MAX_FILE_SIZE).ok_or(Error::NoSpace)?;
         let mut size = e.size() as u64;
         if offset > size {
             let r = self.set_len(&mut e, offset);
@@ -998,13 +930,7 @@ impl<D: BlockDev> FatFs<D> {
 
     /// Write `src` into the (already allocated) chain at byte `pos`. Sectors
     /// lying entirely at or beyond `old_size` are not read from the device.
-    pub(crate) fn write_data(
-        &mut self,
-        first: u32,
-        mut pos: u64,
-        src: Src<'_>,
-        old_size: u64,
-    ) -> Result<(), Error> {
+    pub(crate) fn write_data(&mut self, first: u32, mut pos: u64, src: Src<'_>, old_size: u64) -> Result<(), Error> {
         let total = src.len();
         let cs = self.geo.cluster_bytes as u64;
         let mut done = 0usize;
@@ -1028,26 +954,13 @@ impl<D: BlockDev> FatFs<D> {
     /// Write `n` bytes of `src` (from `src_off`) to contiguous sectors
     /// starting at byte `off` of `lba`; `fpos` is the file offset.
     #[allow(clippy::too_many_arguments)]
-    fn write_span(
-        &mut self,
-        mut lba: u64,
-        mut off: usize,
-        src: &Src<'_>,
-        src_off: usize,
-        n: usize,
-        mut fpos: u64,
-        old_size: u64,
-    ) -> Result<(), Error> {
+    fn write_span(&mut self, mut lba: u64, mut off: usize, src: &Src<'_>, src_off: usize, n: usize, mut fpos: u64, old_size: u64) -> Result<(), Error> {
         let mut i = 0;
         while i < n {
             if off != 0 || n - i < SECTOR_SIZE {
                 let k = (SECTOR_SIZE - off).min(n - i);
                 let sector_start = fpos - off as u64;
-                let slot = if sector_start >= old_size {
-                    self.cache.get_overwrite(&self.dev, lba)?
-                } else {
-                    self.cache.get(&self.dev, lba, 1)?
-                };
+                let slot = if sector_start >= old_size { self.cache.get_overwrite(&self.dev, lba)? } else { self.cache.get(&self.dev, lba, 1)? };
                 src.copy_to(src_off + i, &mut self.cache.sector_mut(slot)[off..off + k]);
                 i += k;
                 fpos += k as u64;
@@ -1094,21 +1007,12 @@ impl<D: BlockDev> FatFs<D> {
 /// Metadata from a short directory entry.
 pub(crate) fn meta_of(e: &RawEnt) -> Meta {
     let is_dir = e.is_dir();
-    Meta {
-        size: if is_dir { 0 } else { e.size() as u64 },
-        is_dir,
-        mtime: e.mtime(),
-        read_only: e.attr() & crate::dirent::ATTR_READ_ONLY != 0,
-    }
+    Meta { size: if is_dir { 0 } else { e.size() as u64 }, is_dir, mtime: e.mtime(), read_only: e.attr() & crate::dirent::ATTR_READ_ONLY != 0 }
 }
 
 /// Decode an 11-byte label field (Latin-1), trimmed; "NO NAME" means none.
 fn label_str(b: &[u8]) -> String {
     let s: String = b.iter().map(|&c| c as char).collect();
     let t = s.trim_end_matches([' ', '\0']);
-    if t == "NO NAME" {
-        String::new()
-    } else {
-        String::from(t)
-    }
+    if t == "NO NAME" { String::new() } else { String::from(t) }
 }

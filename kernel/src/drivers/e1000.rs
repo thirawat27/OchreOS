@@ -240,11 +240,11 @@ fn read_mac(mmio: usize, new_layout: bool) -> [u8; 6] {
 fn model(device: u16) -> Option<(&'static str, bool)> {
     // (name, uses the 82541+ EERD layout)
     match device {
-        0x100e => Some(("e1000", false)),           // 82540EM
-        0x100f | 0x1011 => Some(("e1000", false)),  // 82545EM
-        0x1004 => Some(("e1000", false)),           // 82543GC
-        0x10d3 => Some(("e1000e", true)),           // 82574L
-        0x107c | 0x1076 => Some(("e1000", true)),   // 82541
+        0x100e => Some(("e1000", false)),          // 82540EM
+        0x100f | 0x1011 => Some(("e1000", false)), // 82545EM
+        0x1004 => Some(("e1000", false)),          // 82543GC
+        0x10d3 => Some(("e1000e", true)),          // 82574L
+        0x107c | 0x1076 => Some(("e1000", true)),  // 82541
         _ => None,
     }
 }

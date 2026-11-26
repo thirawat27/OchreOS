@@ -95,14 +95,8 @@ fn main() {
         if running.len() >= jobs {
             wait_one(&mut running);
         }
-        let ch = Command::new(&cc)
-            .args(&flags)
-            .arg("-c")
-            .arg(src)
-            .arg("-o")
-            .arg(&obj)
-            .spawn()
-            .unwrap_or_else(|e| panic!("cannot run {cc}: {e} (install clang)"));
+        let ch =
+            Command::new(&cc).args(&flags).arg("-c").arg(src).arg("-o").arg(&obj).spawn().unwrap_or_else(|e| panic!("cannot run {cc}: {e} (install clang)"));
         running.push((ch, src.clone()));
         objs.push(obj);
     }

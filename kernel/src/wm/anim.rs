@@ -187,15 +187,7 @@ pub fn close_to(r: Rect, popup: bool) -> Xf {
 /// Transform of a window shrunk into its dock icon at `target`.
 pub fn dock_xf(r: Rect, target: Rect) -> Xf {
     let s = target.w as f32 / r.w.max(1) as f32;
-    Xf {
-        cx: target.x as f32 + target.w as f32 / 2.0,
-        cy: target.y as f32 + target.h as f32 / 2.0,
-        sx: s,
-        sy: s * 0.9,
-        rx: 0.9,
-        ry: 0.0,
-        opacity: 0.15,
-    }
+    Xf { cx: target.x as f32 + target.w as f32 / 2.0, cy: target.y as f32 + target.h as f32 / 2.0, sx: s, sy: s * 0.9, rx: 0.9, ry: 0.0, opacity: 0.15 }
 }
 
 // ---- dock magnification -----------------------------------------------------------------

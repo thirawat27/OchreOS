@@ -47,10 +47,6 @@ impl TrapFrame {
     pub fn set_return(&mut self, v: usize) {
         self.x[0] = v as u64;
     }
-    /// Set the user stack pointer exactly.
-    pub fn set_sp(&mut self, sp: usize) {
-        self.sp_el0 = sp as u64;
-    }
     pub fn syscall_args(&self) -> (usize, [usize; 6]) {
         (self.x[8] as usize, [self.x[0] as usize, self.x[1] as usize, self.x[2] as usize, self.x[3] as usize, self.x[4] as usize, self.x[5] as usize])
     }
@@ -127,25 +123,41 @@ global_asm!(
     ".global exception_vectors",
     "exception_vectors:",
     // current EL, SP0
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
     // current EL, SPx
-    ".balign 0x80", "SAVE 1",
-    ".balign 0x80", "SAVE 2",
-    ".balign 0x80", "SAVE 3",
-    ".balign 0x80", "SAVE 4",
+    ".balign 0x80",
+    "SAVE 1",
+    ".balign 0x80",
+    "SAVE 2",
+    ".balign 0x80",
+    "SAVE 3",
+    ".balign 0x80",
+    "SAVE 4",
     // lower EL, AArch64
-    ".balign 0x80", "SAVE 5",
-    ".balign 0x80", "SAVE 6",
-    ".balign 0x80", "SAVE 7",
-    ".balign 0x80", "SAVE 8",
+    ".balign 0x80",
+    "SAVE 5",
+    ".balign 0x80",
+    "SAVE 6",
+    ".balign 0x80",
+    "SAVE 7",
+    ".balign 0x80",
+    "SAVE 8",
     // lower EL, AArch32
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
-    ".balign 0x80", "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
+    ".balign 0x80",
+    "SAVE 0",
     "",
     ".global trap_return",
     "trap_return:",
@@ -479,9 +491,6 @@ fn init_cpu_regs(cpu: usize) {
         let mut sctlr: u64;
         asm!("mrs {}, sctlr_el1", out(reg) sctlr);
         sctlr |= 1 << 19; // WXN
-        // Let EL0 read CTR_EL0 and use DC ZVA / cache maintenance by VA, as
-        // Linux does (libc string routines and JITs rely on it).
-        sctlr |= (1 << 15) | (1 << 14) | (1 << 26); // UCT, DZE, UCI
         sctlr &= !(1 << 23); // SPAN = 0: set PAN on exception entry
         asm!("msr sctlr_el1, {}", "isb", in(reg) sctlr);
         // PAN (ARMv8.1)
@@ -552,7 +561,13 @@ pub fn init_bsp() {
     if f == 0 {
         // Some firmware forgets CNTFRQ_EL0; the DT timer node may know it
         // (the BCM2711 crystal is 54 MHz).
-        f = if p.timer_freq != 0 { p.timer_freq as u64 } else if p.board == platform::Board::RaspberryPi4 { 54_000_000 } else { 62_500_000 };
+        f = if p.timer_freq != 0 {
+            p.timer_freq as u64
+        } else if p.board == platform::Board::RaspberryPi4 {
+            54_000_000
+        } else {
+            62_500_000
+        };
         klog!("timer: CNTFRQ_EL0 is 0, assuming {} Hz", f);
     }
     TIMER_BASE.store(Arch::timestamp(), Ordering::Relaxed);
@@ -636,60 +651,6 @@ pub fn sync_icache(kva: usize, len: usize) {
         a += dline;
     }
     unsafe { core::arch::asm!("dsb ish", "ic ialluis", "dsb ish", "isb") };
-}
-
-// ---- user thread pointer (TLS) -----------------------------------------------------
-
-/// EL0 may write TPIDR_EL0 itself, so save it when a user thread is switched out.
-#[inline]
-pub fn user_tls_save() -> Option<usize> {
-    let v: usize;
-    unsafe { asm!("mrs {}, tpidr_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
-    Some(v)
-}
-
-/// Install the user thread pointer of the thread about to run.
-#[inline]
-pub fn user_tls_load(v: usize) {
-    unsafe { asm!("msr tpidr_el0, {}", in(reg) v, options(nomem, nostack, preserves_flags)) };
-}
-
-/// `AT_HWCAP` for Linux programs, derived from the ID registers (only
-/// features the CPU really has, so programs never pick missing instructions).
-pub fn linux_hwcap() -> usize {
-    let pfr0: u64;
-    let isar0: u64;
-    unsafe {
-        asm!("mrs {}, id_aa64pfr0_el1", out(reg) pfr0);
-        asm!("mrs {}, id_aa64isar0_el1", out(reg) isar0);
-    }
-    let field = |v: u64, shift: u32| (v >> shift) & 0xf;
-    let mut h = 0usize;
-    if field(pfr0, 16) != 0xf {
-        h |= 1 << 0; // FP
-    }
-    if field(pfr0, 20) != 0xf {
-        h |= 1 << 1; // ASIMD
-    }
-    if field(isar0, 4) >= 1 {
-        h |= 1 << 3; // AES
-    }
-    if field(isar0, 4) >= 2 {
-        h |= 1 << 4; // PMULL
-    }
-    if field(isar0, 8) >= 1 {
-        h |= 1 << 5; // SHA1
-    }
-    if field(isar0, 12) >= 1 {
-        h |= 1 << 6; // SHA2
-    }
-    if field(isar0, 16) >= 1 {
-        h |= 1 << 7; // CRC32
-    }
-    if field(isar0, 20) >= 2 {
-        h |= 1 << 8; // ATOMICS (LSE)
-    }
-    h
 }
 
 /// Busy-wait hook (TLB maintenance is broadcast in hardware on ARM).
@@ -822,7 +783,7 @@ pub fn dump_frame(f: &TrapFrame) {
 
 pub fn backtrace(mut fp: usize, mut f: impl FnMut(usize)) {
     for _ in 0..16 {
-        if fp < 0xffff_0000_0000_0000 || fp % 8 != 0 {
+        if fp < 0xffff_0000_0000_0000 || !fp.is_multiple_of(8) {
             break;
         }
         let ret = unsafe { *((fp + 8) as *const usize) };

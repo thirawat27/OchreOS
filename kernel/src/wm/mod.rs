@@ -119,7 +119,11 @@ impl Window {
     }
     /// Area affected by drawing this window (shadow included).
     fn paint_rect(&self) -> Rect {
-        if self.has_shadow() { Rect::new(self.rect.x - SHADOW, self.rect.y - SHADOW, self.rect.w + 2 * SHADOW, self.rect.h + 2 * SHADOW + 8) } else { self.rect }
+        if self.has_shadow() {
+            Rect::new(self.rect.x - SHADOW, self.rect.y - SHADOW, self.rect.w + 2 * SHADOW, self.rect.h + 2 * SHADOW + 8)
+        } else {
+            self.rect
+        }
     }
 }
 
@@ -303,14 +307,19 @@ pub fn notify_crash(pid: u32, name: &str, kind: i32) {
     let msg = if th {
         alloc::format!("\"{}\" หยุดทำงานและถูกปิดโดยระบบ\nระบบส่วนอื่นยังทำงานตามปกติ\n\nสาเหตุ: {}  (pid {})", name, fault_th(kind), pid)
     } else {
-        alloc::format!("\"{}\" stopped working and was closed.\nThe rest of the system is not affected.\n\nReason: {}  (pid {})", name, abi::fault::name(kind), pid)
+        alloc::format!(
+            "\"{}\" stopped working and was closed.\nThe rest of the system is not affected.\n\nReason: {}  (pid {})",
+            name,
+            abi::fault::name(kind),
+            pid
+        )
     };
     let title = if th { "แอปหยุดทำงาน" } else { "App stopped working" };
     wm.message_box(title, &msg);
-    if let Some(d) = wm.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
-        if let Some(p) = proc::get(d.pid) {
-            p.push_event(Event { kind: ev::APP_CRASH, code: pid, x: kind, window: d.id, ..Default::default() });
-        }
+    if let Some(d) = wm.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
+        && let Some(p) = proc::get(d.pid)
+    {
+        p.push_event(Event { kind: ev::APP_CRASH, code: pid, x: kind, window: d.id, ..Default::default() });
     }
     drop(g);
     kick();
@@ -820,7 +829,14 @@ impl Wm {
     }
 
     #[allow(clippy::type_complexity)]
-    fn create(&mut self, pid: u32, app: &str, title: &str, wc: &WinCreate, p: Option<&alloc::sync::Arc<proc::Process>>) -> Result<(u32, usize, i32, usize), isize> {
+    fn create(
+        &mut self,
+        pid: u32,
+        app: &str,
+        title: &str,
+        wc: &WinCreate,
+        p: Option<&alloc::sync::Arc<proc::Process>>,
+    ) -> Result<(u32, usize, i32, usize), isize> {
         let wa = self.work_area();
         let mut flags = wc.flags;
         let (cw, ch) = if flags & win::DESKTOP != 0 {
@@ -922,10 +938,10 @@ impl Wm {
             self.anims.retain(|a| a.win != id);
         }
         let w = self.windows.remove(i);
-        if w.user_va != 0 {
-            if let Some(p) = proc::get(w.pid) {
-                let _ = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE);
-            }
+        if w.user_va != 0
+            && let Some(p) = proc::get(w.pid)
+        {
+            let _ = p.aspace.lock().unmap(w.user_va, w.frames.len() * PAGE_SIZE);
         }
         kvm::unmap_frames(w.kva, w.frames.len());
         for &f in &w.frames {
@@ -1088,15 +1104,15 @@ impl Wm {
             w.maximized = Some(restore);
         }
         self.add_damage(old);
-        if self.effects {
-            if let Some(nr) = self.get(id).map(|w| w.rect) {
-                let mut from = anim::Xf::rest(cur);
-                from.sx = cur.w as f32 / nr.w.max(1) as f32;
-                from.sy = cur.h as f32 / nr.h.max(1) as f32;
-                from.opacity = 0.7;
-                self.anims.retain(|a| a.win != id);
-                self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
-            }
+        if self.effects
+            && let Some(nr) = self.get(id).map(|w| w.rect)
+        {
+            let mut from = anim::Xf::rest(cur);
+            from.sx = cur.w as f32 / nr.w.max(1) as f32;
+            from.sy = cur.h as f32 / nr.h.max(1) as f32;
+            from.opacity = 0.7;
+            self.anims.retain(|a| a.win != id);
+            self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
         }
     }
 
@@ -1121,15 +1137,15 @@ impl Wm {
             }
         }
         self.add_damage(old);
-        if self.effects {
-            if let Some(nr) = self.get(id).map(|w| w.rect) {
-                let mut from = anim::Xf::rest(cur);
-                from.sx = cur.w as f32 / nr.w.max(1) as f32;
-                from.sy = cur.h as f32 / nr.h.max(1) as f32;
-                from.opacity = 0.6;
-                self.anims.retain(|a| a.win != id);
-                self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
-            }
+        if self.effects
+            && let Some(nr) = self.get(id).map(|w| w.rect)
+        {
+            let mut from = anim::Xf::rest(cur);
+            from.sx = cur.w as f32 / nr.w.max(1) as f32;
+            from.sy = cur.h as f32 / nr.h.max(1) as f32;
+            from.opacity = 0.6;
+            self.anims.retain(|a| a.win != id);
+            self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
         }
     }
 
@@ -1310,10 +1326,10 @@ impl Wm {
             }
             if w.framed() {
                 for (k, b) in draw::caption_buttons(w.rect, w.flags).iter().enumerate() {
-                    if let Some(b) = b {
-                        if b.contains(x, y) {
-                            return Hover::Caption(id, k as u8);
-                        }
+                    if let Some(b) = b
+                        && b.contains(x, y)
+                    {
+                        return Hover::Caption(id, k as u8);
                     }
                 }
             }
@@ -1555,11 +1571,11 @@ impl Wm {
                 }
                 return;
             }
-            if d.kind == DragKind::Resize {
-                if let Some(w) = self.get(d.id) {
-                    let (cw, ch) = (w.cw, w.ch);
-                    self.send(d.id, Event { kind: ev::RESIZE, x: cw, y: ch, ..Default::default() });
-                }
+            if d.kind == DragKind::Resize
+                && let Some(w) = self.get(d.id)
+            {
+                let (cw, ch) = (w.cw, w.ch);
+                self.send(d.id, Event { kind: ev::RESIZE, x: cw, y: ch, ..Default::default() });
             }
             return;
         }
@@ -1600,18 +1616,18 @@ impl Wm {
     }
 
     fn send_quick_panel(&self, which: u32, anchor: (i32, i32)) {
-        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
-            if let Some(p) = proc::get(d.pid) {
-                p.push_event(Event { kind: ev::QUICK_PANEL, window: d.id, code: which, x: anchor.0, y: anchor.1, ..Default::default() });
-            }
+        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
+            && let Some(p) = proc::get(d.pid)
+        {
+            p.push_event(Event { kind: ev::QUICK_PANEL, window: d.id, code: which, x: anchor.0, y: anchor.1, ..Default::default() });
         }
     }
 
     fn send_start_menu(&self) {
-        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0) {
-            if let Some(p) = proc::get(d.pid) {
-                p.push_event(Event { kind: ev::START_MENU, window: d.id, x: self.w / 2, y: self.h - TASKBAR_H, ..Default::default() });
-            }
+        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
+            && let Some(p) = proc::get(d.pid)
+        {
+            p.push_event(Event { kind: ev::START_MENU, window: d.id, x: self.w / 2, y: self.h - TASKBAR_H, ..Default::default() });
         }
     }
 
@@ -1750,7 +1766,9 @@ impl Wm {
     fn is_animating(&self) -> bool {
         self.boot.is_some()
             || self.switcher.as_ref().is_some_and(|s| s.pos != s.sel as f32 || crate::hal::now_ns() < s.opened + 300_000_000)
-            || !self.anims.is_empty() || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 || !self.launching.is_empty()
+            || !self.anims.is_empty()
+            || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001
+            || !self.launching.is_empty()
     }
 
     /// Advance animations: repaint where cards were and where they are now,
@@ -1797,10 +1815,10 @@ impl Wm {
             self.launching.retain(|(_, t0)| now - t0 < 2_400_000_000);
             self.damage_dock();
         }
-        if let Some(sw) = self.switcher.as_mut() {
-            if sw.tick(now) {
-                self.damage_all();
-            }
+        if let Some(sw) = self.switcher.as_mut()
+            && sw.tick(now)
+        {
+            self.damage_all();
         }
         self.tick_boot(now);
     }
@@ -1858,7 +1876,13 @@ impl Wm {
             }
         }
         let n = snaps.len();
-        let sel = if n < 2 { 0 } else if backwards { n - 1 } else { 1 };
+        let sel = if n < 2 {
+            0
+        } else if backwards {
+            n - 1
+        } else {
+            1
+        };
         let mut sw = switcher::Switcher::new(snaps, 0, crate::hal::now_ns());
         sw.sel = sel;
         sw.pos = 0.0;
@@ -1868,12 +1892,11 @@ impl Wm {
     }
 
     fn close_switcher(&mut self, activate: bool) {
-        if let Some(sw) = self.switcher.take() {
-            if activate {
-                if let Some(id) = sw.selected_id() {
-                    self.activate(id);
-                }
-            }
+        if let Some(sw) = self.switcher.take()
+            && activate
+            && let Some(id) = sw.selected_id()
+        {
+            self.activate(id);
         }
         self.damage_all();
     }
@@ -2003,7 +2026,7 @@ impl Wm {
                 // Keep what is under the corner pixels to anti-alias them.
                 // Room for the largest corner radius used by any window (glass popups: 20).
                 let mut under = [0u64; 2 * MAX_RADIUS];
-                if let Some(_) = corner_dy {
+                if corner_dy.is_some() {
                     for i in 0..crad as usize {
                         for (j, xx) in [cl.x + i as i32, cl.right() - 1 - i as i32].into_iter().enumerate() {
                             if xx >= vis.x && xx < vis.right() {
@@ -2013,7 +2036,11 @@ impl Wm {
                     }
                 }
                 let dst = &mut c.buf[d..d + vis.w as usize];
-                if blend { gfx::blend_row(dst, src) } else { dst.copy_from_slice(src) }
+                if blend {
+                    gfx::blend_row(dst, src)
+                } else {
+                    dst.copy_from_slice(src)
+                }
                 if let Some(dy) = corner_dy {
                     for i in 0..crad {
                         let cov = gfx::Canvas::corner_cov(crad - i - 1, dy, crad);
@@ -2068,13 +2095,13 @@ impl Wm {
                 c.blit(&self.wallpaper, w, h, w, 0, 0);
                 let dragged = self.drag.map(|d| d.id);
                 for &id in &ids_low {
-                    if Some(id) == dragged {
-                        if let Some(sr) = self.snap {
-                            let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
-                            c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
-                            c.glass(pr, 14, &self.backdrop, w, color::alpha(theme.accent, 70));
-                            c.round_rect_outline(pr, 14, color::alpha(theme.accent, 200));
-                        }
+                    if Some(id) == dragged
+                        && let Some(sr) = self.snap
+                    {
+                        let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
+                        c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
+                        c.glass(pr, 14, &self.backdrop, w, color::alpha(theme.accent, 70));
+                        c.round_rect_outline(pr, 14, color::alpha(theme.accent, 200));
                     }
                     self.draw_window(&mut c, id, r, false, true);
                 }

@@ -19,8 +19,8 @@ use core::cell::UnsafeCell;
 pub use abi::{Event, Rect, ev, key, mods};
 pub use gfx::icons::{self, Icon};
 pub use gfx::{Canvas, Px, Theme, color};
-pub use text::Style;
 pub use grid::*;
+pub use text::Style;
 pub use widgets::*;
 
 // ---- global state (applications are single-threaded on the UI side) -------------

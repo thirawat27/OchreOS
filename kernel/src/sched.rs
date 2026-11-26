@@ -47,10 +47,6 @@ pub struct Thread {
     entry: UnsafeCell<Option<Box<dyn FnOnce() + Send>>>,
     user_frame: UnsafeCell<Option<TrapFrame>>,
     pub is_idle: bool,
-    /// User thread pointer (x86 FS base / AArch64 TPIDR_EL0), switched with the thread.
-    pub tls: AtomicUsize,
-    /// Linux `clear_child_tid`: on thread exit 0 is stored here and the futex woken.
-    pub clear_child_tid: AtomicUsize,
 }
 
 unsafe impl Send for Thread {}
@@ -189,8 +185,6 @@ fn new_thread(name: &str, process: Option<Arc<Process>>, pinned: Option<usize>, 
         entry: UnsafeCell::new(None),
         user_frame: UnsafeCell::new(None),
         is_idle: idle,
-        tls: AtomicUsize::new(0),
-        clear_child_tid: AtomicUsize::new(0),
     });
     unsafe { Arch::fpu_init((*t.fpu.get()).0.as_mut_ptr()) };
     let mut all = ALL_THREADS.lock();
@@ -283,11 +277,11 @@ fn pick_cpu_for(t: &Thread) -> usize {
         if !percpu::get(i).online.load(Ordering::Relaxed) {
             continue;
         }
-        if let Some(rq) = CPUS[i].rq.try_lock() {
-            if rq.len() < best_len {
-                best_len = rq.len();
-                best = i;
-            }
+        if let Some(rq) = CPUS[i].rq.try_lock()
+            && rq.len() < best_len
+        {
+            best_len = rq.len();
+            best = i;
         }
     }
     best
@@ -336,12 +330,11 @@ fn steal(cpu: usize) -> Option<Arc<Thread>> {
     let n = percpu::count();
     for k in 1..n {
         let victim = (cpu + k) % n;
-        if let Some(mut rq) = CPUS[victim].rq.try_lock() {
-            if rq.len() > 0 {
-                if let Some(t) = rq.steal(cpu) {
-                    return Some(t);
-                }
-            }
+        if let Some(mut rq) = CPUS[victim].rq.try_lock()
+            && rq.len() > 0
+            && let Some(t) = rq.steal(cpu)
+        {
+            return Some(t);
         }
     }
     None
@@ -463,15 +456,6 @@ pub fn schedule() {
         if next.is_user() {
             Arch::fpu_restore((*next.fpu.get()).0.as_ptr());
         }
-    }
-    // User thread pointer (TLS).
-    if prev.is_user() {
-        if let Some(v) = crate::arch::user_tls_save() {
-            prev.tls.store(v, Ordering::Relaxed);
-        }
-    }
-    if next.is_user() {
-        crate::arch::user_tls_load(next.tls.load(Ordering::Relaxed));
     }
     Arch::set_kernel_stack(next.kstack.top());
     cs.slice.store(SLICE_TICKS, Ordering::Relaxed);
@@ -615,13 +599,13 @@ fn idle_loop() -> ! {
             continue;
         }
         // Try to steal work before halting.
-        if percpu::count() > 1 {
-            if let Some(t) = steal(hal::cpu_id()) {
-                cs.rq.lock().normal.push_front(t);
-                schedule();
-                hal::irq_enable();
-                continue;
-            }
+        if percpu::count() > 1
+            && let Some(t) = steal(hal::cpu_id())
+        {
+            cs.rq.lock().normal.push_front(t);
+            schedule();
+            hal::irq_enable();
+            continue;
         }
         cs.idle_since.store(hal::now_ns(), Ordering::Relaxed);
         hal::wait_for_interrupt(); // enables interrupts and halts
@@ -694,10 +678,10 @@ impl WaitQueue {
                 if cond() {
                     return true;
                 }
-                if let Some(d) = deadline {
-                    if hal::now_ns() >= d {
-                        return false;
-                    }
+                if let Some(d) = deadline
+                    && hal::now_ns() >= d
+                {
+                    return false;
                 }
                 if crate::proc::current_killed() {
                     return false;
@@ -721,11 +705,6 @@ impl WaitQueue {
         for t in ws {
             wake(&t);
         }
-    }
-
-    /// Number of threads currently waiting.
-    pub fn waiters(&self) -> usize {
-        self.waiters.lock().len()
     }
 
     pub fn wake_one(&self) {

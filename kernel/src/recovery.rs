@@ -95,12 +95,8 @@ fn write_report(pid: u32, name: &str, kind: i32, unix: u64, local: u64, uptime: 
 fn prune() {
     let Ok(dir) = fs::lookup(LOG_DIR) else { return };
     let Ok(ents) = dir.readdir() else { return };
-    let mut names: Vec<String> = ents
-        .iter()
-        .filter(|e| e.is_dir == 0)
-        .map(|e| String::from(e.name()))
-        .filter(|n| n.starts_with("crash-") && n.ends_with(".txt"))
-        .collect();
+    let mut names: Vec<String> =
+        ents.iter().filter(|e| e.is_dir == 0).map(|e| String::from(e.name())).filter(|n| n.starts_with("crash-") && n.ends_with(".txt")).collect();
     names.sort();
     if names.len() > KEEP_REPORTS {
         for n in &names[..names.len() - KEEP_REPORTS] {

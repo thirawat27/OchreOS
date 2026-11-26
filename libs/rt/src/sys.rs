@@ -3,6 +3,11 @@
 pub use abi::sys::*;
 
 #[cfg(target_arch = "x86_64")]
+/// Raw system call.
+///
+/// # Safety
+/// The arguments must be valid for call `n`: pointers the kernel reads or
+/// writes must refer to memory the caller owns for that purpose.
 #[inline(always)]
 pub unsafe fn syscall6(n: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> isize {
     let ret: isize;
@@ -19,6 +24,11 @@ pub unsafe fn syscall6(n: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4:
 }
 
 #[cfg(target_arch = "aarch64")]
+/// Raw system call.
+///
+/// # Safety
+/// The arguments must be valid for call `n`: pointers the kernel reads or
+/// writes must refer to memory the caller owns for that purpose.
 #[inline(always)]
 pub unsafe fn syscall6(n: usize, a0: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> isize {
     let ret: isize;

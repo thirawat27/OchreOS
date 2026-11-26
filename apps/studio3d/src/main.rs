@@ -30,12 +30,7 @@ fn build(scene: usize) -> Model {
             // The Ochre emblem: a ring with a sun inside.
             let ring = Mesh::torus(1.25, 0.24, 36);
             let sun = Mesh::sphere(0.55, 24);
-            Model {
-                parts: alloc::vec![
-                    (ring, Mat4::rotate_x(g3d::PI / 2.0), None),
-                    (sun, Mat4::translate(0.62, 0.62, 0.0), Some(0xffc864)),
-                ],
-            }
+            Model { parts: alloc::vec![(ring, Mat4::rotate_x(g3d::PI / 2.0), None), (sun, Mat4::translate(0.62, 0.62, 0.0), Some(0xffc864)),] }
         }
         2 => {
             // Planet with a ring and a moon.
@@ -193,7 +188,13 @@ fn main() -> i32 {
         renderer.view = Mat4::look_at(eye, v3(0.0, 0.0, 0.0), v3(0.0, 1.0, 0.0));
         let mut c = win.canvas();
         background(&mut c, view, t.dark);
-        floor_shadow(&mut c, view.x + view.w / 2, view.y + view.h * 80 / 100, (view.w as f32 * 1.6 / dist * 1.6) as i32, (view.h as f32 * 0.25 / dist * 1.6) as i32);
+        floor_shadow(
+            &mut c,
+            view.x + view.w / 2,
+            view.y + view.h * 80 / 100,
+            (view.w as f32 * 1.6 / dist * 1.6) as i32,
+            (view.h as f32 * 0.25 / dist * 1.6) as i32,
+        );
         let wobble = Mat4::rotate_y(now as f32 * 0.0004 * if scene == 3 { 1.0 } else { 0.0 });
         for (mesh, local, fixed) in &model.parts {
             let mut m = Material::new(fixed.unwrap_or(mat_color));
@@ -236,7 +237,12 @@ fn main() -> i32 {
             }
         }
         let tris: u32 = renderer.triangles;
-        let stats = [format!("{:.0} fps", fps), format!("{} {}", tris, tr("triangles")), format!("{} ms / {}", frame_ms, tr("frame")), format!("{}×{} · 64-bit", view.w, view.h)];
+        let stats = [
+            format!("{:.0} fps", fps),
+            format!("{} {}", tris, tr("triangles")),
+            format!("{} ms / {}", frame_ms, tr("frame")),
+            format!("{}×{} · 64-bit", view.w, view.h),
+        ];
         for (i, s) in stats.iter().enumerate() {
             ui::text(&mut c, 16, h - 110 + i as i32 * 22, s, t.text2);
         }

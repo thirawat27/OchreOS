@@ -140,7 +140,13 @@ fn content() -> Rect {
 impl App {
     fn new() -> App {
         let c = content();
-        let items = PAGES.iter().map(|p| { let (i, s) = page_info(*p); (i, tr(s)) }).collect();
+        let items = PAGES
+            .iter()
+            .map(|p| {
+                let (i, s) = page_info(*p);
+                (i, tr(s))
+            })
+            .collect();
         let theme_v = rt::config_get(config::THEME);
         let mut thumbs = Vec::new();
         for k in 0..gfx::wallpaper::NAMES.len() as i64 {
@@ -244,22 +250,22 @@ impl App {
                         self.set("wallpaper", k);
                     }
                 }
-                if self.browse.event(e) {
-                    if let Some(p) = dialog::open_file(&tr("Choose a picture"), "/home/Pictures", &["png", "bmp"]) {
-                        let ok = match rt::fs::read(&p) {
-                            Ok(data) if image::decode(&data).is_ok() => {
-                                let dst = if p.to_ascii_lowercase().ends_with(".bmp") { "/home/wallpaper.bmp" } else { "/home/wallpaper.png" };
-                                let _ = rt::fs::remove(if dst.ends_with("png") { "/home/wallpaper.bmp" } else { "/home/wallpaper.png" });
-                                rt::fs::write(dst, &data).is_ok()
-                            }
-                            _ => false,
-                        };
-                        if ok {
-                            self.set("wallpaper", 100);
-                            rt::win::wm_config(3, 0);
-                        } else {
-                            dialog::error(&tr("Settings"), &tr("This picture cannot be used as a wallpaper."));
+                if self.browse.event(e)
+                    && let Some(p) = dialog::open_file(&tr("Choose a picture"), "/home/Pictures", &["png", "bmp"])
+                {
+                    let ok = match rt::fs::read(&p) {
+                        Ok(data) if image::decode(&data).is_ok() => {
+                            let dst = if p.to_ascii_lowercase().ends_with(".bmp") { "/home/wallpaper.bmp" } else { "/home/wallpaper.png" };
+                            let _ = rt::fs::remove(if dst.ends_with("png") { "/home/wallpaper.bmp" } else { "/home/wallpaper.png" });
+                            rt::fs::write(dst, &data).is_ok()
                         }
+                        _ => false,
+                    };
+                    if ok {
+                        self.set("wallpaper", 100);
+                        rt::win::wm_config(3, 0);
+                    } else {
+                        dialog::error(&tr("Settings"), &tr("This picture cannot be used as a wallpaper."));
                     }
                 }
                 if self.effects.event(e) {
@@ -319,10 +325,10 @@ impl App {
                 }
             }
             Page::About => {
-                if self.recovery.event(e) {
-                    if let Err(e) = rt::proc::spawn("recovery", &[]) {
-                        dialog::error(&tr("Settings"), &format!("{}: {}", tr("Cannot start app"), abi::err::name(e)));
-                    }
+                if self.recovery.event(e)
+                    && let Err(e) = rt::proc::spawn("recovery", &[])
+                {
+                    dialog::error(&tr("Settings"), &format!("{}: {}", tr("Cannot start app"), abi::err::name(e)));
                 }
             }
             _ => {}
@@ -422,7 +428,8 @@ impl App {
                 let info = rt::audio::info();
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 66);
                 ui::card(&mut c, &t, r1, None);
-                let dev = if info.present != 0 { format!("{} · {} Hz · {} ch", cstr(&info.driver), info.rate, info.channels) } else { tr("No audio device found") };
+                let dev =
+                    if info.present != 0 { format!("{} · {} Hz · {} ch", cstr(&info.driver), info.rate, info.channels) } else { tr("No audio device found") };
                 row_label(&mut c, &t, r1, &tr("Output device"), &dev);
                 let r2 = Rect::new(cr.x, cr.y + 76, cr.w, 120);
                 ui::card(&mut c, &t, r2, None);
@@ -456,7 +463,10 @@ impl App {
                     (tr("Default gateway"), if n.has_ip != 0 { rt::net::fmt_ip(n.gateway) } else { "—".to_string() }),
                     (tr("DNS server"), if n.has_ip != 0 { rt::net::fmt_ip(n.dns) } else { "—".to_string() }),
                     (tr("Physical address (MAC)"), if n.up != 0 { mac } else { "—".to_string() }),
-                    (tr("Adapter"), { let d = cstr(&n.driver); if d.is_empty() { "—".to_string() } else { d } }),
+                    (tr("Adapter"), {
+                        let d = cstr(&n.driver);
+                        if d.is_empty() { "—".to_string() } else { d }
+                    }),
                     (tr("Packets sent / received"), format!("{} / {}", n.tx_packets, n.rx_packets)),
                 ];
                 for (i, (k, v)) in rows.iter().enumerate() {

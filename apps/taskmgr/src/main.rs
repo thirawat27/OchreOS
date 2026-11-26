@@ -187,18 +187,16 @@ fn main() -> i32 {
                 _ => {}
             }
             let do_end = end.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::DELETE);
-            if do_end {
-                if let Some(pid) = selected_pid {
-                    let name = m.rows.iter().find(|r| r.pid == pid).map(|r| r.name.clone()).unwrap_or_default();
-                    if name == "desktop" || pid <= 1 {
-                        dialog::error(&tr("Task Manager"), &tr("This system process cannot be ended."));
-                    } else if rt::proc::kill(pid).is_err() {
-                        dialog::error(&tr("Task Manager"), &format!("{} {}", tr("Cannot end"), name));
-                    } else {
-                        selected_pid = None;
-                        rt::time::sleep_ms(50);
-                        m.update();
-                    }
+            if do_end && let Some(pid) = selected_pid {
+                let name = m.rows.iter().find(|r| r.pid == pid).map(|r| r.name.clone()).unwrap_or_default();
+                if name == "desktop" || pid <= 1 {
+                    dialog::error(&tr("Task Manager"), &tr("This system process cannot be ended."));
+                } else if rt::proc::kill(pid).is_err() {
+                    dialog::error(&tr("Task Manager"), &format!("{} {}", tr("Cannot end"), name));
+                } else {
+                    selected_pid = None;
+                    rt::time::sleep_ms(50);
+                    m.update();
                 }
             }
         }
@@ -213,7 +211,14 @@ fn main() -> i32 {
         c.clear(t.bg);
         tabs.draw(&mut c, &t);
         let si = rt::sysinfo();
-        let summary = format!("{} {}   ·   CPU {:.0}%   ·   {} {}", m.rows.len(), tr("processes"), m.total_hist[HISTORY - 1] * 100.0, tr("Memory"), dialog::human_size(si.total_mem - si.free_mem));
+        let summary = format!(
+            "{} {}   ·   CPU {:.0}%   ·   {} {}",
+            m.rows.len(),
+            tr("processes"),
+            m.total_hist[HISTORY - 1] * 100.0,
+            tr("Memory"),
+            dialog::human_size(si.total_mem - si.free_mem)
+        );
         let sw = ui::measure(&summary);
         ui::text(&mut c, w - sw - 20, 21, &summary, t.text2);
         if tabs.selected == 0 {
@@ -225,7 +230,15 @@ fn main() -> i32 {
             let top = Rect::new(16, 62, w - 32, 170);
             let half = (top.w - 12) / 2;
             let cpu_now = m.total_hist[HISTORY - 1] * 100.0;
-            graph(&mut c, &t, Rect::new(top.x, top.y, half, top.h), &m.total_hist, t.accent, &tr("CPU (all cores)"), &format!("{:.0}%  ·  {} {}", cpu_now, si.ncpu, tr("cores")));
+            graph(
+                &mut c,
+                &t,
+                Rect::new(top.x, top.y, half, top.h),
+                &m.total_hist,
+                t.accent,
+                &tr("CPU (all cores)"),
+                &format!("{:.0}%  ·  {} {}", cpu_now, si.ncpu, tr("cores")),
+            );
             let mem_used = si.total_mem - si.free_mem;
             graph(
                 &mut c,

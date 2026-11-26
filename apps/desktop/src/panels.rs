@@ -112,7 +112,13 @@ impl Quick {
             Tile::Network => {
                 let n = rt::net::info();
                 let on = n.up != 0 && n.has_ip != 0;
-                let sub = if on { rt::net::fmt_ip(n.ip) } else if n.up != 0 { tr("Connecting…") } else { tr("Not connected") };
+                let sub = if on {
+                    rt::net::fmt_ip(n.ip)
+                } else if n.up != 0 {
+                    tr("Connecting…")
+                } else {
+                    tr("Not connected")
+                };
                 (on, tr("Ethernet"), sub, Icon::Network)
             }
         }
@@ -125,7 +131,13 @@ impl Quick {
         panel_bg(&mut c, &t, QW, QH);
         for (i, (on, title, sub, icon)) in tiles.iter().enumerate() {
             let r = tile_rect(i);
-            let bg = if *on { t.accent } else if self.hover == Some(i) { t.surface_hover } else { color::alpha(t.surface, if t.dark { 120 } else { 200 }) };
+            let bg = if *on {
+                t.accent
+            } else if self.hover == Some(i) {
+                t.surface_hover
+            } else {
+                color::alpha(t.surface, if t.dark { 120 } else { 200 })
+            };
             c.round_rect(r, 12, bg);
             if !*on {
                 c.round_rect_outline(r, 12, t.border);
@@ -310,7 +322,11 @@ impl Calendar {
         ui::text(&mut c, 22, 60, &today, t.accent);
         c.hline(16, 88, CW - 32, t.border);
         // month header + navigation
-        let title = if th { format!("{} {}", MONTHS_TH[self.month as usize - 1], self.year + 543) } else { format!("{} {}", MONTHS_EN[self.month as usize - 1], self.year) };
+        let title = if th {
+            format!("{} {}", MONTHS_TH[self.month as usize - 1], self.year + 543)
+        } else {
+            format!("{} {}", MONTHS_EN[self.month as usize - 1], self.year)
+        };
         ui::text_styled(&mut c, 20, 102, &title, 14.0, Style::Bold, t.text);
         for i in 0..2u8 {
             let r = nav_rect(i);
@@ -339,7 +355,13 @@ impl Calendar {
             }
             let s = format!("{}", d);
             let w = ui::measure(&s);
-            let col = if is_today { t.on_accent } else if k % 7 >= 5 { t.text2 } else { t.text };
+            let col = if is_today {
+                t.on_accent
+            } else if k % 7 >= 5 {
+                t.text2
+            } else {
+                t.text
+            };
             ui::text(&mut c, r.x + (30 - w) / 2, r.y + (30 - ui::line_height()) / 2, &s, col);
         }
         self.win.present_all();

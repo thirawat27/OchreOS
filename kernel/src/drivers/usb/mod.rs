@@ -259,8 +259,7 @@ impl ConfigDesc {
         }
         // A high-speed hub with several transaction translators announces
         // them as an alternate setting with protocol 2.
-        let mtt: Vec<(u8, u8)> =
-            cfg.interfaces.iter().filter(|f| f.alt != 0 && f.class == 0x09 && f.protocol == 2).map(|f| (f.number, f.alt)).collect();
+        let mtt: Vec<(u8, u8)> = cfg.interfaces.iter().filter(|f| f.alt != 0 && f.class == 0x09 && f.protocol == 2).map(|f| (f.number, f.alt)).collect();
         for (number, alt) in mtt {
             if let Some(f) = cfg.interfaces.iter_mut().find(|f| f.number == number && f.alt == 0) {
                 f.mtt_alt = Some(alt);

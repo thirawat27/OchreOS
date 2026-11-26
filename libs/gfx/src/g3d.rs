@@ -75,7 +75,7 @@ pub fn tan(a: f32) -> f32 {
 }
 
 pub fn clamp01(x: f32) -> f32 {
-    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+    x.clamp(0.0, 1.0)
 }
 
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -108,7 +108,14 @@ pub mod ease {
         t * t * t
     }
     pub fn in_out_cubic(t: f32) -> f32 {
-        if t < 0.5 { 4.0 * t * t * t } else { 1.0 - { let u = -2.0 * t + 2.0; u * u * u } / 2.0 }
+        if t < 0.5 {
+            4.0 * t * t * t
+        } else {
+            1.0 - {
+                let u = -2.0 * t + 2.0;
+                u * u * u
+            } / 2.0
+        }
     }
     /// Overshoots a little before settling (springy).
     pub fn out_back(t: f32) -> f32 {
@@ -259,6 +266,7 @@ impl Mat4 {
 /// screen point (`cx`, `cy`), rotated by `rx`/`ry` (radians) around its
 /// centre, scaled by `scale`, viewed from a camera `dist` pixels in front of
 /// the screen. Returns the 4 screen corners (TL, TR, BR, BL).
+#[allow(clippy::too_many_arguments)]
 pub fn card_corners(w: f32, h: f32, cx: f32, cy: f32, rx: f32, ry: f32, scale: f32, dist: f32) -> [(f32, f32); 4] {
     let m = Mat4::rotate_x(rx).mul(&Mat4::rotate_y(ry));
     let hw = w * scale / 2.0;
@@ -290,11 +298,7 @@ fn square_to_quad(q: &[(f32, f32); 4]) -> [f32; 9] {
         (0.0, 0.0)
     } else {
         let den = dx1 * dy2 - dx2 * dy1;
-        if abs(den) < 1e-9 {
-            (0.0, 0.0)
-        } else {
-            ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)
-        }
+        if abs(den) < 1e-9 { (0.0, 0.0) } else { ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den) }
     };
     // maps (u, v) -> (x, y): x = (a u + b v + c) / (g u + h v + 1)
     let a = x1 - x0 + g * x1;
@@ -612,7 +616,10 @@ impl Renderer {
             zbuf: vec![f32::MAX; (w * h) as usize],
             view: Mat4::IDENTITY,
             proj: Mat4::perspective(PI / 4.0, w as f32 / h as f32, 0.1, 100.0),
-            lights: alloc::vec![Light { dir: v3(-0.4, 0.7, 0.6).norm(), color: (1.0, 0.97, 0.92) }, Light { dir: v3(0.6, -0.2, 0.4).norm(), color: (0.35, 0.45, 0.7) }],
+            lights: alloc::vec![
+                Light { dir: v3(-0.4, 0.7, 0.6).norm(), color: (1.0, 0.97, 0.92) },
+                Light { dir: v3(0.6, -0.2, 0.4).norm(), color: (0.35, 0.45, 0.7) }
+            ],
             triangles: 0,
         }
     }
@@ -642,7 +649,14 @@ impl Renderer {
                 let vp = mv.apply(*p);
                 let clip = self.proj.apply4(vp);
                 let iw = if clip[3].abs_nonzero() { 1.0 / clip[3] } else { 0.0 };
-                Vtx { sx: (clip[0] * iw * 0.5 + 0.5) * w, sy: (1.0 - (clip[1] * iw * 0.5 + 0.5)) * h, z: clip[2] * iw, inv_w: iw, n: mv.apply_dir(*n).norm(), p: vp }
+                Vtx {
+                    sx: (clip[0] * iw * 0.5 + 0.5) * w,
+                    sy: (1.0 - (clip[1] * iw * 0.5 + 0.5)) * h,
+                    z: clip[2] * iw,
+                    inv_w: iw,
+                    n: mv.apply_dir(*n).norm(),
+                    p: vp,
+                }
             })
             .collect();
         for t in &mesh.tris {
@@ -769,7 +783,7 @@ mod tests {
         }
         assert!(abs(sin(PI / 6.0) - 0.5) < 1e-3);
         assert!(abs(cos(PI / 3.0) - 0.5) < 1e-3);
-        assert!(abs(sqrt(2.0) - 1.414_213_5) < 1e-5);
+        assert!(abs(sqrt(2.0) - core::f32::consts::SQRT_2) < 1e-5);
         assert!(abs(sqrt(1e6) - 1000.0) < 1e-2);
     }
 

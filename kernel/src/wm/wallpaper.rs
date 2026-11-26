@@ -20,7 +20,11 @@ pub fn cover64(src: &[Px], sw: i32, sh: i32, w: i32, h: i32) -> Vec<Px> {
         return out;
     }
     // scale = max(w/sw, h/sh); visible source window (cx, cy, cw, ch) in 1/256 px
-    let (cw, ch) = if (w as i64) * (sh as i64) > (h as i64) * (sw as i64) { (sw as i64 * 256, sw as i64 * 256 * h as i64 / w as i64) } else { (sh as i64 * 256 * w as i64 / h as i64, sh as i64 * 256) };
+    let (cw, ch) = if (w as i64) * (sh as i64) > (h as i64) * (sw as i64) {
+        (sw as i64 * 256, sw as i64 * 256 * h as i64 / w as i64)
+    } else {
+        (sh as i64 * 256 * w as i64 / h as i64, sh as i64 * 256)
+    };
     let cx = (sw as i64 * 256 - cw) / 2;
     let cy = (sh as i64 * 256 - ch) / 2;
     for y in 0..h {

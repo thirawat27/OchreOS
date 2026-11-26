@@ -19,12 +19,7 @@ impl MemDev {
     }
     pub fn from_vec(v: Vec<u8>) -> Self {
         assert_eq!(v.len() % 512, 0);
-        MemDev {
-            data: RefCell::new(v),
-            reads: Cell::new(0),
-            writes: Cell::new(0),
-            sectors_read: Cell::new(0),
-        }
+        MemDev { data: RefCell::new(v), reads: Cell::new(0), writes: Cell::new(0), sectors_read: Cell::new(0) }
     }
     pub fn into_vec(self) -> Vec<u8> {
         self.data.into_inner()
@@ -47,8 +42,7 @@ impl BlockDev for MemDev {
         }
         buf.copy_from_slice(&d[start..end]);
         self.reads.set(self.reads.get() + 1);
-        self.sectors_read
-            .set(self.sectors_read.get() + buf.len() as u64 / 512);
+        self.sectors_read.set(self.sectors_read.get() + buf.len() as u64 / 512);
         Ok(())
     }
     fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {

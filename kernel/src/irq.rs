@@ -60,7 +60,7 @@ pub fn alloc_msi(h: Handler, ctx: usize) -> Option<(u32, u64, u32)> {
         return None;
     }
     register(v, h, ctx);
-    let dest = crate::percpu::get(0).hw_id.load(Ordering::Relaxed) as u64;
+    let dest = crate::percpu::get(0).hw_id.load(Ordering::Relaxed);
     Some((v, 0xfee0_0000 | (dest << 12), v))
 }
 

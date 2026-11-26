@@ -48,15 +48,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new(bs: usize, capacity: usize) -> Cache {
-        Cache {
-            bs,
-            capacity: capacity.max(MIN_CAPACITY),
-            slots: Vec::new(),
-            map: BTreeMap::new(),
-            free: Vec::new(),
-            tick: 0,
-            dirty_meta: 0,
-        }
+        Cache { bs, capacity: capacity.max(MIN_CAPACITY), slots: Vec::new(), map: BTreeMap::new(), free: Vec::new(), tick: 0, dirty_meta: 0 }
     }
 
     /// Number of dirty metadata blocks (waiting for the next commit).

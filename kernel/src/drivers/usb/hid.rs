@@ -114,11 +114,8 @@ fn parse_report_desc(d: &[u8]) -> (Vec<Field>, bool) {
                 let variable = u & 2 != 0;
                 let relative = u & 4 != 0;
                 for k in 0..g.count {
-                    let usage = if let (Some(lo), Some(hi)) = (umin, umax) {
-                        (lo + k).min(hi)
-                    } else {
-                        usages.get(k as usize).or(usages.last()).copied().unwrap_or(0)
-                    };
+                    let usage =
+                        if let (Some(lo), Some(hi)) = (umin, umax) { (lo + k).min(hi) } else { usages.get(k as usize).or(usages.last()).copied().unwrap_or(0) };
                     if !constant && variable {
                         fields.push(Field {
                             report_id: g.id,
@@ -355,10 +352,10 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
             }
         }
     };
-    if matches!(kind, Kind::BootKeyboard | Kind::BootMouse) {
-        if let Err(e) = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_PROTOCOL, PROTOCOL_BOOT, iface, &[]) {
-            klog!("usb-hid: slot {}: SET_PROTOCOL failed ({:?})", dev.slot, e);
-        }
+    if matches!(kind, Kind::BootKeyboard | Kind::BootMouse)
+        && let Err(e) = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_PROTOCOL, PROTOCOL_BOOT, iface, &[])
+    {
+        klog!("usb-hid: slot {}: SET_PROTOCOL failed ({:?})", dev.slot, e);
     }
     // Report only on change; a STALL here is allowed (mice often refuse).
     let _ = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_IDLE, 0, iface, &[]);
@@ -378,15 +375,7 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
         klog!("usb-hid: slot {}: could not start the interrupt pipe", dev.slot);
         return None;
     }
-    klog!(
-        "usb-hid: slot {} interface {}: {} {:04x}:{:04x}, endpoint {:#x}",
-        dev.slot,
-        i.number,
-        what,
-        d.vendor,
-        d.product,
-        ep.address
-    );
+    klog!("usb-hid: slot {} interface {}: {} {:04x}:{:04x}, endpoint {:#x}", dev.slot, i.number, what, d.vendor, d.product, ep.address);
     Some(Box::new(HidDriver(hid)))
 }
 

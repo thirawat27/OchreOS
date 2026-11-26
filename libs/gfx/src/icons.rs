@@ -253,9 +253,9 @@ pub fn blit(c: &mut Canvas, b: &Bitmap, x: i32, y: i32, size: i32, tint: Option<
             for (p, wgt) in taps {
                 let pa = color::a(p) as u64 * wgt;
                 a += pa;
-                r += color::r(p) as u64 * pa >> 16;
-                g += color::g(p) as u64 * pa >> 16;
-                bl += color::b(p) as u64 * pa >> 16;
+                r += (color::r(p) as u64 * pa) >> 16;
+                g += (color::g(p) as u64 * pa) >> 16;
+                bl += (color::b(p) as u64 * pa) >> 16;
             }
             if a == 0 {
                 continue;
@@ -303,23 +303,119 @@ pub fn caption(c: &mut Canvas, kind: u8, cx: i32, cy: i32, col: Px) {
 pub fn app_name(app: &str, lang: u32) -> &str {
     let th = lang == 1;
     match app {
-        "files" => if th { "ไฟล์" } else { "Files" },
-        "terminal" => if th { "เทอร์มินัล" } else { "Terminal" },
-        "notepad" => if th { "โน้ต" } else { "Notepad" },
-        "browser" => if th { "เบราว์เซอร์" } else { "Browser" },
-        "calc" => if th { "เครื่องคิดเลข" } else { "Calculator" },
-        "settings" => if th { "การตั้งค่า" } else { "Settings" },
-        "mines" => if th { "กู้ระเบิด" } else { "Mines" },
-        "snake" => if th { "งู" } else { "Snake" },
-        "paint" => if th { "วาดภาพ" } else { "Paint" },
-        "taskmgr" => if th { "ตัวจัดการงาน" } else { "Task Manager" },
-        "imageview" => if th { "รูปภาพ" } else { "Photos" },
-        "wavplay" => if th { "เพลง" } else { "Music" },
+        "files" => {
+            if th {
+                "ไฟล์"
+            } else {
+                "Files"
+            }
+        }
+        "terminal" => {
+            if th {
+                "เทอร์มินัล"
+            } else {
+                "Terminal"
+            }
+        }
+        "notepad" => {
+            if th {
+                "โน้ต"
+            } else {
+                "Notepad"
+            }
+        }
+        "browser" => {
+            if th {
+                "เบราว์เซอร์"
+            } else {
+                "Browser"
+            }
+        }
+        "calc" => {
+            if th {
+                "เครื่องคิดเลข"
+            } else {
+                "Calculator"
+            }
+        }
+        "settings" => {
+            if th {
+                "การตั้งค่า"
+            } else {
+                "Settings"
+            }
+        }
+        "mines" => {
+            if th {
+                "กู้ระเบิด"
+            } else {
+                "Mines"
+            }
+        }
+        "snake" => {
+            if th {
+                "งู"
+            } else {
+                "Snake"
+            }
+        }
+        "paint" => {
+            if th {
+                "วาดภาพ"
+            } else {
+                "Paint"
+            }
+        }
+        "taskmgr" => {
+            if th {
+                "ตัวจัดการงาน"
+            } else {
+                "Task Manager"
+            }
+        }
+        "imageview" => {
+            if th {
+                "รูปภาพ"
+            } else {
+                "Photos"
+            }
+        }
+        "wavplay" => {
+            if th {
+                "เพลง"
+            } else {
+                "Music"
+            }
+        }
         "doom" => "DOOM",
-        "shot" => if th { "จับภาพหน้าจอ" } else { "Screenshot" },
-        "studio3d" => if th { "สตูดิโอ 3 มิติ" } else { "3D Studio" },
-        "launcher" => if th { "เริ่ม" } else { "Start" },
-        "recovery" => if th { "ซ่อมแซมและกู้คืน" } else { "Repair & Recovery" },
+        "shot" => {
+            if th {
+                "จับภาพหน้าจอ"
+            } else {
+                "Screenshot"
+            }
+        }
+        "studio3d" => {
+            if th {
+                "สตูดิโอ 3 มิติ"
+            } else {
+                "3D Studio"
+            }
+        }
+        "launcher" => {
+            if th {
+                "เริ่ม"
+            } else {
+                "Start"
+            }
+        }
+        "recovery" => {
+            if th {
+                "ซ่อมแซมและกู้คืน"
+            } else {
+                "Repair & Recovery"
+            }
+        }
         other => other,
     }
 }

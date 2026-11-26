@@ -51,10 +51,32 @@ pub fn cpuid(leaf: u32, sub: u32) -> (u32, u32, u32, u32) {
     let r = core::arch::x86_64::__cpuid_count(leaf, sub);
     (r.eax, r.ebx, r.ecx, r.edx)
 }
-pub unsafe fn read_cr0() -> u64 { let v; unsafe { asm!("mov {}, cr0", out(reg) v) }; v }
-pub unsafe fn write_cr0(v: u64) { unsafe { asm!("mov cr0, {}", in(reg) v) } }
-pub unsafe fn read_cr2() -> u64 { let v; unsafe { asm!("mov {}, cr2", out(reg) v) }; v }
-pub unsafe fn read_cr3() -> u64 { let v; unsafe { asm!("mov {}, cr3", out(reg) v) }; v }
-pub unsafe fn write_cr3(v: u64) { unsafe { asm!("mov cr3, {}", in(reg) v) } }
-pub unsafe fn read_cr4() -> u64 { let v; unsafe { asm!("mov {}, cr4", out(reg) v) }; v }
-pub unsafe fn write_cr4(v: u64) { unsafe { asm!("mov cr4, {}", in(reg) v) } }
+pub unsafe fn read_cr0() -> u64 {
+    let v;
+    unsafe { asm!("mov {}, cr0", out(reg) v) };
+    v
+}
+pub unsafe fn write_cr0(v: u64) {
+    unsafe { asm!("mov cr0, {}", in(reg) v) }
+}
+pub unsafe fn read_cr2() -> u64 {
+    let v;
+    unsafe { asm!("mov {}, cr2", out(reg) v) };
+    v
+}
+pub unsafe fn read_cr3() -> u64 {
+    let v;
+    unsafe { asm!("mov {}, cr3", out(reg) v) };
+    v
+}
+pub unsafe fn write_cr3(v: u64) {
+    unsafe { asm!("mov cr3, {}", in(reg) v) }
+}
+pub unsafe fn read_cr4() -> u64 {
+    let v;
+    unsafe { asm!("mov {}, cr4", out(reg) v) };
+    v
+}
+pub unsafe fn write_cr4(v: u64) {
+    unsafe { asm!("mov cr4, {}", in(reg) v) }
+}

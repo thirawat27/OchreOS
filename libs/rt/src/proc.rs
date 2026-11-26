@@ -27,26 +27,17 @@ pub fn spawn(path: &str, args: &[&str]) -> Result<u32, isize> {
     check(call4(sys::SPAWN, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len())).map(|p| p as u32)
 }
 
-/// A program started by [`spawn_ex`].
-#[derive(Clone, Copy, Debug)]
-pub struct Spawned {
-    pub pid: u32,
-    /// The program is a Linux executable (it uses the stdio descriptors).
-    pub linux: bool,
-}
-
 /// Start a program with descriptors `stdio` (-1 for none) as its 0, 1, 2
-/// and `cwd` (empty for the default) as its working directory. Native
-/// programs only get the descriptors with `abi::spawn::NATIVE_STDIO`.
-pub fn spawn_ex(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], flags: u32) -> Result<Spawned, isize> {
+/// and `cwd` (empty for the default) as its working directory. The
+/// program's [`println!`](crate::println) output then goes to descriptor 1.
+pub fn spawn_ex(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3]) -> Result<u32, isize> {
     let mut a = String::new();
     for x in args {
         a.push_str(x);
         a.push('\0');
     }
-    let mut ex = abi::SpawnEx { stdio, flags, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64, ..Default::default() };
-    let pid = check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &mut ex as *mut abi::SpawnEx as usize))?;
-    Ok(Spawned { pid: pid as u32, linux: ex.personality == abi::spawn::LINUX })
+    let ex = abi::SpawnEx { stdio, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64, ..Default::default() };
+    check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &ex as *const abi::SpawnEx as usize)).map(|p| p as u32)
 }
 
 /// Create a pipe; returns (read fd, write fd). `flags`: `abi::pipe`.

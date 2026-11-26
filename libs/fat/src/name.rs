@@ -11,9 +11,7 @@ const MAX_LFN_UNITS: usize = 255;
 
 /// The VFAT checksum of an 11-byte short name, stored in every LFN entry.
 pub(crate) fn lfn_checksum(short: &[u8; 11]) -> u8 {
-    short.iter().fold(0u8, |sum, &b| {
-        (sum >> 1).wrapping_add(sum << 7).wrapping_add(b)
-    })
+    short.iter().fold(0u8, |sum, &b| (sum >> 1).wrapping_add(sum << 7).wrapping_add(b))
 }
 
 /// Characters allowed in a short name (besides bytes >= 0x80, which we never
@@ -25,32 +23,18 @@ fn is_short_char(c: u8) -> bool {
 /// Human-readable form of a short name (`BASE.EXT`), honouring the NT
 /// lowercase flags. Bytes >= 0x80 are interpreted as Latin-1.
 pub(crate) fn short_display(name: &[u8; 11], ntres: u8) -> String {
-    let base_len = name[..8]
-        .iter()
-        .rposition(|&b| b != b' ')
-        .map_or(0, |p| p + 1);
-    let ext_len = name[8..]
-        .iter()
-        .rposition(|&b| b != b' ')
-        .map_or(0, |p| p + 1);
+    let base_len = name[..8].iter().rposition(|&b| b != b' ').map_or(0, |p| p + 1);
+    let ext_len = name[8..].iter().rposition(|&b| b != b' ').map_or(0, |p| p + 1);
     let mut s = String::with_capacity(12);
     for (i, &b) in name[..base_len].iter().enumerate() {
         let b = if i == 0 && b == 0x05 { 0xE5 } else { b };
-        let b = if ntres & NTRES_LOWER_BASE != 0 {
-            b.to_ascii_lowercase()
-        } else {
-            b
-        };
+        let b = if ntres & NTRES_LOWER_BASE != 0 { b.to_ascii_lowercase() } else { b };
         s.push(b as char);
     }
     if ext_len > 0 {
         s.push('.');
         for &b in &name[8..8 + ext_len] {
-            let b = if ntres & NTRES_LOWER_EXT != 0 {
-                b.to_ascii_lowercase()
-            } else {
-                b
-            };
+            let b = if ntres & NTRES_LOWER_EXT != 0 { b.to_ascii_lowercase() } else { b };
             s.push(b as char);
         }
     }
@@ -59,17 +43,10 @@ pub(crate) fn short_display(name: &[u8; 11], ntres: u8) -> String {
 
 /// Validate a long file name and return its UTF-16 encoding.
 pub(crate) fn validate_long(name: &str) -> Result<Vec<u16>, Error> {
-    if name.is_empty() || name == "." || name == ".." || name.ends_with(' ') || name.ends_with('.')
-    {
+    if name.is_empty() || name == "." || name == ".." || name.ends_with(' ') || name.ends_with('.') {
         return Err(Error::InvalidName);
     }
-    let bad = |c: char| {
-        (c as u32) < 0x20
-            || matches!(
-                c,
-                '"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|' | '\u{7f}'
-            )
-    };
+    let bad = |c: char| (c as u32) < 0x20 || matches!(c, '"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|' | '\u{7f}');
     if name.chars().any(bad) {
         return Err(Error::InvalidName);
     }
@@ -135,13 +112,7 @@ fn basis(name: &str) -> Basis {
         lossy = true;
         Some(b'_')
     };
-    let mut out = Basis {
-        base: [b' '; 8],
-        base_len: 0,
-        ext: [b' '; 3],
-        ext_len: 0,
-        lossy: false,
-    };
+    let mut out = Basis { base: [b' '; 8], base_len: 0, ext: [b' '; 3], ext_len: 0, lossy: false };
     let mut truncated = false;
     for c in b.chars() {
         if let Some(x) = conv(c) {
@@ -238,9 +209,7 @@ pub(crate) fn lfn_entries(units: &[u16], checksum: u8) -> Vec<[u8; ENTRY_SIZE]> 
 
 /// Decode UTF-16 to a `String`, replacing unpaired surrogates.
 pub(crate) fn decode_utf16(units: &[u16]) -> String {
-    char::decode_utf16(units.iter().copied())
-        .map(|r| r.unwrap_or('\u{FFFD}'))
-        .collect()
+    char::decode_utf16(units.iter().copied()).map(|r| r.unwrap_or('\u{FFFD}')).collect()
 }
 
 #[cfg(test)]
@@ -253,10 +222,7 @@ mod tests {
 
     #[test]
     fn exact() {
-        assert_eq!(
-            exact_short("README.TXT").as_ref().map(s),
-            Some("README  TXT")
-        );
+        assert_eq!(exact_short("README.TXT").as_ref().map(s), Some("README  TXT"));
         assert_eq!(exact_short("A").as_ref().map(s), Some("A          "));
         assert!(exact_short("readme.txt").is_none());
         assert!(exact_short("TOOLONGNAME.TXT").is_none());
@@ -268,30 +234,15 @@ mod tests {
 
     #[test]
     fn generate() {
-        assert_eq!(
-            s(&generate_short("Readme.txt", &[]).unwrap()),
-            "README  TXT"
-        );
-        assert_eq!(
-            s(&generate_short("Long File Name.text", &[]).unwrap()),
-            "LONGFI~1TEX"
-        );
+        assert_eq!(s(&generate_short("Readme.txt", &[]).unwrap()), "README  TXT");
+        assert_eq!(s(&generate_short("Long File Name.text", &[]).unwrap()), "LONGFI~1TEX");
         let one = generate_short("Long File Name.text", &[]).unwrap();
-        assert_eq!(
-            s(&generate_short("Long File Name 2.text", &[one]).unwrap()),
-            "LONGFI~2TEX"
-        );
-        assert_eq!(
-            s(&generate_short("เอกสาร.txt", &[]).unwrap()),
-            "______~1TXT"
-        );
+        assert_eq!(s(&generate_short("Long File Name 2.text", &[one]).unwrap()), "LONGFI~2TEX");
+        assert_eq!(s(&generate_short("เอกสาร.txt", &[]).unwrap()), "______~1TXT");
         assert_eq!(s(&generate_short(".bashrc", &[]).unwrap()), "BASHRC~1   ");
         assert_eq!(s(&generate_short("a+b.c", &[]).unwrap()), "A_B~1   C  ");
         let r = *b"README  TXT";
-        assert_eq!(
-            s(&generate_short("readme.txt", &[r]).unwrap()),
-            "README~1TXT"
-        );
+        assert_eq!(s(&generate_short("readme.txt", &[r]).unwrap()), "README~1TXT");
     }
 
     #[test]
@@ -301,9 +252,7 @@ mod tests {
         let n = *b"LONGFI~1TXT";
         let mut sum: u8 = 0;
         for &b in &n {
-            sum = (if sum & 1 != 0 { 0x80u8 } else { 0 })
-                .wrapping_add(sum >> 1)
-                .wrapping_add(b);
+            sum = (if sum & 1 != 0 { 0x80u8 } else { 0 }).wrapping_add(sum >> 1).wrapping_add(b);
         }
         assert_eq!(lfn_checksum(&n), sum);
         let units: Vec<u16> = "abcdefghijklmn".encode_utf16().collect();
