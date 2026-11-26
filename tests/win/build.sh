@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")/../.."
 CC=${CC:-x86_64-w64-mingw32-gcc}
 mkdir -p build/win
-for p in hello files input; do
+for p in hello files input more; do
     $CC -O2 -o build/win/$p.exe tests/win/$p.c
 done
 $CC -O2 -mwindows -o build/win/msgbox.exe tests/win/msgbox.c

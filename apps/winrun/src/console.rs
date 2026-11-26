@@ -64,7 +64,8 @@ struct View {
     pending: String,
     /// Rows scrolled up from the bottom (0 follows the output).
     scroll: usize,
-    cw: i32,
+    /// Cell width (fractional: glyph advances are not whole pixels).
+    cw: f32,
     lh: i32,
     exit_shown: bool,
     caret_on: bool,
@@ -73,7 +74,11 @@ struct View {
 
 impl View {
     fn cols(&self, win: &Window) -> usize {
-        (((win.width - 2 * PAD) / self.cw.max(1)).max(10)) as usize
+        (((win.width - 2 * PAD) as f32 / self.cw) as usize).max(10)
+    }
+    /// Left edge of column `col`.
+    fn x(&self, col: usize) -> i32 {
+        PAD + (col as f32 * self.cw + 0.5) as i32
     }
     fn rows(&self, win: &Window) -> usize {
         (((win.height - 2 * PAD) / self.lh.max(1)).max(1)) as usize
@@ -149,9 +154,9 @@ fn draw(win: &mut Window, v: &View) {
                 s.push(row[col].ch);
                 col += 1;
             }
-            let x = PAD + start as i32 * v.cw;
+            let x = v.x(start);
             if attr >> 4 != 0 {
-                c.set_rect(Rect::new(x, y, (col - start) as i32 * v.cw, v.lh), pal(attr >> 4));
+                c.set_rect(Rect::new(x, y, v.x(col) - x, v.lh), pal(attr >> 4));
             }
             f.draw(&mut c, x, y, &s, SIZE, Style::Mono, pal(attr & 15));
         }
@@ -159,7 +164,7 @@ fn draw(win: &mut Window, v: &View) {
     if let Some((r, col)) = caret {
         if !exited && v.caret_on && r >= top && r < top + nrows {
             let y = PAD + (r - top) as i32 * v.lh;
-            c.set_rect(Rect::new(PAD + col as i32 * v.cw, y + v.lh - 3, v.cw, 2), pal(7));
+            c.set_rect(Rect::new(v.x(col), y + v.lh - 3, v.x(col + 1) - v.x(col), 2), pal(7));
         }
     }
     win.invalidate_all();
@@ -239,9 +244,9 @@ fn key_event(e: &Event, v: &mut View, win: &Window) {
 /// Run the console window until the user closes it. Returns the program's exit code.
 pub fn run(title: &str) -> i32 {
     let f = fonts();
-    let cw = f.measure("M", SIZE, Style::Mono).max(1);
+    let cw = (f.measure(&"M".repeat(100), SIZE, Style::Mono) as f32 / 100.0).max(1.0);
     let lh = f.line_height(SIZE).max(1);
-    let mut win = Window::resizable(title, 80 * cw + 2 * PAD, 25 * lh + 2 * PAD);
+    let mut win = Window::resizable(title, (80.0 * cw) as i32 + 2 * PAD, 25 * lh + 2 * PAD);
     let mut v = View { title: String::from(title), pending: String::new(), scroll: 0, cw, lh, exit_shown: false, caret_on: true, blink: 0 };
     rt::win::timer_set(TIMER, 30);
     let mut code = 0;

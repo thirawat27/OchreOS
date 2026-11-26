@@ -3640,6 +3640,8 @@ exports! {
     "_isatty" => _isatty,
     "_isctype" => _isctype,
     "_isnan" => _isnan,
+    "_ismbblead" => ret0,
+    "_ismbbtrail" => ret0,
     "_itoa" => _itoa,
     "_kbhit" => _kbhit,
     "_lock" => _lock,
