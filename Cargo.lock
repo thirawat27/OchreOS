@@ -510,6 +510,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpt"
+version = "0.1.0"
+
+[[package]]
 name = "group"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -608,6 +612,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "installer"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "ext4",
+ "fat",
+ "gfx",
+ "gpt",
+ "rt",
+ "sha256",
+ "ui",
 ]
 
 [[package]]

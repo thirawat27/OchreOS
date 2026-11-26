@@ -2,6 +2,7 @@ about: The installer (boot menu entry "Install Ochre OS") puts the system on a b
 machine: boot=install, disk2=512
 markers: init: install mode | ): ready
 forbidden: installer: failed
+after: installer: 100% Done
 timeout: 300
 script:
 wait installer: ready
@@ -10,6 +11,5 @@ key ret
 sleep 1500
 key ret
 wait installer: installed on
-after: installer: 100% Done
 post:
 installed-boots

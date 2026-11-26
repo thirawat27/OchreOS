@@ -455,7 +455,7 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
 /// The USB stick image attached when it exists.
 /// The suite's extra disk (`disk2=<MiB>`).
 pub fn extra_disk_path(arch: Arch) -> PathBuf {
-    crate::image_path(&format!("suite-disk2-{}.img", arch.name()))
+    crate::image_path(&format!("disk2-{}.img", arch.name()))
 }
 
 pub fn usb_stick_path(arch: Arch) -> PathBuf {

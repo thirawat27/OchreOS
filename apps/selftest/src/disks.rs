@@ -2,7 +2,8 @@
 //! files (`BOOT_FILE`): mostly refusals. Nothing here writes to a disk: a
 //! disk that is free is only opened, read and closed.
 
-use rt::abi::{boot_file, disk, err, open, seek, sys};
+use rt::abi::{boot_file, disk, err, open, seek};
+use rt::sys;
 use rt::{proc, user};
 
 fn check_all(name: &str, checks: &[bool]) -> bool {

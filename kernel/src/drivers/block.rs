@@ -188,6 +188,9 @@ impl crate::fs::Inode for RawDisk {
     fn sync(&self) -> crate::fs::FsResult<()> {
         self.dev.flush().map_err(|_| -abi::err::EIO)
     }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
 }
 
 impl Drop for RawDisk {
