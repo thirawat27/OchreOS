@@ -269,7 +269,7 @@ impl FatVolume {
 }
 
 /// Append a block to [`STARTUP_REPORT`].
-fn record_startup(mount: &str, source: &str, reason: &str, body: &str) {
+pub(super) fn record_startup(mount: &str, source: &str, reason: &str, body: &str) {
     let mut s = super::read_file(STARTUP_REPORT).map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default();
     s.push_str(&format!("volume\t{}\t{}\t{}\ttime={}\n", mount, source, reason, crate::time::unix_time()));
     s.push_str(body);

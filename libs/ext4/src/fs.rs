@@ -39,6 +39,38 @@ fn default_clock() -> u64 {
     0
 }
 
+/// Whether the superblock's geometry is usable on a device of `sectors`
+/// sectors (block, group and inode sizes, counts).
+pub(crate) fn geometry_ok(sb: &Superblock, sectors: u64) -> Result<(), Error> {
+    if sb.log_block_size() > 6 {
+        return Err(Error::Corrupt);
+    }
+    let bs = 1024usize << sb.log_block_size();
+    let isz = sb.inode_size();
+    let bpg = sb.blocks_per_group();
+    let ipg = sb.inodes_per_group();
+    if !isz.is_power_of_two()
+        || !(128..=bs).contains(&isz)
+        || bpg == 0
+        || bpg as usize > bs * 8
+        || ipg == 0
+        || ipg as usize > bs * 8
+        || sb.blocks_count() <= sb.first_data_block() as u64
+        || sb.blocks_count().checked_mul((bs / SECTOR_SIZE) as u64).is_none_or(|n| n > sectors)
+        || (sb.first_data_block() != 0) != (bs == 1024)
+    {
+        return Err(Error::Corrupt);
+    }
+    if sb.desc_size() < 32 || !sb.desc_size().is_power_of_two() || sb.desc_size() > bs {
+        return Err(Error::Corrupt);
+    }
+    let group_count = (sb.blocks_count() - sb.first_data_block() as u64).div_ceil(bpg as u64);
+    if group_count > u32::MAX as u64 || group_count * ipg as u64 != sb.inodes_count() as u64 {
+        return Err(Error::Corrupt);
+    }
+    Ok(())
+}
+
 /// A mounted ext4 file system on a [`BlockDev`].
 pub struct Ext4Fs<D: BlockDev> {
     pub(crate) dev: D,
@@ -58,6 +90,8 @@ pub struct Ext4Fs<D: BlockDev> {
     pub(crate) ro_reason: Option<&'static str>,
     pub(crate) clock: fn() -> u64,
     pub(crate) journal: Option<Journal>,
+    /// Why the journal cannot be used (set when opened for checking).
+    pub(crate) journal_problem: Option<&'static str>,
     /// Blocks freed since the last commit (start -> count).
     pub(crate) pending_free: BTreeMap<u64, u64>,
     pub(crate) rng: u64,
@@ -77,6 +111,34 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// [`Ext4Fs::read_only_reason`]); a dirty journal is replayed first
     /// unless the volume is read-only.
     pub fn mount_with(dev: D, opts: MountOptions) -> Result<Self, Error> {
+        let mut fs = Self::open(dev, opts, false)?;
+        if fs.ro_reason.is_none() && fs.sb.last_orphan() != 0 {
+            fs.process_orphans()?;
+        }
+        if fs.ro_reason.is_none() {
+            let mc = fs.sb.mnt_count().wrapping_add(1);
+            fs.sb.set_mnt_count(mc);
+            let now = fs.now();
+            if now > 0 {
+                fs.sb.set_mtime(now as u32);
+            }
+            fs.sb_dirty = true;
+            if let Some(j) = fs.journal.as_mut() {
+                j.mounted = true;
+            }
+        }
+        Ok(fs)
+    }
+
+    /// Open the volume: validate the superblock, load the group
+    /// descriptors, open the journal and replay it if needed.
+    ///
+    /// With `for_check` (the consistency checker, which works on a private
+    /// overlay of the device) checksum mismatches and a damaged journal do
+    /// not make the volume read-only; `ro_reason` then only records
+    /// features this library cannot write, and `journal_problem` why the
+    /// journal could not be used.
+    pub(crate) fn open(dev: D, opts: MountOptions, for_check: bool) -> Result<Self, Error> {
         let mut raw = alloc::vec![0u8; 1024];
         dev.read(2, &mut raw).map_err(|_| Error::Io)?;
         let sb = Superblock::from_bytes(&raw);
@@ -90,32 +152,13 @@ impl<D: BlockDev> Ext4Fs<D> {
         if sb.log_cluster_size() != sb.log_block_size() {
             return Err(Error::Unsupported); // bigalloc
         }
-        let isz = sb.inode_size();
-        let bpg = sb.blocks_per_group();
-        let ipg = sb.inodes_per_group();
-        if !isz.is_power_of_two()
-            || !(128..=bs).contains(&isz)
-            || bpg == 0
-            || bpg as usize > bs * 8
-            || ipg == 0
-            || ipg as usize > bs * 8
-            || sb.blocks_count() <= sb.first_data_block() as u64
-            || sb.blocks_count() * (bs / SECTOR_SIZE) as u64 > dev.sectors()
-            || (sb.first_data_block() != 0) != (bs == 1024)
-        {
-            return Err(Error::Corrupt);
-        }
-        if sb.desc_size() < 32 || !sb.desc_size().is_power_of_two() || sb.desc_size() > bs {
-            return Err(Error::Corrupt);
-        }
+        geometry_ok(&sb, dev.sectors())?;
         if sb.has_incompat(INCOMPAT_META_BG) {
             return Err(Error::Unsupported);
         }
-        let group_count_u64 = (sb.blocks_count() - sb.first_data_block() as u64).div_ceil(bpg as u64);
-        if group_count_u64 > u32::MAX as u64 || group_count_u64 * ipg as u64 != sb.inodes_count() as u64 {
-            return Err(Error::Corrupt);
-        }
-        let group_count = group_count_u64 as u32;
+        let bpg = sb.blocks_per_group();
+        let isz = sb.inode_size();
+        let group_count = (sb.blocks_count() - sb.first_data_block() as u64).div_ceil(bpg as u64) as u32;
         let ds = sb.desc_size();
         let gdt_blocks = (group_count as u64 * ds as u64).div_ceil(bs as u64);
         let gdt_start = sb.first_data_block() as u64 + 1;
@@ -127,7 +170,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             ro_reason = Some("volume uses an incompatible feature this driver cannot write");
         } else if sb.has_ro_compat(!RO_COMPAT_WRITE) {
             ro_reason = Some("volume uses a read-only-compatible feature this driver cannot write");
-        } else if !sb.checksum_ok() {
+        } else if !sb.checksum_ok() && !for_check {
             ro_reason = Some("superblock checksum mismatch");
         } else if sb.has_compat(COMPAT_HAS_JOURNAL) && sb.journal_inum() == 0 {
             ro_reason = Some("external journals are not supported");
@@ -150,50 +193,40 @@ impl<D: BlockDev> Ext4Fs<D> {
             ro_reason,
             clock: default_clock,
             journal: None,
+            journal_problem: None,
             pending_free: BTreeMap::new(),
             rng: seed,
             replay: ReplayStats::default(),
             crash_after_commit: false,
         };
-        fs.load_groups()?;
+        fs.load_groups(for_check)?;
         if fs.sb.has_compat(COMPAT_HAS_JOURNAL) && fs.sb.journal_inum() != 0 {
             match fs.journal_open() {
                 Ok(()) => {}
                 Err(Error::Unsupported) => {
+                    fs.journal_problem = Some("the journal uses unsupported features");
                     if fs.ro_reason.is_none() {
                         fs.ro_reason = Some("journal uses unsupported features");
                     }
+                }
+                Err(Error::Corrupt) if for_check => {
+                    fs.journal_problem = Some("the journal is damaged");
                 }
                 Err(e) => return Err(e),
             }
             if fs.sb.has_incompat(INCOMPAT_RECOVER) {
                 if fs.ro_reason.is_none() && fs.journal.is_some() {
                     fs.journal_replay()?;
-                    fs.load_groups()?;
+                    fs.load_groups(for_check)?;
                 } else if fs.ro_reason.is_none() {
                     fs.ro_reason = Some("journal needs recovery but cannot be replayed");
                 }
             }
         }
-        if fs.ro_reason.is_none() && fs.sb.last_orphan() != 0 {
-            fs.process_orphans()?;
-        }
-        if fs.ro_reason.is_none() {
-            let mc = fs.sb.mnt_count().wrapping_add(1);
-            fs.sb.set_mnt_count(mc);
-            let now = fs.now();
-            if now > 0 {
-                fs.sb.set_mtime(now as u32);
-            }
-            fs.sb_dirty = true;
-            if let Some(j) = fs.journal.as_mut() {
-                j.mounted = true;
-            }
-        }
         Ok(fs)
     }
 
-    fn load_groups(&mut self) -> Result<(), Error> {
+    fn load_groups(&mut self, for_check: bool) -> Result<(), Error> {
         let ds = self.sb.desc_size();
         let mut groups = Vec::with_capacity(self.group_count as usize);
         let mut bad = false;
@@ -212,7 +245,7 @@ impl<D: BlockDev> Ext4Fs<D> {
             }
             groups.push(gd);
         }
-        if bad && self.ro_reason.is_none() {
+        if bad && self.ro_reason.is_none() && !for_check {
             self.ro_reason = Some("group descriptor checksum mismatch");
         }
         self.groups = groups;
@@ -242,6 +275,33 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Whether the volume is mounted read-only.
     pub fn read_only(&self) -> bool {
         self.ro_reason.is_some()
+    }
+
+    /// Whether the superblock says errors were found on the volume
+    /// (`s_state` error bit, set by Linux or [`Ext4Fs::mark_errors`]); the
+    /// volume should then be checked ([`crate::check_device`]).
+    pub fn has_errors(&self) -> bool {
+        self.sb.state() & STATE_ERROR != 0
+    }
+
+    /// Record in the superblock that the volume has errors (written with the
+    /// next flush), so that it is checked before it is used again.
+    pub fn mark_errors(&mut self) {
+        if self.ro_reason.is_none() && !self.has_errors() {
+            let s = self.sb.state() | STATE_ERROR;
+            self.sb.set_state(s);
+            self.sb_dirty = true;
+        }
+    }
+
+    /// Stop using the volume for writes and forget every cached block (the
+    /// device was changed behind this instance's back).
+    pub fn set_read_only(&mut self, why: &'static str) {
+        self.ro_reason = Some(why);
+        self.cache.clear();
+        self.dirty_groups.clear();
+        self.sb_dirty = false;
+        self.pending_free.clear();
     }
 
     /// What the journal replay during mount did.
@@ -703,7 +763,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     /// Free an inode's blocks, its extended attribute block, and the inode.
-    fn release_inode(&mut self, ind: &mut Inode) -> Result<(), Error> {
+    pub(crate) fn release_inode(&mut self, ind: &mut Inode) -> Result<(), Error> {
         let now = self.now();
         let is_dir = ind.is_dir();
         let fast_symlink = ind.kind() == FileKind::Symlink && !ind.has_extents() && ind.size() < 60;

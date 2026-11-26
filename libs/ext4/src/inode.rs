@@ -193,7 +193,7 @@ impl Inode {
         crc32c_le(self.csum_seed(fs_seed), &r)
     }
 
-    fn checksum_ok(&self, fs_seed: u32) -> bool {
+    pub(crate) fn checksum_ok(&self, fs_seed: u32) -> bool {
         let c = self.compute_checksum(fs_seed);
         let lo = le16(&self.raw, 0x7C) as u32;
         if self.has_extra(0x84) {
@@ -204,7 +204,7 @@ impl Inode {
         }
     }
 
-    fn update_checksum(&mut self, fs_seed: u32) {
+    pub(crate) fn update_checksum(&mut self, fs_seed: u32) {
         let c = self.compute_checksum(fs_seed);
         set_le16(&mut self.raw, 0x7C, c as u16);
         if self.has_extra(0x84) {
@@ -215,7 +215,7 @@ impl Inode {
 
 impl<D: BlockDev> Ext4Fs<D> {
     /// Block and byte offset of inode `ino` in the inode table.
-    fn inode_location(&self, ino: u32) -> Result<(u64, usize), Error> {
+    pub(crate) fn inode_location(&self, ino: u32) -> Result<(u64, usize), Error> {
         if ino == 0 || ino > self.sb.inodes_count() {
             return Err(Error::Corrupt);
         }

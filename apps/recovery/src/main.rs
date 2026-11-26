@@ -206,6 +206,11 @@ impl App {
         win.present();
     }
 
+    /// The selected volume is FAT (the "save lost data" option applies).
+    fn selected_is_fat(&self) -> bool {
+        self.volumes.get(self.vol_pick.selected).is_some_and(|v| v.kind.starts_with("fat"))
+    }
+
     fn run_disk(&mut self, win: &mut Window, repair: bool) {
         let Some(mount) = self.volumes.get(self.vol_pick.selected).filter(|v| v.checkable()).map(|v| v.mount.clone()) else { return };
         if repair && !dialog::confirm(&tr("Repair"), &format!("{} {}?\n{}", tr("Repair the disk"), mount, tr("Close open files on it first."))) {
@@ -267,7 +272,9 @@ impl App {
             }
             Page::Disk => {
                 self.vol_pick.event(e);
-                self.save_lost.event(e);
+                if self.selected_is_fat() {
+                    self.save_lost.event(e);
+                }
                 let _ = self.disk_list.event(e, dbl);
                 if self.check.event(e) {
                     self.run_disk(win, false);
@@ -365,12 +372,15 @@ impl App {
                 }
                 let r2 = Rect::new(cr.x, r1.bottom() + 12, cr.w, cr.bottom() - r1.bottom() - 12);
                 ui::card(&mut c, &t, r2, Some(&tr("Automatic disk check at startup")));
-                let any_unclean = self.startup.iter().any(|v| v.reason == "unclean");
+                let any_unclean = self.startup.iter().any(|v| matches!(v.reason.as_str(), "unclean" | "journal"));
+                let any_errors = self.startup.iter().any(|v| matches!(v.reason.as_str(), "errors" | "checksum" | "mount-failed"));
                 let home_ext4 = self.volumes.iter().any(|v| v.mount == "/home" && v.kind == "ext4");
                 let note = if self.startup.is_empty() && home_ext4 {
-                    tr("/home is ext4: its journal is replayed automatically at startup (disk check is for FAT disks).")
+                    tr("/home is ext4: it is checked at startup when it was not shut down cleanly or had errors. It was fine this time.")
                 } else if self.startup.is_empty() {
                     tr("No disk was checked at startup (no /home disk).")
+                } else if any_errors {
+                    tr("Errors were found on a disk; it was checked and repaired before use.")
                 } else if any_unclean {
                     tr("A disk was not shut down cleanly (power loss or crash) and was checked and repaired.")
                 } else {
@@ -390,7 +400,9 @@ impl App {
                     self.repair.enabled = false;
                 } else {
                     let v = &self.volumes[self.vol_pick.selected.min(self.volumes.len() - 1)];
-                    let sub = if v.checkable() {
+                    let sub = if v.kind == "ext4" {
+                        format!("{} · {} · {}", v.source, v.kind, tr("lost files are moved to lost+found"))
+                    } else if v.checkable() {
                         format!("{} · {}", v.source, v.kind)
                     } else {
                         format!("{} · {} · {}", v.source, v.kind, tr("checking is available for FAT disks only"))
@@ -402,7 +414,9 @@ impl App {
                 }
                 self.check.draw(&mut c, &t);
                 self.repair.draw(&mut c, &t);
-                self.save_lost.draw(&mut c, &t);
+                if self.selected_is_fat() {
+                    self.save_lost.draw(&mut c, &t);
+                }
                 let r2 = Rect::new(cr.x, cr.y + 152, cr.w, cr.h - 152);
                 ui::card(&mut c, &t, r2, Some(&tr("Result")));
                 match &self.disk {
@@ -413,7 +427,20 @@ impl App {
                         let (msg, bad) = disk_verdict(r);
                         c.circle(r2.x + 22, r2.y + 52, 6, if bad { color::hex(0xe39a12) } else { color::hex(0x2f9e44) });
                         ui::text_styled(&mut c, r2.x + 36, r2.y + 43, &msg, 14.0, Style::Bold, t.text);
-                        if r.error.is_none() {
+                        if r.error.is_none() && r.field("fs") == "ext4" {
+                            let stats = format!(
+                                "{} {} · {} {} · {} {} · {} {}",
+                                r.num("files"),
+                                tr("files"),
+                                r.num("dirs"),
+                                tr("folders"),
+                                dialog::human_size(r.num("free") * r.num("cluster_size")),
+                                tr("free"),
+                                r.num("lost"),
+                                tr("moved to lost+found")
+                            );
+                            ui::text(&mut c, r2.x + 36, r2.y + 66, &stats, t.text2);
+                        } else if r.error.is_none() {
                             let stats = format!(
                                 "{} {} · {} {} · {} {} · {} {}",
                                 r.num("files"),
@@ -561,6 +588,10 @@ fn volume_summary(v: &VolumeReport) -> String {
     }
     let why = match v.reason.as_str() {
         "unclean" => tr("not shut down cleanly"),
+        "errors" => tr("errors were recorded"),
+        "journal" => tr("after journal recovery"),
+        "checksum" => tr("checksum errors"),
+        "mount-failed" => tr("could not be mounted"),
         "user" => tr("checked by you"),
         _ => tr("routine check"),
     };
