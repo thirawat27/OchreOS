@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create a throw-away PKI for testing HTTPS in Ochre (see tests/tls/README in docs/ARCHITECTURE.md):
+# Create a throw-away PKI for testing HTTPS in Ochre (see "Testing" in docs/ARCHITECTURE.md):
 #
 #   ca.pem               "Ochre Test CA" (RSA 2048) - copy to /home/certs/ in the guest to trust it
 #   good-ec.pem/.key     ECDSA P-256 leaf for 10.0.2.2, 127.0.0.1 and ochre-test.local, signed by the CA

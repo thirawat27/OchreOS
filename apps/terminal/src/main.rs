@@ -625,6 +625,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 return;
             };
             t.print(&alloc::format!("GET {}", url), 3);
+            // Pick up certificates added to /home/certs since the last request.
+            rt::net::tls_reload_trust();
             draw(win, t);
             win.present();
             match rt::http::get(url) {
