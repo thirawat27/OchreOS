@@ -20,7 +20,7 @@ use crate::{BlockDev, Error};
 /// File type codes stored in directory entries (`filetype` feature).
 pub const FT_REG: u8 = 1;
 pub const FT_DIR: u8 = 2;
-const FT_TAIL: u8 = 0xDE;
+pub const FT_TAIL: u8 = 0xDE;
 
 /// Directory entry file type for an inode mode.
 pub fn ftype_of_mode(mode: u16) -> u8 {
@@ -52,15 +52,15 @@ struct Raw {
 }
 
 impl<D: BlockDev> Ext4Fs<D> {
-    fn tail_size(&self) -> usize {
+    pub(crate) fn tail_size(&self) -> usize {
         if self.sb.metadata_csum() { 12 } else { 0 }
     }
 
-    fn rec_len_from_disk(&self, v: u16) -> usize {
+    pub(crate) fn rec_len_from_disk(&self, v: u16) -> usize {
         if self.bs >= 65536 && (v == 0 || v == 65535) { self.bs } else { v as usize }
     }
 
-    fn rec_len_to_disk(&self, len: usize) -> u16 {
+    pub(crate) fn rec_len_to_disk(&self, len: usize) -> u16 {
         if len >= 65536 { 65535 } else { len as u16 }
     }
 
@@ -123,7 +123,7 @@ impl<D: BlockDev> Ext4Fs<D> {
     }
 
     /// Write a directory block, setting its checksum tail.
-    fn write_dir_block(&mut self, dir: &Inode, blk: u64, b: &mut [u8]) -> Result<(), Error> {
+    pub(crate) fn write_dir_block(&mut self, dir: &Inode, blk: u64, b: &mut [u8]) -> Result<(), Error> {
         if self.sb.metadata_csum() {
             let bs = self.bs;
             let t = bs - 12;

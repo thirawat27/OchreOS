@@ -12,6 +12,9 @@ pub const EXT4_MAGIC: u16 = 0xEF53;
 
 // s_feature_compat
 pub const COMPAT_HAS_JOURNAL: u32 = 0x4;
+pub const COMPAT_RESIZE_INODE: u32 = 0x10;
+pub const COMPAT_SPARSE_SUPER2: u32 = 0x200;
+pub const COMPAT_ORPHAN_FILE: u32 = 0x1000;
 
 // s_feature_incompat
 pub const INCOMPAT_FILETYPE: u32 = 0x2;
@@ -73,6 +76,10 @@ pub const RO_COMPAT_WRITE: u32 = RO_COMPAT_SPARSE_SUPER
 pub const BG_INODE_UNINIT: u16 = 0x1;
 pub const BG_BLOCK_UNINIT: u16 = 0x2;
 
+// s_state
+pub const STATE_VALID: u16 = 0x1;
+pub const STATE_ERROR: u16 = 0x2;
+
 /// The 1024-byte superblock.
 #[derive(Clone)]
 pub struct Superblock {
@@ -123,6 +130,12 @@ impl Superblock {
     field32!(journal_inum, set_journal_inum, 0xE0);
     field32!(last_orphan, set_last_orphan, 0xE8);
     field32!(checksum_seed, set_checksum_seed, 0x270);
+    field32!(lastcheck, set_lastcheck, 0x40);
+    field32!(r_blocks_count_lo, set_r_blocks_count_lo, 0x8);
+    field32!(usr_quota_inum, set_usr_quota_inum, 0x240);
+    field32!(grp_quota_inum, set_grp_quota_inum, 0x244);
+    field32!(prj_quota_inum, set_prj_quota_inum, 0x26C);
+    field32!(orphan_file_inum, set_orphan_file_inum, 0x280);
     field16!(magic, 0x38);
     field16!(inode_size_raw, 0x58);
     field16!(reserved_gdt_blocks, 0xCE);
@@ -152,6 +165,31 @@ impl Superblock {
 
     pub fn set_mnt_count(&mut self, v: u16) {
         set_le16(&mut self.raw, 0x34, v);
+    }
+
+    /// `s_state` (valid / error bits).
+    pub fn state(&self) -> u16 {
+        le16(&self.raw, 0x3A)
+    }
+
+    pub fn set_state(&mut self, v: u16) {
+        set_le16(&mut self.raw, 0x3A, v);
+    }
+
+    /// `s_block_group_nr`: the group a backup copy lives in (0 for the primary).
+    pub fn set_block_group_nr(&mut self, v: u16) {
+        set_le16(&mut self.raw, 0x5A, v);
+    }
+
+    /// Forget the recorded errors (`s_error_count` .. `s_last_error_func`), as
+    /// `e2fsck` does after a successful check.
+    pub fn clear_error_info(&mut self) {
+        self.raw[0x194..0x200].fill(0);
+    }
+
+    /// The two backup groups of `sparse_super2`.
+    pub fn backup_bgs(&self) -> [u32; 2] {
+        [le32(&self.raw, 0x24C), le32(&self.raw, 0x250)]
     }
 
     pub fn uuid(&self) -> [u8; 16] {
@@ -300,6 +338,20 @@ impl GroupDesc {
             set_le16(&mut self.raw, 0x38, (c >> 16) as u16);
         }
     }
+    /// Stored block bitmap checksum (16 bits on 32-byte descriptors).
+    pub fn block_bitmap_csum(&self) -> u32 {
+        let hi = if self.raw.len() >= 0x3A { le16(&self.raw, 0x38) as u32 } else { 0 };
+        le16(&self.raw, 0x18) as u32 | hi << 16
+    }
+    /// Stored inode bitmap checksum (16 bits on 32-byte descriptors).
+    pub fn inode_bitmap_csum(&self) -> u32 {
+        let hi = if self.raw.len() >= 0x3C { le16(&self.raw, 0x3A) as u32 } else { 0 };
+        le16(&self.raw, 0x1A) as u32 | hi << 16
+    }
+    /// Bytes of a bitmap checksum stored in a descriptor of this size.
+    pub fn csum_mask(&self) -> u32 {
+        if self.raw.len() >= 0x3C { u32::MAX } else { 0xFFFF }
+    }
     pub fn set_inode_bitmap_csum(&mut self, c: u32) {
         set_le16(&mut self.raw, 0x1A, c as u16);
         if self.raw.len() >= 0x3C {
@@ -343,7 +395,13 @@ impl GroupDesc {
 
 /// Whether group `g` holds a superblock backup (and GDT copy).
 pub fn group_has_super(sb: &Superblock, g: u32) -> bool {
-    if g <= 1 || !sb.has_ro_compat(RO_COMPAT_SPARSE_SUPER) {
+    if g == 0 {
+        return true;
+    }
+    if sb.has_compat(COMPAT_SPARSE_SUPER2) {
+        return sb.backup_bgs().contains(&g);
+    }
+    if g == 1 || !sb.has_ro_compat(RO_COMPAT_SPARSE_SUPER) {
         return true;
     }
     if g.is_multiple_of(2) {

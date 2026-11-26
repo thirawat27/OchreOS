@@ -40,6 +40,7 @@ extern crate alloc;
 mod balloc;
 mod bytes;
 mod cache;
+mod check;
 mod crc;
 mod dir;
 mod extent;
@@ -48,6 +49,7 @@ mod inode;
 mod journal;
 mod sb;
 
+pub use check::{CheckOptions, Issue, IssueKind, Report, check_device};
 pub use fs::{DEFAULT_CACHE_BLOCKS, Ext4Fs, MountOptions};
 
 /// Size of a device sector in bytes.
