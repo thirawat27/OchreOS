@@ -262,7 +262,6 @@ triangles = สามเหลี่ยม
 frame = เฟรม
 Drag to orbit · Wheel to zoom · Space to pause = ลากเพื่อหมุนรอบ · ล้อเมาส์เพื่อซูม · Space เพื่อหยุด
 Quick settings = การตั้งค่าด่วน
-Dark mode = โหมดมืด
 Effects = เอฟเฟกต์
 On = เปิด
 Off = ปิด
