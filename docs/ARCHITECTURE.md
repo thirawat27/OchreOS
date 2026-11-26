@@ -160,5 +160,8 @@ spaces with ASIDs on ARM.
   screenshot through QMP and fails on a kernel panic or blank screen.
 - `apps/selftest` checks preemption, NX, bad pointers, W^X, FPU isolation, threads, futexes
   and (if a sound device exists) audio output.
+- `selftest stress [seconds]` runs 8 worker threads (heap churn with verification, mmap, futex
+  contention, FP, file I/O) while spawning and killing child processes; `tests/stress-*.txt`
+  start it from the Terminal and CI requires `stress: PASS`.
 - Scripted UI tests (`OCHRE_TEST_SCRIPT`) drive the mouse and keyboard through QMP and take
   screenshots; CI runs the smoke test on both architectures (`.github/workflows/ci.yml`).

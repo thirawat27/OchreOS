@@ -105,7 +105,7 @@ impl Browser {
             Ok(list) => list.iter().map(|d| Entry { name: d.name().to_string(), is_dir: d.is_dir != 0, size: d.size, mtime: d.mtime }).collect(),
             Err(_) => Vec::new(),
         };
-        v.retain(|e| e.name != "." && e.name != "..");
+        v.retain(|e| !e.name.starts_with('.'));
         if !self.filter.is_empty() {
             let f = self.filter.to_lowercase();
             v.retain(|e| e.name.to_lowercase().contains(&f));
@@ -349,7 +349,11 @@ fn main() -> i32 {
         let (w, h) = (win.width, win.height);
         // layout
         b.list.rect = Rect::new(SIDEBAR_W + 8, TOOLBAR_H + 34, w - SIDEBAR_W - 16, h - TOOLBAR_H - 34 - STATUS_H - 4);
-        b.list.cols = (b.list.rect.w - 360, b.list.rect.w - 200);
+        // Columns adapt to the window width (narrow / snapped windows drop the size column).
+        let lw = b.list.rect.w;
+        let c0 = if lw >= 700 { lw - 360 } else { (lw * 11 / 20).max(160) };
+        let c1 = if lw >= 700 { lw - 200 } else if lw >= 560 { c0 + 150 } else { 0 };
+        b.list.cols = (c0, c1);
         nav.rect.h = h - TOOLBAR_H - 8;
         search.rect.x = w - 216;
         btn_new.rect.x = w - 216 - 132;

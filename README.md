@@ -96,7 +96,8 @@ Useful options for `run` / `test`:
 | `OCHRE_USB_HID=1` | Attach a USB keyboard and tablet through xHCI |
 | `OCHRE_AUDIO_DEV=hda\|virtio\|none` | Pick the emulated sound card |
 | `OCHRE_AUDIO_WAV=path.wav` | Record the sound output to a file |
-| `OCHRE_TEST_MARKERS="a,b"` | Extra serial markers `test` must see |
+| `OCHRE_TEST_MARKERS="a,b"` | Extra serial markers `test` must see before the script starts |
+| `OCHRE_TEST_MARKERS_AFTER="a"` | Markers that must appear after the script ran |
 | `OCHRE_TEST_SCRIPT=file` | Scripted UI input (`move`, `click`, `type`, `key`, `shot`, `sleep`, `qmp`) |
 
 QEMU without KVM is slow (software emulation); the 3D app especially. With KVM on an x86 host

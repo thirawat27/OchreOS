@@ -1,0 +1,9 @@
+screen 1280 800
+sleep 5000
+move 589 758
+click
+sleep 3000
+type run selftest stress 25
+key ret
+sleep 50000
+shot stress_a

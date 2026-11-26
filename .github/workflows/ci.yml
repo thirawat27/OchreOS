@@ -44,6 +44,12 @@ jobs:
         env:
           OCHRE_TEST_MARKERS: "selftest: PASS"
         run: cargo xtask test --arch ${{ matrix.arch }} --timeout 180
+      - name: Stress test (threads, futexes, mmap, process spawn/kill for 25 s)
+        env:
+          OCHRE_TEST_MARKERS: "selftest: PASS"
+          OCHRE_TEST_MARKERS_AFTER: "stress: PASS"
+          OCHRE_TEST_SCRIPT: tests/stress-${{ matrix.arch }}.txt
+        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 240
       - name: Convert screenshot
         if: always()
         run: |

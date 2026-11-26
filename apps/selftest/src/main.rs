@@ -29,6 +29,10 @@ fn main() -> i32 {
         }
         Some("float") => return float_work(),
         Some("threads") => return threads(),
+        Some("spin") => loop {
+            core::hint::spin_loop();
+        },
+        Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
         _ => return orchestrate(),
     }
     0
@@ -103,6 +107,136 @@ fn threads() -> i32 {
     }
     println!("selftest: threads finished in {} ms (done={})", rt::time::uptime_ms() - start, DONE.load(Ordering::SeqCst));
     if *COUNTER.lock() == 4000 { 0 } else { 3 }
+}
+
+// ---- stress test (`selftest stress [seconds]`) --------------------------------------------
+
+static STOP: AtomicU32 = AtomicU32::new(0);
+static ERRORS: AtomicU32 = AtomicU32::new(0);
+static OPS: AtomicU32 = AtomicU32::new(0);
+static SHARED: rt::sync::Mutex<u64> = rt::sync::Mutex::new(0);
+static EXPECT: AtomicU32 = AtomicU32::new(0);
+
+fn rng(state: &mut u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state
+}
+
+/// One worker: heap churn with verification, mmap/munmap, futex contention,
+/// floating point, and file I/O on /tmp, until `STOP` is set.
+fn stress_worker(id: u32) {
+    let mut seed = 0x9e37_79b9u32 ^ id.wrapping_mul(2654435761);
+    let mut round = 0u32;
+    while STOP.load(Ordering::Relaxed) == 0 {
+        round += 1;
+        // heap: allocate, fill with a pattern, verify, free
+        let n = 1 + (rng(&mut seed) % 60_000) as usize;
+        let tag = (rng(&mut seed) & 0xff) as u8;
+        let mut v: Vec<u8> = alloc::vec![0; n];
+        for (i, b) in v.iter_mut().enumerate() {
+            *b = tag.wrapping_add(i as u8);
+        }
+        if v.iter().enumerate().any(|(i, &b)| b != tag.wrapping_add(i as u8)) {
+            ERRORS.fetch_add(1, Ordering::Relaxed);
+        }
+        drop(v);
+        // mmap / write / verify / munmap
+        if round % 4 == 0 {
+            let len = 4096 * (1 + (rng(&mut seed) % 8) as usize);
+            match rt::heap::mmap(len, rt::abi::mmap::READ | rt::abi::mmap::WRITE) {
+                Some(a) => {
+                    let p = a as *mut u32;
+                    let words = len / 4;
+                    for i in 0..words {
+                        unsafe { p.add(i).write_volatile(i as u32 ^ id) };
+                    }
+                    if (0..words).any(|i| unsafe { p.add(i).read_volatile() } != i as u32 ^ id) {
+                        ERRORS.fetch_add(1, Ordering::Relaxed);
+                    }
+                    rt::heap::munmap(a, len);
+                }
+                None => {
+                    ERRORS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        // futex mutex contention
+        for _ in 0..50 {
+            *SHARED.lock() += 1;
+            EXPECT.fetch_add(1, Ordering::SeqCst);
+        }
+        // floating point must survive preemption
+        let mut x = 1.0f64 + id as f64;
+        for _ in 0..200 {
+            x = x * 1.0000001 + 0.5;
+        }
+        if !(x > 1.0) {
+            ERRORS.fetch_add(1, Ordering::Relaxed);
+        }
+        // file I/O in the RAM filesystem
+        if round % 8 == 0 {
+            let path = alloc::format!("/tmp/stress-{}", id);
+            let data = alloc::vec![id as u8; 3000 + (rng(&mut seed) % 5000) as usize];
+            if rt::fs::write(&path, &data).is_err() || rt::fs::read(&path).map(|r| r != data).unwrap_or(true) {
+                ERRORS.fetch_add(1, Ordering::Relaxed);
+            }
+            let _ = rt::fs::remove(&path);
+        }
+        OPS.fetch_add(1, Ordering::Relaxed);
+        if round % 16 == 0 {
+            rt::time::sleep_ms(1);
+        }
+    }
+    DONE.fetch_add(1, Ordering::SeqCst);
+}
+
+fn stress(seconds: u64) -> i32 {
+    const WORKERS: u32 = 8;
+    println!("stress: {} workers for {} s", WORKERS, seconds);
+    for id in 0..WORKERS {
+        if rt::thread::spawn(move || stress_worker(id)).is_err() {
+            println!("stress: cannot start worker {}", id);
+            return 1;
+        }
+    }
+    // Meanwhile: start short-lived children and kill runaway ones.
+    let t0 = rt::time::uptime_ms();
+    let (mut spawned, mut killed) = (0u32, 0u32);
+    while rt::time::uptime_ms() < t0 + seconds * 1000 {
+        if let Ok(pid) = proc::spawn("/sys/apps/selftest", &["float"]) {
+            spawned += 1;
+            if proc::wait(pid) != Ok(0) {
+                ERRORS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if let Ok(pid) = proc::spawn("/sys/apps/selftest", &["spin"]) {
+            spawned += 1;
+            rt::time::sleep_ms(20);
+            if proc::kill(pid).is_ok() {
+                killed += 1;
+            }
+            let _ = proc::wait(pid);
+        }
+    }
+    STOP.store(1, Ordering::SeqCst);
+    let end = rt::time::uptime_ms() + 15_000;
+    while DONE.load(Ordering::SeqCst) < WORKERS && rt::time::uptime_ms() < end {
+        rt::time::sleep_ms(5);
+    }
+    let done = DONE.load(Ordering::SeqCst);
+    let shared = *SHARED.lock();
+    let expect = EXPECT.load(Ordering::SeqCst) as u64;
+    let errors = ERRORS.load(Ordering::SeqCst);
+    println!("stress: {} worker rounds, {} children started ({} killed), mutex {}/{}, errors {}, workers done {}/{}", OPS.load(Ordering::Relaxed), spawned, killed, shared, expect, errors, done, WORKERS);
+    if errors == 0 && done == WORKERS && shared == expect {
+        println!("stress: PASS");
+        0
+    } else {
+        println!("stress: FAIL");
+        1
+    }
 }
 
 /// Play 0.5 s of a 440 Hz sine as 44.1 kHz mono (so the kernel has to

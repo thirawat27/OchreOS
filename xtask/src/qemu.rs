@@ -499,6 +499,8 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
         markers.push(e);
     }
     let (ok, text) = wait_for(&log, &markers, &mut child, timeout);
+    // Markers that must appear only after the UI script ran (e.g. "stress: PASS").
+    let after: Vec<String> = std::env::var("OCHRE_TEST_MARKERS_AFTER").map(|s| s.split(',').filter(|m| !m.is_empty()).map(String::from).collect()).unwrap_or_default();
     let mut qmp = Qmp::connect(&sock);
     let mut pass = ok;
     if let Some(q) = qmp.as_mut() {
@@ -506,6 +508,14 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
             // Interactive checks: open the Start menu etc. are done by scripts in tests/.
             if let Ok(script) = std::env::var("OCHRE_TEST_SCRIPT") {
                 run_script(q, &script, &log);
+                // Give long-running jobs started by the script time to report.
+                for _ in 0..(timeout.as_secs() as usize) {
+                    let t = fs::read_to_string(&log).unwrap_or_default();
+                    if after.iter().all(|m| t.contains(m.as_str())) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
             }
             std::thread::sleep(Duration::from_millis(1500));
         }
@@ -530,6 +540,13 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
     }
     for m in &markers {
         println!("[{}] {} '{}'", arch.name(), if text2.contains(m) { "found  " } else { "MISSING" }, m);
+    }
+    for m in &after {
+        let found = text2.contains(m.as_str());
+        println!("[{}] {} '{}' (after script)", arch.name(), if found { "found  " } else { "MISSING" }, m);
+        if !found {
+            pass = false;
+        }
     }
     if !pass {
         println!("---- serial log ({}) ----", log.display());
