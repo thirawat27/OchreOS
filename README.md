@@ -152,8 +152,17 @@ fn main() -> i32 {
 }
 ```
 
-Copy the built ELF into `/home/apps` on the data disk (Files can do it); the Start menu rescans
-that folder and shows your app.
+`cargo gom build` packs every crate under `apps/` into `/sys/apps`. To install an app on a
+running system instead, put its ELF on a USB stick and copy it into `/home/apps` (with Files, or
+`cp /usb/hello /home/apps/hello` in the Terminal); the Start menu rescans that folder within a
+couple of seconds:
+
+```sh
+# the ELF: target/aarch64-unknown-none/release/hello (or x86_64-unknown-linux-musl/release/hello)
+truncate -s 64M build/usb-aarch64.img && mkfs.fat -F 32 -n OCHREUSB build/usb-aarch64.img
+mcopy -i build/usb-aarch64.img target/aarch64-unknown-none/release/hello ::/hello
+cargo gom run --arch aarch64        # build/usb-<arch>.img is attached as a USB stick
+```
 
 ## Repository layout
 
@@ -170,11 +179,32 @@ apps/          The applications
 assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
 art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
 third_party/   Limine bootloader (and other vendored code with its own licence)
-gom/         Build, image, QEMU and test automation
+gom/           Build tool: `cargo gom` (images, QEMU, tests, new apps)
+tests/         Scripted UI acceptance tests (OCHRE_TEST_SCRIPT)
 docs/          Architecture notes and screenshots
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
+
+## Acceptance tests
+
+Each milestone of the design plan has a check that boots QEMU and drives the UI through QMP
+(scripts in `tests/`, run with `OCHRE_TEST_SCRIPT=tests/<file> cargo gom test --arch aarch64`).
+Results on QEMU (AArch64 unless noted):
+
+| Milestone | Check | Result |
+|---|---|---|
+| M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
+| M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
+| M8 | Notepad → Save → reboot → `cat` shows the file, and Linux `mtype` reads it from the disk image | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` |
+| M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |
+| M10 | USB keyboard, tablet and flash drive on `qemu-xhci`, hot-plug | ✓ both archs (`OCHRE_USB_HID=1`) |
+| M11 | `cargo gom new-app hello`, ELF on a USB stick → `cp` to `/home/apps` → appears in Start, runs | ✓ `m11-install-from-usb.txt` |
+| M12 | Typing ปี่ ฝ้าย น้ำ กตัญญู ผู้ใหญ่ ปฏิบัติ with the Kedmanee layout in Notepad: no stacked marks; UI switches to Thai | ✓ `thai-kedmanee.txt` |
+| M13 | DHCP, `ping`, `http get` | ✓ against QEMU's host (10.0.2.2); the internet is not reachable from the test sandbox |
+| M14 | WAV / game sound (440 Hz capture), virtio-gpu 1280×800, shutdown / restart, settings survive reboot | ✓ (no KVM here, so frame rates were not measured) |
+| M15 | Browser opens a page and follows a link | ✓ `m15-browser-link.txt` with a local `python3 -m http.server` |
+| M16 | DOOM shareware: title, demo, new game, firing, automap, sound effects | ✓ both archs |
 
 ## Status and limitations
 
@@ -216,7 +246,11 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
 - **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
 - **ทดลองรัน**: `cargo gom run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
-- **สถานะ**: ทดสอบบน QEMU เท่านั้น ยังไม่ได้ทดสอบบนเครื่องจริง ส่วน Raspberry Pi 4 ทดสอบได้เฉพาะ
-  ใน QEMU (มีไฟล์ image สำหรับ SD card แต่ยังไม่มีไดรเวอร์ USB/Ethernet/SD ของบอร์ด)
+- **ทดสอบแล้ว (บน QEMU)**: ทุก milestone M0–M16 มีสคริปต์ทดสอบอัตโนมัติใน `tests/` เช่น
+  พิมพ์ไทยด้วยแป้นเกษมณีใน Notepad, บันทึกไฟล์แล้วรีบูตไฟล์ยังอยู่, ติดตั้งแอปจาก USB,
+  เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
+- **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
+  เบราว์เซอร์ยังไม่รองรับ HTTPS
+- **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)
