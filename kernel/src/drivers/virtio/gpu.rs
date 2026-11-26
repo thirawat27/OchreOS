@@ -448,6 +448,14 @@ impl VirtioGpu {
     }
 }
 
+impl Drop for VirtioGpu {
+    /// Reset the device first so it stops using the queues and backings
+    /// that are freed with the rest of the fields.
+    fn drop(&mut self) {
+        self.t.set_status(0);
+    }
+}
+
 impl Display for VirtioGpu {
     fn size(&self) -> (u32, u32) {
         self.fb.as_ref().map(|s| (s.w, s.h)).unwrap_or(DEFAULT_MODE)
@@ -578,12 +586,8 @@ pub fn probe(pci: PciDevice) {
     let (w, h) = g.display_info().unwrap_or(DEFAULT_MODE);
     if !g.switch_mode(w, h) {
         klog!("gpu: virtio-gpu initialisation failed, keeping the firmware framebuffer");
-        // Stop the device before its queues are freed; leak them if it hung.
-        g.t.set_status(0);
-        if g.broken {
-            Box::leak(g);
-        }
-        return;
+        return; // dropping `g` resets the device
+
     }
     klog!("gpu: virtio-gpu {}x{} ({}, cursor {})", w, h, if has_irq { "irq" } else { "polled" }, if g.cursorq.is_some() { "hw" } else { "sw" });
     *PENDING.lock() = Some(g);
