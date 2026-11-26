@@ -487,3 +487,15 @@ dependencies = [
  "text",
  "ui",
 ]
+
+[[package]]
+name = "winrun"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "libm",
+ "rt",
+ "text",
+ "ui",
+]
