@@ -174,7 +174,9 @@ impl Machine {
         if cfg!(target_os = "macos") {
             "coreaudio".into()
         } else if cfg!(windows) {
-            "dsound".into()
+            // Not dsound: QEMU exits at start-up when DirectSound finds no
+            // recording device (no microphone). SDL needs none.
+            "sdl".into()
         } else {
             "pa".into()
         }
