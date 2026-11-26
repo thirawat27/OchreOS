@@ -72,7 +72,56 @@ fn audio_backend(headless: bool) -> &'static str {
     }
 }
 
+/// `--board rpi4`: boot the Raspberry Pi 4 SD-card image (MBR + FAT32, Limine
+/// at the firmware's GOP resolution) on a QEMU virt machine made to look like
+/// the Pi where it matters to the kernel: Cortex-A72, GICv2 (the RPi4 has a
+/// GIC-400), a device tree instead of ACPI (OCHRE_ACPI=on to change that),
+/// and only a firmware framebuffer (ramfb) for display. The image sits on a
+/// virtio-blk disk because QEMU 8.x has no `raspi4b` machine and the
+/// emulated `raspi3b`/`raspi4b` boards cannot run UEFI firmware.
+fn rpi4_args(o: &Opts, headless: bool) -> (String, Vec<String>) {
+    let b = build_dir();
+    let (code, vars) = firmware(Arch::Aarch64);
+    let acpi = std::env::var("OCHRE_ACPI").unwrap_or_else(|_| "off".into());
+    let gic = std::env::var("OCHRE_GIC").unwrap_or_else(|_| "2".into());
+    let cpu = std::env::var("OCHRE_CPU").unwrap_or_else(|_| "cortex-a72".into());
+    let mut a: Vec<String> = Vec::new();
+    for s in [
+        "-machine".to_string(),
+        format!("virt,gic-version={gic},acpi={acpi}"),
+        "-cpu".into(),
+        cpu,
+        "-smp".into(),
+        o.smp.to_string(),
+        "-m".into(),
+        o.mem.clone(),
+        "-drive".into(),
+        format!("if=pflash,format=raw,unit=0,file={},readonly=on", code.display()),
+        "-drive".into(),
+        format!("if=pflash,format=raw,unit=1,file={}", vars.display()),
+        "-drive".into(),
+        format!("file={},format=raw,if=none,id=rpi4sd", b.join("ochre-rpi4.img").display()),
+        "-device".into(),
+        "virtio-blk-pci,drive=rpi4sd,bootindex=0".into(),
+        "-device".into(),
+        "ramfb".into(),
+        "-rtc".into(),
+        "base=utc".into(),
+    ] {
+        a.push(s);
+    }
+    if headless {
+        a.push("-display".into());
+        a.push("none".into());
+    }
+    a.extend(o.extra.iter().cloned());
+    ("qemu-system-aarch64".into(), a)
+}
+
 pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) {
+    if o.board == "rpi4" {
+        return rpi4_args(o, headless);
+    }
     let b = build_dir();
     let (code, vars) = firmware(arch);
     let mut a: Vec<String> = Vec::new();
@@ -88,7 +137,16 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
         }
         Arch::Aarch64 => {
             bin = "qemu-system-aarch64".to_string();
-            for s in ["-machine", "virt,gic-version=3", "-cpu", "cortex-a76"] {
+            // OCHRE_GIC=2 selects a GICv2 (like the Raspberry Pi 4's GIC-400),
+            // OCHRE_ACPI=off makes the firmware pass a device tree only, and
+            // OCHRE_CPU overrides the CPU model (e.g. cortex-a72 = RPi4).
+            let gic = std::env::var("OCHRE_GIC").unwrap_or_else(|_| "3".into());
+            let mut machine = format!("virt,gic-version={gic}");
+            if let Ok(acpi) = std::env::var("OCHRE_ACPI") {
+                machine.push_str(&format!(",acpi={acpi}"));
+            }
+            let cpu = std::env::var("OCHRE_CPU").unwrap_or_else(|_| "cortex-a76".into());
+            for s in ["-machine", machine.as_str(), "-cpu", cpu.as_str()] {
                 push(s);
             }
         }

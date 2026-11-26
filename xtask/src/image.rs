@@ -201,6 +201,147 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
     }
 }
 
+// ---- Raspberry Pi 4 -------------------------------------------------------------
+
+/// Limine menu for the RPi4: no fixed resolution (the UEFI firmware's GOP
+/// mode is used as is; it is set in the firmware setup).
+const LIMINE_CONF_RPI4: &str = "timeout: 3
+interface_branding: Ochre OS for Raspberry Pi 4
+interface_branding_colour: 6
+
+/Ochre OS
+    protocol: limine
+    path: boot():/boot/kernel
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+
+/Ochre OS (safe mode: 1 CPU)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: nosmp
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+";
+
+const RPI4_README: &str = "Ochre OS - Raspberry Pi 4 SD card
+=================================
+
+This card holds Limine (EFI/BOOT/BOOTAA64.EFI), the Ochre kernel and its
+initrd (boot/). The Raspberry Pi 4 cannot start a UEFI bootloader by itself:
+you must add the community UEFI firmware to the same FAT32 partition.
+
+1. Download the latest RPi4_UEFI_Firmware_vX.YY.zip from
+       https://github.com/pftf/RPi4/releases
+2. Extract ALL of its files into the root of this partition, next to this
+   README (RPI_EFI.fd, config.txt, start4.elf, fixup4.dat,
+   bcm2711-rpi-4-b.dtb, overlays/, firmware/ ...). Keep the EFI/ and boot/
+   folders that are already here.
+   (Or set OCHRE_RPI4_FIRMWARE=<extracted folder> when running
+   `cargo xtask image --board rpi4` and the files are copied for you.)
+3. Write the image to the card (e.g. `dd if=ochre-rpi4.img of=/dev/sdX bs=4M`,
+   or balenaEtcher / Raspberry Pi Imager \"Use custom\"), or copy the files
+   from build/rpi4-sd/ onto any FAT32-formatted card.
+4. Put the card in the Pi, connect HDMI 0 (next to the USB-C power socket)
+   and power on. The UEFI firmware starts Limine from
+   EFI/BOOT/BOOTAA64.EFI, which boots Ochre.
+
+Firmware settings (press Esc at the Raspberry Pi logo):
+- Device Manager > Raspberry Pi Configuration > ACPI / Device Tree:
+  Ochre works with \"ACPI\", \"ACPI + Devicetree\" and \"Devicetree\".
+- \"Limit RAM to 3 GB\" can stay enabled (the default).
+- The display resolution is the firmware's GOP mode (Display settings).
+
+Serial console: PL011 UART0 on GPIO 14 (TX) / 15 (RX), 115200 8N1 (the
+firmware's config.txt uses dtoverlay=miniuart-bt, which puts UART0 on the
+header). The kernel finds it through ACPI SPCR or the device tree
+stdout-path; the BCM2835 mini UART is supported too.
+
+What works: booting to the desktop on the UEFI GOP framebuffer, all 4 cores
+(GIC-400 = GICv2, PSCI through SMC), the generic timer, the serial console.
+Not supported yet: the BCM2711 PCIe root complex is not ECAM-compatible, so
+the VL805 USB 3 controller (USB keyboard, mouse and storage) cannot be used,
+nor Ethernet (GENET), Wi-Fi or the SD card itself (no /home on disk).
+";
+
+/// Build the Raspberry Pi 4 SD-card image (`build/ochre-rpi4.img`): an MBR
+/// disk with one FAT32 partition holding Limine, the kernel, the initrd and a
+/// README; the UEFI firmware files from pftf/RPi4 are added by the user (or
+/// copied from `OCHRE_RPI4_FIRMWARE`). The same tree is left in
+/// `build/rpi4-sd/` for copying onto an existing FAT32 card.
+pub fn make_rpi4_image(o: &Opts) -> PathBuf {
+    let b = build_dir();
+    let kernel = b.join("kernel-aarch64");
+    let initrd = b.join("initrd-aarch64.tar");
+    if !kernel.exists() || !initrd.exists() {
+        build_all(Arch::Aarch64, o);
+    }
+    let sd = b.join("rpi4-sd");
+    let _ = fs::remove_dir_all(&sd);
+    fs::create_dir_all(sd.join("EFI/BOOT")).unwrap();
+    fs::create_dir_all(sd.join("boot/limine")).unwrap();
+    fs::copy(limine_dir().join("BOOTAA64.EFI"), sd.join("EFI/BOOT/BOOTAA64.EFI")).unwrap();
+    fs::copy(&kernel, sd.join("boot/kernel")).unwrap();
+    fs::copy(&initrd, sd.join("boot/initrd.tar")).unwrap();
+    fs::write(sd.join("boot/limine/limine.conf"), LIMINE_CONF_RPI4).unwrap();
+    fs::write(sd.join("README-RPI4.txt"), RPI4_README.replace('\n', "\r\n")).unwrap();
+    let firmware = std::env::var("OCHRE_RPI4_FIRMWARE").ok();
+    if let Some(fw) = &firmware {
+        let fw = PathBuf::from(fw);
+        if !fw.join("RPI_EFI.fd").exists() {
+            eprintln!("OCHRE_RPI4_FIRMWARE={} does not contain RPI_EFI.fd", fw.display());
+            std::process::exit(1);
+        }
+        copy_tree(&fw, &sd);
+        println!("added RPi4 UEFI firmware from {}", fw.display());
+    }
+    let img = b.join("ochre-rpi4.img");
+    let size_mb = 64 + tree_size(&sd) / (1 << 20) * 2;
+    let size = size_mb << 20;
+    let _ = fs::remove_file(&img);
+    mbr_image(&img, size);
+    let spec = format!("{}@@1048576", img.display());
+    let sectors = (size - (1 << 20)) / 512;
+    mtools("mformat", &["-i", &spec, "-F", "-v", "OCHRE RPI4", "-T", &sectors.to_string(), "-h", "64", "-s", "32", "-H", "2048", "::"]);
+    mcopy_tree(&spec, &sd, "::");
+    println!("built {} ({} MiB, FAT32) and {}/", img.display(), size_mb, sd.display());
+    if firmware.is_none() {
+        println!("next: add the RPi4 UEFI firmware (https://github.com/pftf/RPi4/releases), see README-RPI4.txt");
+    }
+    img
+}
+
+fn copy_tree(src: &Path, dst: &Path) {
+    for e in fs::read_dir(src).unwrap().flatten() {
+        let to = dst.join(e.file_name());
+        if e.path().is_dir() {
+            fs::create_dir_all(&to).unwrap();
+            copy_tree(&e.path(), &to);
+        } else {
+            fs::copy(e.path(), &to).unwrap();
+        }
+    }
+}
+
+fn tree_size(p: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(p) else { return 0 };
+    rd.flatten().map(|e| if e.path().is_dir() { tree_size(&e.path()) } else { e.metadata().map(|m| m.len()).unwrap_or(0) }).sum()
+}
+
+fn mcopy_tree(spec: &str, src: &Path, dst: &str) {
+    let mut entries: Vec<_> = fs::read_dir(src).unwrap().flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().to_string();
+        let to = format!("{dst}/{name}");
+        if e.path().is_dir() {
+            mtools("mmd", &["-i", spec, &to]);
+            mcopy_tree(spec, &e.path(), &to);
+        } else {
+            mcopy(spec, &e.path(), &to);
+        }
+    }
+}
+
 fn mtools(tool: &str, args: &[&str]) {
     run_cmd(Command::new(tool).args(args).env("MTOOLS_SKIP_CHECK", "1"));
 }

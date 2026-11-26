@@ -2,6 +2,7 @@
 
 pub mod gic;
 pub mod paging;
+pub mod platform;
 pub mod uart;
 
 use core::arch::{asm, global_asm};
@@ -425,7 +426,7 @@ impl Platform for Arch {
         hal::halt_forever()
     }
     fn name() -> &'static str {
-        "ARM64 (virt)"
+        platform::get().map(|p| p.name).unwrap_or("ARM64")
     }
 }
 
@@ -505,10 +506,26 @@ pub fn install_kernel_root(root: usize) {
     paging::install(root);
 }
 
-/// Map the UART once our page tables are live.
-pub fn post_mm_init(_b: &crate::boot::BootInfo) {
-    let base = crate::mm::kvm::map_mmio(0x0900_0000, 0x1000);
-    uart::init(base);
+/// Discover the board (device tree and/or ACPI) and bring up the console UART
+/// once our page tables are live. QEMU's UART address (0x0900_0000) is only
+/// used on QEMU: on the Raspberry Pi 4 it is ordinary RAM.
+pub fn post_mm_init(b: &crate::boot::BootInfo) {
+    let p = platform::detect(b);
+    match p.uart {
+        Some((pa, platform::UartKind::Pl011)) => uart::init(crate::mm::kvm::map_mmio(pa as usize, 0x1000)),
+        Some((pa, platform::UartKind::MiniUart)) => uart::init_mini(crate::mm::kvm::map_mmio(pa as usize, 0x100)),
+        None => return,
+    }
+    // Replay what was logged before the console existed (ACPI/DTB discovery).
+    let mut buf = alloc::vec![0u8; 4096];
+    let n = crate::log::read(&mut buf);
+    let mut lines = buf[..n].split(|&c| c == b'\n').peekable();
+    while let Some(l) = lines.next() {
+        if lines.peek().is_some() {
+            uart::write(l);
+            uart::write(b"\r\n");
+        }
+    }
 }
 
 pub fn security_features() -> &'static str {
@@ -516,28 +533,29 @@ pub fn security_features() -> &'static str {
 }
 
 pub fn init_bsp() {
-    let info = crate::acpi::info();
-    // UART from SPCR if it differs from the default.
-    if let Some(u) = info.and_then(|i| i.uart) {
-        if u.address != 0 && u.address != 0x0900_0000 {
-            uart::init(crate::mm::kvm::map_mmio(u.address as usize, 0x1000));
-        }
-    }
-    if let Some(i) = info {
-        PSCI_HVC.store(i.arm_boot_flags & 2 != 0 || i.arm_boot_flags == 0, Ordering::Relaxed);
-    }
-    let (gicd, gicr, gicc, ver) = match info {
-        Some(i) if i.gicd_base != 0 => (i.gicd_base, i.gicr_base, i.gicc_base, if i.gic_version == 0 { if i.gicr_base != 0 { 3 } else { 2 } } else { i.gic_version }),
-        _ => (0x0800_0000, 0x080a_0000, 0x0801_0000, 3),
-    };
-    gic::init(gicd, gicr, gicc, ver);
+    let p = platform::get().expect("platform not detected");
+    platform::log_summary(p);
+    PSCI_HVC.store(p.psci_hvc, Ordering::Relaxed);
+    let g = p.gic;
+    gic::set_timer_irq(p.timer_irq);
+    gic::init(g.dist, g.redist, g.cpu, g.version);
     gic::init_cpu();
-    let f: u64;
+    let mut f: u64;
     unsafe { asm!("mrs {}, cntfrq_el0", out(reg) f) };
+    if f == 0 {
+        // Some firmware forgets CNTFRQ_EL0; the DT timer node may know it
+        // (the BCM2711 crystal is 54 MHz).
+        f = if p.timer_freq != 0 { p.timer_freq as u64 } else if p.board == platform::Board::RaspberryPi4 { 54_000_000 } else { 62_500_000 };
+        klog!("timer: CNTFRQ_EL0 is 0, assuming {} Hz", f);
+    }
     TIMER_BASE.store(Arch::timestamp(), Ordering::Relaxed);
     TIMER_FREQ.store(f, Ordering::Relaxed);
     crate::time::set_ready();
-    klog!("gic: v{} at {:#x}, timer {} MHz", ver, gicd, f / 1_000_000);
+    if g.version >= 3 {
+        klog!("gic: v{} dist {:#x} redist {:#x}, timer {} MHz", g.version, g.dist, g.redist, f / 1_000_000);
+    } else {
+        klog!("gic: v{} dist {:#x} cpu {:#x}, timer {} MHz", g.version, g.dist, g.cpu, f / 1_000_000);
+    }
 }
 
 pub fn route_isa_irq(_irq: u8, _vector: u8) {}
@@ -611,7 +629,7 @@ fn irq(f: &mut TrapFrame) {
             break;
         }
         match id {
-            gic::TIMER_PPI => {
+            id if id == gic::timer_irq() => {
                 let iv = TICK_INTERVAL.load(Ordering::Relaxed);
                 unsafe { asm!("msr cntv_tval_el0, {}", in(reg) iv) };
                 gic::eoi(id);
