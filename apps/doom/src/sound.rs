@@ -2,7 +2,7 @@
 //!
 //! The C sound module (`c/i_ochresound.c`) hands over raw unsigned 8-bit
 //! samples; a mixer thread turns the active channels into 16-bit stereo at
-//! 22.05 kHz. Music is not played.
+//! 22.05 kHz and adds the music synthesizer's output (`music.rs`).
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,10 +53,13 @@ fn mixer_thread() {
     let mut written: u64 = 0; // frames since t0
     let mut first = true;
     while RUNNING.load(Ordering::Relaxed) {
-        let mut any = false;
+        let mut any = crate::music::active();
         {
-            let mut m = MIX.lock();
             let mut acc = [0i32; CHUNK * 2];
+            if any {
+                crate::music::render(&mut acc);
+            }
+            let mut m = MIX.lock();
             for c in m.iter_mut().filter(|c| c.active) {
                 any = true;
                 for f in 0..CHUNK {
@@ -109,6 +112,11 @@ pub fn init() {
     if rt::thread::spawn(mixer_thread).is_err() {
         RUNNING.store(false, Ordering::Relaxed);
     }
+}
+
+/// Whether the mixer thread (and so an audio device) is running.
+pub fn running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
 }
 
 pub fn shutdown() {

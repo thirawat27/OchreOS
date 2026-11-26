@@ -1,0 +1,44 @@
+# DOOM music: start DOOM (needs the shareware IWAD, see README) and let the
+# title screen (D_INTRO, no sound effects) and the first demo (level music
+# plus effects) play while QEMU records the audio. Run with
+#   OCHRE_AUDIO_WAV=build/doom.wav OCHRE_TEST_SCRIPT=tests/doom-music.txt \
+#   OCHRE_TEST_MARKERS="selftest: PASS" OCHRE_TEST_MARKERS_AFTER="doom: music playing,doom: music volume 0" \
+#   cargo gom test --arch x86_64
+# then python3 tests/musiccheck.py build/doom.wav (checks for tonal music
+# while only the title screen is up).
+screen 1280 800
+sleep 3000
+key meta_l
+sleep 1500
+type doom
+sleep 800
+key ret
+wait doom: music playing
+sleep 4000
+shot doom_title
+sleep 12000
+shot doom_demo
+# Menu: Options -> Sound Volume -> Music Volume down to 0 (logs "doom: music volume 0").
+key esc
+sleep 600
+key down
+sleep 300
+key ret
+sleep 600
+key up
+sleep 300
+key ret
+sleep 600
+key down
+sleep 300
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+sleep 800
+shot doom_volume
