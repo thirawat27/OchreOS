@@ -209,6 +209,8 @@ pub struct Wm {
     launching: Vec<(String, u64)>,
     /// The Alt+Tab 3D switcher, while open.
     switcher: Option<switcher::Switcher>,
+    /// Snap target shown while a window is dragged to a screen edge.
+    snap: Option<Rect>,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -406,6 +408,7 @@ fn wm_main(display: Box<dyn Display>) {
         dock_mag_target: 0.0,
         launching: Vec::new(),
         switcher: None,
+        snap: None,
     };
     wm.apply_settings();
     wm.setup_cursor();
@@ -986,6 +989,34 @@ impl Wm {
         Ok(())
     }
 
+    /// Snap a window to `target` (left/right half or the whole work area).
+    /// Dragging it away later restores its previous size.
+    fn snap_to(&mut self, id: u32, target: Rect) {
+        let Some(w) = self.get(id) else { return };
+        if w.flags & win::RESIZABLE == 0 {
+            return;
+        }
+        let cur = w.rect;
+        let restore = w.maximized.unwrap_or(cur);
+        let old = w.paint_rect();
+        let _ = self.resize_client(id, target.w - 2 * BORDER, target.h - TITLE_H - BORDER);
+        self.move_window(id, target.x, target.y);
+        if let Some(w) = self.get_mut(id) {
+            w.maximized = Some(restore);
+        }
+        self.add_damage(old);
+        if self.effects {
+            if let Some(nr) = self.get(id).map(|w| w.rect) {
+                let mut from = anim::Xf::rest(cur);
+                from.sx = cur.w as f32 / nr.w.max(1) as f32;
+                from.sy = cur.h as f32 / nr.h.max(1) as f32;
+                from.opacity = 0.7;
+                self.anims.retain(|a| a.win != id);
+                self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
+            }
+        }
+    }
+
     fn toggle_maximize(&mut self, id: u32) {
         let wa = self.work_area();
         let Some(w) = self.get(id) else { return };
@@ -1249,6 +1280,28 @@ impl Wm {
                     }
                     let d = self.drag.unwrap();
                     self.move_window(d.id, x - d.ox, y - d.oy);
+                    let resizable = self.get(d.id).is_some_and(|w| w.flags & win::RESIZABLE != 0);
+                    let wa = self.work_area();
+                    let zone = if !resizable {
+                        None
+                    } else if x <= 4 {
+                        Some(Rect::new(wa.x, wa.y, wa.w / 2, wa.h))
+                    } else if x >= self.w - 5 {
+                        Some(Rect::new(wa.x + wa.w / 2, wa.y, wa.w - wa.w / 2, wa.h))
+                    } else if y <= 4 {
+                        Some(wa)
+                    } else {
+                        None
+                    };
+                    if zone != self.snap {
+                        if let Some(old) = self.snap {
+                            self.add_damage(old);
+                        }
+                        if let Some(new) = zone {
+                            self.add_damage(new);
+                        }
+                        self.snap = zone;
+                    }
                 }
                 DragKind::Resize => {
                     let nw = (d.start.w + (x - d.ox)).max(160);
@@ -1412,6 +1465,13 @@ impl Wm {
         let (x, y) = (self.cx, self.cy);
         let pressed = core::mem::replace(&mut self.pressed, Hover::None);
         if let Some(d) = self.drag.take() {
+            if let Some(target) = self.snap.take() {
+                self.add_damage(target);
+                if d.kind == DragKind::Move {
+                    self.snap_to(d.id, target);
+                }
+                return;
+            }
             if d.kind == DragKind::Resize {
                 if let Some(w) = self.get(d.id) {
                     let (cw, ch) = (w.cw, w.ch);
@@ -1870,7 +1930,16 @@ impl Wm {
                 let mut c = gfx::Canvas::new(&mut back, w, h, w);
                 c.set_clip(*r);
                 c.blit(&self.wallpaper, w, h, w, 0, 0);
+                let dragged = self.drag.map(|d| d.id);
                 for &id in &ids_low {
+                    if Some(id) == dragged {
+                        if let Some(sr) = self.snap {
+                            let pr = Rect::new(sr.x + 8, sr.y + 8, sr.w - 16, sr.h - 16);
+                            c.shadow(pr, 14, 18, 6, color::alpha(color::BLACK, 50));
+                            c.glass(pr, 14, &self.backdrop, w, color::alpha(theme.accent, 70));
+                            c.round_rect_outline(pr, 14, color::alpha(theme.accent, 200));
+                        }
+                    }
                     self.draw_window(&mut c, id, r, false, true);
                 }
                 for card in cards.iter().filter(|k| !k.high) {
