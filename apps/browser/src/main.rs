@@ -1,8 +1,13 @@
-//! Browser: a text-mode web browser. Fetches pages over HTTP/1.0 (or opens
-//! local files), parses HTML into styled text runs (headings, paragraphs,
+//! Browser: a text-mode web browser. Fetches pages over HTTP and HTTPS (or
+//! opens local files), parses HTML into styled text runs (headings, paragraphs,
 //! lists, links, bold, pre, quotes, horizontal rules), lays them out with
 //! word wrap (Thai at dictionary word boundaries) and lets you follow links
 //! with back / forward history.
+//!
+//! HTTPS uses `rt::http`, which always verifies the server certificate (Mozilla's
+//! roots plus the user's certificates in /home/certs). A certificate problem shows
+//! a warning page instead of the site; there is no way to continue anyway. The
+//! address bar shows a lock and "Secure" for verified HTTPS, "Not secure" for HTTP.
 #![no_std]
 #![no_main]
 
@@ -21,6 +26,49 @@ rt::entry!(main);
 const TOOLBAR_H: i32 = 56;
 const STATUS_H: i32 = 28;
 const HOME: &str = "about:home";
+/// Left edge of the security badge; the address field follows it.
+const ADDR_X: i32 = 170;
+/// Verified-HTTPS green.
+const SECURE_GREEN: Px = gfx::color::hex(0x2e9d4f);
+
+// ---- security badge ------------------------------------------------------------------
+
+fn security_label(sec: Security) -> Option<String> {
+    match sec {
+        Security::Local => None,
+        Security::Plain | Security::Broken => Some(tr("Not secure")),
+        Security::Secure(_) => Some(tr("Secure")),
+    }
+}
+
+/// Width of the badge left of the address field (0 for local pages).
+fn security_badge_width(sec: Security) -> i32 {
+    match security_label(sec) {
+        Some(l) => 22 + fonts().measure(&l, ui::FONT_SIZE, Style::Regular) + 12,
+        None => 0,
+    }
+}
+
+/// A small padlock: shackle (closed, or open for insecure pages) over a body.
+fn draw_lock(c: &mut gfx::Canvas, x: i32, y: i32, col: Px, open: bool) {
+    let sx = if open { x + 6 } else { x + 3 };
+    c.round_rect_outline(Rect::new(sx, y, 9, 11), 4, col);
+    c.round_rect_outline(Rect::new(sx + 1, y + 1, 7, 9), 3, col);
+    c.round_rect(Rect::new(x, y + 6, 15, 11), 2, col);
+}
+
+/// "Secure" with a closed green lock, or "Not secure" with an open lock (red after a
+/// failed HTTPS connection).
+fn draw_security_badge(c: &mut gfx::Canvas, t: &gfx::Theme, x: i32, y: i32, sec: Security) {
+    let Some(label) = security_label(sec) else { return };
+    let (col, open) = match sec {
+        Security::Secure(_) => (SECURE_GREEN, false),
+        Security::Broken => (t.danger, true),
+        _ => (t.text2, true),
+    };
+    draw_lock(c, x + 2, y + 8, col, open);
+    ui::text(c, x + 22, y + 9, &label, col);
+}
 
 // ---- document model ------------------------------------------------------------------
 
@@ -352,7 +400,8 @@ fn resolve(base: &str, href: &str) -> String {
         return href.to_string();
     }
     if href.starts_with("//") {
-        return format!("http:{}", href);
+        let scheme = if base.starts_with("https://") { "https" } else { "http" };
+        return format!("{}:{}", scheme, href);
     }
     if base.starts_with('/') || base.starts_with("file:") {
         let b = base.trim_start_matches("file://");
@@ -379,81 +428,143 @@ fn resolve(base: &str, href: &str) -> String {
 fn home_page() -> String {
     format!(
         "<title>{}</title><h1>Ochre Browser</h1><p>{}</p><h2>{}</h2><ul>\
-<li><a href=\"http://example.com/\">example.com</a></li>\
+<li><a href=\"https://example.com/\">example.com</a></li>\
 <li><a href=\"http://info.cern.ch/\">info.cern.ch — {}</a></li>\
 <li><a href=\"http://neverssl.com/\">neverssl.com</a></li>\
-<li><a href=\"http://10.0.2.2:8000/\">10.0.2.2:8000 ({})</a></li></ul>\
+<li><a href=\"http://10.0.2.2:8000/\">10.0.2.2:8000 ({})</a></li>\
+<li><a href=\"https://10.0.2.2:8443/\">https://10.0.2.2:8443 ({})</a></li></ul>\
 <h2>{}</h2><p>{}</p><blockquote>{}</blockquote><hr><p><b>Ochre OS</b> · {}</p>",
         tr("New tab"),
         tr("A fast, text-first web browser. Type an address above and press Enter."),
         tr("Try these"),
         tr("the first website"),
         tr("QEMU host"),
+        tr("QEMU host, secure"),
         tr("Tips"),
-        tr("Pages load over HTTP. Secure (HTTPS) sites are not supported yet. Alt+Left goes back, F5 reloads, Ctrl+L focuses the address bar."),
+        tr("Secure (HTTPS) sites show a lock in the address bar. To trust a private certificate authority, copy its .pem file to /home/certs. Alt+Left goes back, F5 reloads, Ctrl+L focuses the address bar."),
         "สวัสดีครับ ยินดีต้อนรับสู่เบราว์เซอร์ของ Ochre ข้อความภาษาไทยจะตัดคำตามพจนานุกรมโดยอัตโนมัติ",
         abi::VERSION
     )
 }
 
 fn error_page(url: &str, msg: &str) -> String {
-    format!("<title>{}</title><h1>{}</h1><p>{}</p><pre>{}</pre><p><a href=\"about:home\">{}</a></p>", tr("Cannot open page"), tr("This page can't be reached"), msg, url, tr("Go to the start page"))
+    format!("<title>{}</title><h1>{}</h1><p>{}</p><pre>{}</pre><p><a href=\"about:home\">{}</a></p>", tr("Cannot open page"), tr("This page can't be reached"), msg, esc(url), tr("Go to the start page"))
 }
 
-fn fetch(url: &str) -> (String, String) {
-    // returns (final url, html)
+/// How the current page was loaded (shown next to the address bar).
+#[derive(Clone, Copy)]
+enum Security {
+    /// The start page or a local file.
+    Local,
+    /// Plain HTTP.
+    Plain,
+    /// HTTPS with a verified certificate (all the way to the final URL).
+    Secure(rt::net::SessionInfo),
+    /// HTTPS that failed (certificate or handshake problem): the error page is shown.
+    Broken,
+}
+
+/// A loaded page: the final URL (after redirects), its HTML and how it was loaded.
+struct Page {
+    url: String,
+    html: String,
+    sec: Security,
+}
+
+fn page(url: &str, html: String, sec: Security) -> Page {
+    Page { url: url.to_string(), html, sec }
+}
+
+/// Escape text for inclusion in generated HTML.
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The warning shown instead of a site whose certificate failed verification.
+fn cert_error_page(url: &str, kind: rt::net::TlsErrorKind, detail: &str) -> String {
+    use rt::net::TlsErrorKind as K;
+    let why = match kind {
+        K::CertUntrusted => tr("The certificate is not trusted: it was not issued by a certificate authority this computer trusts (it may be self-signed)."),
+        K::CertExpired => tr("The certificate has expired."),
+        K::CertNotYetValid => tr("The certificate is not valid yet. Check that the date and time are correct."),
+        K::CertNameMismatch => tr("The certificate was issued for a different site (name mismatch)."),
+        K::NoClock => tr("The system clock is not set, so the certificate cannot be checked."),
+        _ => tr("The certificate is invalid."),
+    };
+    // Only an unknown issuer can be fixed by trusting another authority.
+    let hint = if kind == K::CertUntrusted {
+        format!("<p>{}</p>", tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload."))
+    } else {
+        String::new()
+    };
+    format!(
+        "<title>{}</title><h1>{}</h1><p><b>{}</b></p><p>{}</p><pre>{}\n{}</pre>{}<p><a href=\"about:home\">{}</a></p>",
+        tr("Not secure"),
+        tr("Your connection is not secure"),
+        why,
+        tr("Someone may be trying to impersonate the site, so Ochre did not load it."),
+        esc(url),
+        esc(detail),
+        hint,
+        tr("Go to the start page")
+    )
+}
+
+fn fetch(url: &str) -> Page {
     if url == HOME || url.is_empty() {
-        return (HOME.to_string(), home_page());
-    }
-    if url.starts_with("https://") {
-        return (url.to_string(), error_page(url, &tr("Secure (HTTPS) connections are not supported yet. Try the http:// address.")));
+        return page(HOME, home_page(), Security::Local);
     }
     if url.starts_with('/') || url.starts_with("file://") {
         let p = url.trim_start_matches("file://");
         return match rt::fs::read(p) {
             Ok(d) => {
                 let s = String::from_utf8_lossy(&d).into_owned();
-                let html = if p.ends_with(".html") || p.ends_with(".htm") { s } else { format!("<pre>{}</pre>", s.replace('&', "&amp;").replace('<', "&lt;")) };
-                (url.to_string(), html)
+                let html = if p.ends_with(".html") || p.ends_with(".htm") { s } else { format!("<pre>{}</pre>", esc(&s)) };
+                page(url, html, Security::Local)
             }
-            Err(e) => (url.to_string(), error_page(url, abi::err::name(e))),
+            Err(e) => page(url, error_page(url, abi::err::name(e)), Security::Local),
         };
     }
-    let mut u = if url.contains("://") { url.to_string() } else { format!("http://{}", url) };
-    for _ in 0..5 {
-        match rt::net::http_get(&u) {
-            Ok((code, head, body)) => {
-                if (300..400).contains(&code) {
-                    if let Some(loc) = head.lines().find(|l| l.to_ascii_lowercase().starts_with("location:")) {
-                        let loc = loc[9..].trim();
-                        let next = resolve(&u, loc);
-                        if next.starts_with("https://") {
-                            return (next.clone(), error_page(&next, &tr("The site redirected to a secure (HTTPS) address, which is not supported yet.")));
-                        }
-                        u = next;
-                        continue;
-                    }
-                }
-                let text = String::from_utf8_lossy(&body).into_owned();
-                let is_html = head.to_ascii_lowercase().contains("text/html") || text.trim_start().starts_with('<');
-                let html = if is_html { text } else { format!("<pre>{}</pre>", text.replace('&', "&amp;").replace('<', "&lt;")) };
-                if code >= 400 && html.trim().is_empty() {
-                    return (u.clone(), error_page(&u, &format!("HTTP {}", code)));
-                }
-                return (u, html);
+    let u = if url.contains("://") { url.to_string() } else { format!("http://{}", url) };
+    match rt::http::get(&u) {
+        Ok(r) => {
+            let text = String::from_utf8_lossy(&r.body).into_owned();
+            let is_html = r.header("content-type").is_some_and(|c| c.to_ascii_lowercase().contains("text/html")) || text.trim_start().starts_with('<');
+            let html = if is_html { text } else { format!("<pre>{}</pre>", esc(&text)) };
+            let html = if r.status >= 400 && html.trim().is_empty() { error_page(&r.url, &format!("HTTP {}", r.status)) } else { html };
+            let sec = match r.secure {
+                Some(info) => Security::Secure(info),
+                None => Security::Plain,
+            };
+            match sec {
+                Security::Secure(i) => rt::println!("browser: loaded {} (secure, {}, {})", r.url, i.version, i.suite),
+                _ => rt::println!("browser: loaded {} (not secure)", r.url),
             }
-            Err(e) => {
-                let msg = match e {
-                    x if x == -abi::err::ENOSYS || x == -abi::err::ENODEV => tr("No network connection."),
-                    x if x == -abi::err::ETIMEDOUT => tr("The connection timed out."),
-                    x if x == -abi::err::ECONNREFUSED => tr("The server refused the connection."),
-                    _ => format!("{} ({})", tr("Network error"), abi::err::name(e)),
-                };
-                return (u.clone(), error_page(&u, &msg));
-            }
+            page(&r.url, html, sec)
+        }
+        Err(e) => {
+            rt::println!("browser: {}: {}", u, e);
+            use rt::http::Error as E;
+            let msg = match &e {
+                E::Tls(t) if t.kind().is_certificate() => {
+                    return page(&u, cert_error_page(&u, t.kind(), &format!("{}", t)), Security::Broken);
+                }
+                E::Tls(t) if t.kind() == rt::net::TlsErrorKind::Incompatible => {
+                    format!("{} ({})", tr("A secure connection could not be set up: the server does not support a compatible protocol version or cipher."), t)
+                }
+                E::Tls(t) => format!("{} ({})", tr("The secure connection failed."), t),
+                E::BadUrl => tr("The address is not valid."),
+                E::TooManyRedirects => tr("Too many redirects."),
+                E::Net(x) if *x == -abi::err::ENOSYS || *x == -abi::err::ENODEV => tr("No network connection."),
+                E::Net(x) if *x == -abi::err::ETIMEDOUT => tr("The connection timed out."),
+                E::Net(x) if *x == -abi::err::ECONNREFUSED => tr("The server refused the connection."),
+                E::Net(x) => format!("{} ({})", tr("Network error"), abi::err::name(*x)),
+                other => format!("{}", other),
+            };
+            let sec = if u.starts_with("https://") { Security::Broken } else { Security::Plain };
+            page(&u, error_page(&u, &esc(&msg)), sec)
         }
     }
-    (u.clone(), error_page(&u, &tr("Too many redirects.")))
 }
 
 // ---- layout ---------------------------------------------------------------------------
@@ -575,6 +686,7 @@ fn layout(doc: &Doc, width: i32, t: &gfx::Theme) -> Layout {
 
 struct Browser {
     url: String,
+    sec: Security,
     doc: Doc,
     lay: Option<Layout>,
     back: Vec<String>,
@@ -585,15 +697,16 @@ struct Browser {
 
 impl Browser {
     fn load(&mut self, url: &str, push: bool) {
-        let (final_url, html) = fetch(url);
+        let p = fetch(url);
         if push && !self.url.is_empty() {
-            let old = core::mem::replace(&mut self.url, final_url.clone());
+            let old = core::mem::replace(&mut self.url, p.url.clone());
             self.back.push(old);
             self.fwd.clear();
         } else {
-            self.url = final_url.clone();
+            self.url = p.url.clone();
         }
-        self.doc = parse(&html, &final_url);
+        self.sec = p.sec;
+        self.doc = parse(&p.html, &p.url);
         self.lay = None;
         self.scroll = 0;
         self.hover_link = None;
@@ -602,21 +715,23 @@ impl Browser {
 
 fn main() -> i32 {
     let mut win = Window::resizable(&tr("Browser"), 1000, 680);
-    let mut br = Browser { url: String::new(), doc: Doc { title: String::new(), blocks: Vec::new() }, lay: None, back: Vec::new(), fwd: Vec::new(), scroll: 0, hover_link: None };
+    let mut br = Browser { url: String::new(), sec: Security::Local, doc: Doc { title: String::new(), blocks: Vec::new() }, lay: None, back: Vec::new(), fwd: Vec::new(), scroll: 0, hover_link: None };
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
     br.load(&start, false);
     let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back);
     let mut b_fwd = Button::new(48, 12, 36, 32, "").subtle().with_icon(Icon::Forward);
     let mut b_reload = Button::new(86, 12, 36, 32, "").subtle().with_icon(Icon::Refresh);
     let mut b_home = Button::new(124, 12, 36, 32, "").subtle().with_icon(Icon::Logo);
-    let mut addr = TextBox::new(170, 11, 600, 34).with_placeholder(&tr("Search or enter address"));
+    let mut addr = TextBox::new(ADDR_X, 11, 600, 34).with_placeholder(&tr("Search or enter address"));
     addr.set_text(if br.url == HOME { "" } else { &br.url });
     let mut lay_w = 0;
     let mut last_title = String::new();
 
     ui::App::run(&mut win, |win, e: &Event| {
         let (w, h) = (win.width, win.height);
-        addr.rect.w = w - 170 - 14;
+        let badge_w = security_badge_width(br.sec);
+        addr.rect.x = ADDR_X + badge_w;
+        addr.rect.w = w - addr.rect.x - 14;
         let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
         let mut go: Option<(String, bool)> = None;
         if b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT) {
@@ -634,6 +749,8 @@ fn main() -> i32 {
             }
         }
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
+            // Re-read /home/certs, so a certificate copied there just now takes effect.
+            rt::net::tls_reload_trust();
             go = Some((br.url.clone(), false));
         }
         if b_home.event(e) {
@@ -752,9 +869,7 @@ fn main() -> i32 {
             b.draw(&mut c, &t);
         }
         addr.draw(&mut c, &t);
-        if br.url.starts_with("http://") && !addr.focused {
-            ui::text(&mut c, addr.rect.right() - 92, addr.rect.y + 9, &tr("Not secure"), t.text2);
-        }
+        draw_security_badge(&mut c, &t, ADDR_X, addr.rect.y, br.sec);
         // status
         let sy = h - STATUS_H;
         c.fill_rect(Rect::new(0, sy, w, STATUS_H), t.bg);
@@ -768,6 +883,11 @@ fn main() -> i32 {
             },
         };
         ui::text(&mut c, 12, sy + 6, &status, t.text2);
+        if let Security::Secure(i) = br.sec {
+            let s = format!("{} · {}", i.version, i.suite);
+            let sw = fonts().measure(&s, ui::FONT_SIZE, Style::Regular);
+            ui::text(&mut c, w - sw - 14, sy + 6, &s, t.text2);
+        }
         win.invalidate_all();
         true
     })

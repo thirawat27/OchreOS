@@ -1,9 +1,15 @@
-//! Networking: TCP/UDP sockets, DNS, ping (IPv4 and IPv6).
+//! Networking: TCP/UDP sockets, DNS, ping (IPv4 and IPv6), TLS client streams.
+//!
+//! HTTP and HTTPS requests are in [`crate::http`].
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::sys::{self, call1, call2, call3, call4, check};
+pub use tls::{ErrorKind as TlsErrorKind, SessionInfo};
+
+use crate::sys::{self, call1, call3, call4, check};
 use abi::{NetInfo, NetInfo6};
 
 /// An IPv4 or IPv6 address.
@@ -150,54 +156,116 @@ pub fn info() -> NetInfo {
     i
 }
 
+/// If a network link is up but has no address yet (DHCP still running, e.g. just after
+/// boot), wait up to `timeout_ms` for one. Returns whether an address is configured.
+pub fn wait_for_address(timeout_ms: u64) -> bool {
+    let end = crate::time::uptime_ms() + timeout_ms;
+    loop {
+        let i = info();
+        if i.has_ip != 0 {
+            return true;
+        }
+        if i.up == 0 || crate::time::uptime_ms() >= end {
+            return false;
+        }
+        crate::time::sleep_ms(100);
+    }
+}
+
 pub fn fmt_ip(ip: [u8; 4]) -> String {
     alloc::format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
 }
 
-/// Simple HTTP/1.0 GET. Returns (status code, headers, body).
+/// HTTP(S) GET following redirects. Returns (status code, headers, body).
+///
+/// Kept for existing callers; new code should use [`crate::http::get`], which also reports
+/// TLS errors and the connection's security.
 pub fn http_get(url: &str) -> Result<(u32, String, Vec<u8>), isize> {
-    let u = url.strip_prefix("http://").unwrap_or(url);
-    let (hostport, path) = match u.find('/') {
-        Some(i) => (&u[..i], &u[i..]),
-        None => (u, "/"),
-    };
-    // `host`, `host:port`, `[v6]` or `[v6]:port`.
-    let (host, port) = match hostport.strip_prefix('[').and_then(|h| h.split_once(']')) {
-        Some((h, rest)) => (h, rest.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(80)),
-        None => match hostport.rfind(':') {
-            Some(i) => (&hostport[..i], hostport[i + 1..].parse().unwrap_or(80)),
-            None => (hostport, 80),
-        },
-    };
-    let s = TcpStream::connect_addr(resolve_any(host)?, port)?;
-    let host = if host.contains(':') { alloc::format!("[{}]", host) } else { String::from(host) };
-    let req = alloc::format!("GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: Ochre/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, host);
-    s.send_all(req.as_bytes())?;
-    let data = s.read_to_end(8 << 20)?;
-    let split = data.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4).unwrap_or(data.len());
-    let head = String::from_utf8_lossy(&data[..split]).into_owned();
-    let code = head.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    let mut body = data[split..].to_vec();
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        body = dechunk(&body);
-    }
-    let _ = call2;
-    Ok((code, head, body))
+    crate::http::get(url).map(|r| (r.status, r.head, r.body)).map_err(|e| e.code())
 }
 
-fn dechunk(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let Some(e) = b[i..].windows(2).position(|w| w == b"\r\n") else { break };
-        let line = core::str::from_utf8(&b[i..i + e]).unwrap_or("0");
-        let n = usize::from_str_radix(line.split(';').next().unwrap_or("0").trim(), 16).unwrap_or(0);
-        i += e + 2;
-        if n == 0 || i + n > b.len() {
-            break;
-        }
-        out.extend_from_slice(&b[i..i + n]);
-        i += n + 2;
+// ---------------------------------------------------------------------------------------------
+// TLS
+
+impl tls::Transport for TcpStream {
+    fn send(&mut self, data: &[u8]) -> Result<usize, isize> {
+        TcpStream::send(self, data)
     }
-    out
+    fn recv(&mut self, buf: &mut [u8]) -> Result<usize, isize> {
+        TcpStream::recv(self, buf)
+    }
+}
+
+/// A TLS client connection over TCP (see [`tls_connect`]).
+pub type TlsStream = tls::TlsStream<TcpStream>;
+
+/// Why a TLS connection could not be made.
+#[derive(Debug)]
+pub enum TlsConnectError {
+    /// Name resolution or the TCP connection failed (negative error code).
+    Net(isize),
+    /// The TLS handshake failed; [`tls::Error::kind`] says whether the certificate was at fault.
+    Tls(tls::Error),
+}
+
+/// Folders whose `*.pem` / `*.crt` files are trusted in addition to Mozilla's root
+/// certificates: the system's, then the user's (copy a private CA there to trust it).
+pub const EXTRA_CERT_DIRS: [&str; 2] = ["/sys/certs", "/home/certs"];
+
+/// Earliest believable wall-clock time (2024-01-01). Before it the clock is considered unset
+/// and certificates cannot be checked.
+const CLOCK_MIN: u64 = 1_704_067_200;
+
+static CONFIG: crate::sync::Mutex<Option<Arc<tls::rustls::ClientConfig>>> = crate::sync::Mutex::new(None);
+static EXTRA_ROOTS: AtomicUsize = AtomicUsize::new(0);
+
+fn wall_clock() -> Option<u64> {
+    let s = crate::time::now_ms() / 1000;
+    (s >= CLOCK_MIN).then_some(s)
+}
+
+/// The shared TLS client configuration: TLS 1.3 and 1.2, Mozilla's roots plus the
+/// certificates in [`EXTRA_CERT_DIRS`]. Built on first use.
+pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
+    let mut c = CONFIG.lock();
+    if let Some(cfg) = c.as_ref() {
+        return Ok(cfg.clone());
+    }
+    let mut trust = tls::Trust::mozilla();
+    let mut extra = 0;
+    for dir in EXTRA_CERT_DIRS {
+        let Ok(entries) = crate::fs::read_dir(dir) else { continue };
+        for e in entries {
+            let name = e.name();
+            if e.is_dir == 0 && (name.ends_with(".pem") || name.ends_with(".crt")) {
+                if let Ok(pem) = crate::fs::read(&crate::fs::join(dir, name)) {
+                    extra += trust.add_pem(&pem);
+                }
+            }
+        }
+    }
+    EXTRA_ROOTS.store(extra, Ordering::Relaxed);
+    let platform = tls::Platform { random: crate::random_fill, unix_time: wall_clock };
+    let cfg = tls::client_config(&platform, trust)?;
+    *c = Some(cfg.clone());
+    Ok(cfg)
+}
+
+/// Forget the cached configuration so the next connection re-reads [`EXTRA_CERT_DIRS`].
+pub fn tls_reload_trust() {
+    *CONFIG.lock() = None;
+}
+
+/// Number of trusted certificates loaded from [`EXTRA_CERT_DIRS`] (after the first connection).
+pub fn tls_extra_roots() -> usize {
+    EXTRA_ROOTS.load(Ordering::Relaxed)
+}
+
+/// Connect to `host:port` and perform a verified TLS handshake. `host` (a DNS name or an
+/// IPv4/IPv6 address) is also the name the server certificate must be valid for.
+pub fn tls_connect(host: &str, port: u16) -> Result<TlsStream, TlsConnectError> {
+    let config = tls_config().map_err(TlsConnectError::Tls)?;
+    let ip = resolve_any(host).map_err(TlsConnectError::Net)?;
+    let tcp = TcpStream::connect_addr(ip, port).map_err(TlsConnectError::Net)?;
+    tls::TlsStream::connect(config, host, tcp).map_err(TlsConnectError::Tls)
 }

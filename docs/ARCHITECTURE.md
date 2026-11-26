@@ -126,6 +126,19 @@ Apps double-buffer privately (`libs/ui`), so the compositor never shows half-dra
 | `text` | font fallback (Noto Sans / Thai / Mono), Thai shaping, dictionary word-break |
 | `image` | PNG (8 / 16-bit, interlaced) and BMP decoders, PNG encoders |
 | `fat` | FAT filesystem |
+| `tls` | TLS 1.3 / 1.2 client: rustls with a pure-Rust (RustCrypto) crypto provider, Mozilla roots from `webpki-roots` |
+
+### HTTPS
+
+`libs/tls` is OS-independent (`no_std` + `alloc`): the caller passes random bytes and the wall
+clock (`tls::Platform`) and a byte stream (`tls::Transport`). `rt::net::tls_connect` runs it
+over a kernel TCP socket and `rt::http::get` adds HTTP/1.1 (redirects, including http → https,
+`Content-Length`, chunked, gzip). Certificates are always verified: the chain must end at a
+trusted root, the leaf must match the host name or IP address, and every certificate must be
+valid at the current time (`rt::time`). The trusted roots are Mozilla's set plus every `*.pem`
+/ `*.crt` file in `/sys/certs` and `/home/certs` (to trust a private CA, copy its certificate
+there). Supported: TLS 1.3 (AES-GCM, ChaCha20-Poly1305), TLS 1.2 ECDHE-ECDSA / ECDHE-RSA with
+the same ciphers, X25519 / P-256 / P-384, ECDSA, Ed25519, RSA PKCS#1 and PSS signatures.
 
 ### Colour
 
@@ -163,5 +176,9 @@ spaces with ASIDs on ARM.
 - `selftest stress [seconds]` runs 8 worker threads (heap churn with verification, mmap, futex
   contention, FP, file I/O) while spawning and killing child processes; `tests/stress-*.txt`
   start it from the Terminal and CI requires `stress: PASS`.
+- HTTPS: `tests/tls/make-certs.sh <dir>` creates a test CA and good / expired / wrong-name /
+  self-signed server certificates, `tests/tls/server.py` serves them on 127.0.0.1 (TLS 1.2 only,
+  1.3 only or both); copy `ca.pem` to `/home/certs` on the data disk and run
+  `tests/tls-terminal.txt` / `tests/tls-browser.txt` (see the comments in those scripts).
 - Scripted UI tests (`OCHRE_TEST_SCRIPT`) drive the mouse and keyboard through QMP and take
   screenshots; CI runs the smoke test on both architectures (`.github/workflows/ci.yml`).

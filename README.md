@@ -44,8 +44,8 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 |---|---|
 | **Files** | Folders, sidebar, breadcrumbs, search, copy / cut / paste, rename, delete, USB drives |
 | **Notepad** | Menus, undo / redo, find, zoom, word wrap (Thai-aware), status bar |
-| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` |
-| **Browser** | Text-mode HTML browser over HTTP, links, history |
+| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` (`http get` speaks HTTPS) |
+| **Browser** | Text-mode HTML browser over HTTP and HTTPS (TLS 1.3 / 1.2, verified certificates, lock in the address bar), links, history |
 | **Photos** | PNG / BMP viewer with zoom, pan, next / previous |
 | **Paint** | Pencil, brush, shapes, fill, picker, 16 colours, undo, PNG save |
 | **Music** | WAV player (8/16/24/32-bit, any rate) with level meter |
@@ -213,6 +213,7 @@ Results on QEMU (AArch64 unless noted):
 | M13 | DHCP, `ping`, `http get` | ✓ against QEMU's host (10.0.2.2); the internet is not reachable from the test sandbox |
 | M14 | WAV / game sound (440 Hz capture), virtio-gpu 1280×800, shutdown / restart, settings survive reboot | ✓ (no KVM here, so frame rates were not measured) |
 | M15 | Browser opens a page and follows a link | ✓ `m15-browser-link.txt` with a local `python3 -m http.server` |
+| HTTPS | Terminal `http get https://…` and Browser against local TLS 1.2-only and 1.3-only servers; untrusted, expired and wrong-name certificates are refused | ✓ `tls-terminal.txt`, `tls-browser.txt` with `tests/tls/` (both archs) |
 | M16 | DOOM shareware: title, demo, new game, firing, automap, sound effects | ✓ both archs |
 
 ## Status and limitations
@@ -227,7 +228,9 @@ Not done or not verified yet:
 - Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
 - Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
 - DOOM has sound effects but no music (no MIDI / OPL synth).
-- HTTPS (the browser is HTTP only), IPv6, USB hubs, Wi-Fi, Bluetooth.
+- IPv6, USB hubs, Wi-Fi, Bluetooth.
+- HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
+  revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
 - Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
@@ -237,8 +240,9 @@ Not done or not verified yet:
 Ochre OS is released under the **MIT licence** (see [LICENSE](LICENSE)). Third-party
 components keep their own licences: Limine (BSD-2-Clause, `third_party/limine`),
 Noto fonts (SIL OFL, `assets/fonts`), the Thai word list derived from hunspell-th (LGPL,
-`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser and
-miniz_oxide under their respective permissive licences. DOOM (when included) is GPL-2.0
+`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser,
+miniz_oxide, rustls and the RustCrypto crates under their respective permissive licences
+(Mozilla's root certificate list comes from `webpki-roots`, CDLA-Permissive-2.0). DOOM (when included) is GPL-2.0
 and ships as a separate program.
 
 ---
@@ -259,7 +263,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
   พิมพ์ไทยด้วยแป้นเกษมณีใน Notepad, บันทึกไฟล์แล้วรีบูตไฟล์ยังอยู่, ติดตั้งแอปจาก USB,
   เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
 - **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
-  เบราว์เซอร์ยังไม่รองรับ HTTPS
+  HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น
 - **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)
