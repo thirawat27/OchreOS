@@ -1,0 +1,19 @@
+[package]
+name = "doom"
+version.workspace = true
+edition.workspace = true
+# The program links GPL-2.0 doomgeneric code (third_party/doomgeneric), so the
+# combined binary is distributed under the GPL. The rest of Ochre stays MIT.
+license = "GPL-2.0-only"
+build = "build.rs"
+
+[[bin]]
+name = "doom"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
