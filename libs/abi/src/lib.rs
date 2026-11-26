@@ -196,6 +196,47 @@ pub mod sys {
     /// `(*mut PowerInfo)`: power button, batteries, AC adapter and lid as
     /// ACPI reports them.
     pub const POWER_INFO: usize = 130;
+    /// `(*mut u8, len)` -> length of a text list of the whole disks, one per
+    /// line: `name\tsectors\tflags\tmodel`, flags letters from
+    /// [`crate::disk`] (`-` for none).
+    pub const DISK_LIST: usize = 131;
+    /// `(name, name_len, flags)` -> descriptor for raw access to a whole disk
+    /// (`open::READ`/`open::WRITE`); offsets and lengths must be multiples of
+    /// 512 (`EINVAL`). Root only (`EPERM`); `ENOENT` for an unknown disk;
+    /// `EBUSY` for the disk the system was started from, a disk with a
+    /// mounted volume, or one already open for writing.
+    pub const DISK_OPEN: usize = 132;
+    /// `(which, offset, *mut u8, len)` -> bytes copied from a file the boot
+    /// loader loaded ([`crate::boot_file`]); `len` 0 gives its size.
+    /// `EINVAL` for an unknown `which`, `ENOENT` if it was not loaded.
+    pub const BOOT_FILE: usize = 133;
+}
+
+/// Flags in [`sys::DISK_LIST`] lines.
+pub mod disk {
+    /// Removable (USB).
+    pub const REMOVABLE: char = 'r';
+    /// The system was started from it.
+    pub const BOOT: char = 'b';
+    /// A volume on it is mounted.
+    pub const MOUNTED: char = 'm';
+}
+
+/// Files for [`sys::BOOT_FILE`].
+pub mod boot_file {
+    /// The kernel executable.
+    pub const KERNEL: usize = 0;
+    /// The initial RAM disk (`initrd.tar`).
+    pub const INITRD: usize = 1;
+}
+
+/// Values of [`sys::BOOT_MODE`].
+pub mod boot_mode {
+    pub const NORMAL: isize = 0;
+    /// Boot menu entry "recovery".
+    pub const RECOVERY: isize = 1;
+    /// Boot menu entry "install".
+    pub const INSTALL: isize = 2;
 }
 
 /// Users and permissions.

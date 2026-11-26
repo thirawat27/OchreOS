@@ -22,6 +22,10 @@ impl File {
     pub fn create(path: &str) -> Result<File> {
         File::open(path, open::WRITE | open::CREATE | open::TRUNCATE)
     }
+    /// Take ownership of an open descriptor (closed when dropped).
+    pub fn from_fd(fd: usize) -> File {
+        File { fd }
+    }
     pub fn fd(&self) -> usize {
         self.fd
     }

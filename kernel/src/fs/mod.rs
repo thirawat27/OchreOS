@@ -381,6 +381,10 @@ pub struct OpenFile {
 }
 
 impl OpenFile {
+    /// An open file on `inode` at offset 0.
+    pub fn new(inode: Arc<dyn Inode>, flags: usize) -> OpenFile {
+        OpenFile { inode, flags, offset: SpinLock::new(0), dir: SpinLock::new(None) }
+    }
     pub fn read(&self, buf: &mut [u8]) -> FsResult<usize> {
         if self.flags & abi::open::READ == 0 {
             return Err(-err::EBADF);

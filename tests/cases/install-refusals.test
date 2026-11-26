@@ -1,0 +1,14 @@
+about: Installer refusals: a 64 MiB disk is too small, the disk with /home is in use (and on ARM the boot disk holds the running system), so nothing can be chosen; Enter does nothing, Esc closes the installer and the live desktop starts; the small disk is untouched
+machine: boot=install, disk2=64
+markers: init: install mode | it is too small (64 MiB, needs at least 258 MiB) | it is in use
+forbidden: installer: installing on | installer: failed
+script:
+wait installer: ready
+sleep 1500
+key ret
+sleep 1000
+key esc
+wait installer: closed without installing
+wait desktop: ready
+post:
+disk2-blank

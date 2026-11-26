@@ -337,7 +337,7 @@ impl BlockDevice for Namespace {
         self.blocks * self.spb()
     }
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
-        if lba + (buf.len() / 512) as u64 > self.sectors() {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors()) {
             return Err(());
         }
         let c = &self.ctrl;
@@ -357,7 +357,7 @@ impl BlockDevice for Namespace {
         Ok(())
     }
     fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {
-        if lba + (buf.len() / 512) as u64 > self.sectors() {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors()) {
             return Err(());
         }
         let c = &self.ctrl;

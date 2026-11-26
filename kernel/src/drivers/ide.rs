@@ -146,11 +146,8 @@ impl IdeDisk {
     }
 
     fn check_range(&self, lba: u64, len: usize) -> Result<usize, ()> {
-        if len % 512 != 0 {
-            return Err(());
-        }
         let n = (len / 512) as u64;
-        if lba.checked_add(n).is_none_or(|e| e > self.sectors) || (!self.lba48 && lba + n > 1 << 28) {
+        if !crate::drivers::block::in_range(lba, len, self.sectors) || (!self.lba48 && lba + n > 1 << 28) {
             return Err(());
         }
         Ok(n as usize)
@@ -163,6 +160,9 @@ impl BlockDevice for IdeDisk {
     }
     fn sectors(&self) -> u64 {
         self.sectors
+    }
+    fn model(&self) -> String {
+        self.model.clone()
     }
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
         let n = self.check_range(lba, buf.len())?;

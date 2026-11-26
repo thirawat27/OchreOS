@@ -132,6 +132,15 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     }
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
+    // What the installer copies to an installed disk's boot partition (the
+    // kernel and this image come from what the boot loader loaded; menu.png
+    // is under assets/boot).
+    let loader = match arch {
+        Arch::X86_64 => "BOOTX64.EFI",
+        Arch::Aarch64 => "BOOTAA64.EFI",
+    };
+    tar.add_file(&format!("boot/{loader}"), &fs::read(limine_dir().join(loader)).unwrap());
+    tar.add_file("boot/limine.conf", LIMINE_CONF.as_bytes());
     tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
     // Integrity manifest of everything above (checked by the Repair & Recovery app).
     let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
@@ -184,8 +193,20 @@ interface_branding_colour: 3
     resolution: 1600x900x32
 ";
 
-/// Menu entries of [`LIMINE_CONF`] by name, in order (Limine numbers them from 1).
-const BOOT_ENTRIES: [&str; 4] = ["normal", "verbose", "safe", "recovery"];
+/// Added to the menu of the boot medium (not of an installed disk): init
+/// starts the installer instead of the desktop.
+const INSTALL_ENTRY: &str = "
+/Install Ochre OS on a disk
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: install
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1600x900x32
+";
+
+/// Menu entries of the boot medium by name, in order (Limine numbers them from 1).
+const BOOT_ENTRIES: [&str; 5] = ["normal", "verbose", "safe", "recovery", "install"];
 
 /// The default boot entry asked for with `OCHRE_BOOT_ENTRY=<name>` (one of
 /// [`BOOT_ENTRIES`]), e.g. to test the recovery boot headlessly.
@@ -196,7 +217,7 @@ pub fn boot_entry_from_env() -> Option<String> {
 /// The Limine configuration for the boot image, with `entry` (one of
 /// [`BOOT_ENTRIES`]) as the default entry.
 fn limine_conf(entry: Option<&str>) -> String {
-    let mut conf = String::from(LIMINE_CONF);
+    let mut conf = String::from(LIMINE_CONF) + INSTALL_ENTRY;
     let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
     match BOOT_ENTRIES.iter().position(|e| *e == want) {
         Some(i) => {

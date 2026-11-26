@@ -8,6 +8,7 @@ extern crate alloc;
 mod edge;
 mod files;
 mod locals;
+mod disks;
 mod perms;
 mod polls;
 mod ptys;
@@ -81,6 +82,7 @@ fn main() -> i32 {
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
         Some("perm-user") => return perms::user_child(),
+        Some("disk-user") => return disks::user_child(),
         Some("perm-signal") => return perms::signal_child(args.get(1).and_then(|p| p.parse().ok())),
         Some("perm-elevate") => return perms::elevate_child(args.get(1).map(|s| s.as_str())),
         Some("expect") => return expect_file(args.get(1).map(|s| s.as_str()).unwrap_or(""), &args[2.min(args.len())..].join(" ")),
@@ -469,6 +471,9 @@ fn orchestrate() -> i32 {
         check(name, ok);
     }
     for (name, ok) in perms::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in disks::checks() {
         check(name, ok);
     }
     check("ACPI power info consistent", power_info_consistent());

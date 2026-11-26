@@ -22,8 +22,19 @@ pub struct BootInfo {
     #[cfg(target_arch = "aarch64")]
     pub dtb: Option<usize>,
     pub initrd: Option<&'static [u8]>,
+    /// The kernel file as loaded (for the installer) and the medium it came from.
+    pub kernel_file: Option<KernelFile>,
     pub boot_unix: i64,
     pub cmdline: &'static str,
+}
+
+/// The kernel executable and the identity of the disk it was loaded from
+/// (0 / all zero when unknown, e.g. a CD).
+#[derive(Clone, Copy)]
+pub struct KernelFile {
+    pub data: &'static [u8],
+    pub mbr_disk_id: u32,
+    pub gpt_disk_uuid: [u8; 16],
 }
 
 const MAX_REGIONS: usize = 256;
@@ -117,6 +128,11 @@ pub fn init() -> BootInfo {
         #[cfg(target_arch = "aarch64")]
         dtb: limine::DTB.response().map(|r| r.address as usize).filter(|&a| a != 0),
         initrd,
+        kernel_file: limine::EXECUTABLE_FILE.response().and_then(|r| r.file()).map(|f| KernelFile {
+            data: f.data(),
+            mbr_disk_id: f.mbr_disk_id,
+            gpt_disk_uuid: f.gpt_disk_uuid,
+        }),
         boot_unix: limine::DATE_AT_BOOT.response().map(|r| r.timestamp).unwrap_or(0),
         cmdline: limine::EXECUTABLE_CMDLINE.response().map(|r| r.cmdline()).unwrap_or(""),
     }

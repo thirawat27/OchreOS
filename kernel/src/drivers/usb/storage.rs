@@ -203,11 +203,12 @@ impl UsbStorage {
             return Err(());
         }
         let bs = self.block_size as u64;
-        let start = lba * 512;
-        let end = start + if let Some(s) = src { s.len() } else { buf.len() } as u64;
-        if end > self.blocks * bs {
+        let len = if let Some(s) = src { s.len() } else { buf.len() };
+        if !crate::drivers::block::in_range(lba, len, self.blocks * bs / 512) {
             return Err(());
         }
+        let start = lba * 512;
+        let end = start + len as u64;
         let mut inner = self.inner.lock();
         let max_blocks = (MAX_XFER as u64 / bs).max(1);
         let mut pos = start;

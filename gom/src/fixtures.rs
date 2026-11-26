@@ -173,6 +173,9 @@ fn host_ok(c: &mut Command, what: &str) -> Result<(), String> {
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
 /// - `usb-fsck-clean`: fsck.fat finds nothing to fix on the USB stick
 /// - `wav-sound`: the recorded sound output is not silent
+/// - `disk2-blank`: the extra disk (`disk2=`) is still all zeros
+/// - `installed-boots`: the system installed on the extra disk starts from
+///   it alone (UEFI), with `/home` on it, and passes its self-test
 pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), String> {
     let (name, rest) = check.split_once(' ').unwrap_or((check, ""));
     match name {
@@ -204,6 +207,27 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
             let d = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
             let rms = wav_rms(&d).ok_or("not a 16-bit PCM WAV file")?;
             if rms > 100.0 { Ok(()) } else { Err(format!("sound output is silent (RMS {rms:.1})")) }
+        }
+        "disk2-blank" => {
+            let p = crate::qemu::extra_disk_path(arch);
+            let d = fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            match d.iter().position(|&b| b != 0) {
+                None => Ok(()),
+                Some(i) => Err(format!("the extra disk was written (first changed byte at {i})")),
+            }
+        }
+        "installed-boots" => {
+            let p = crate::qemu::extra_disk_path(arch);
+            let o = crate::Opts { arch, timeout: 240, ..crate::Opts::default() };
+            let m = crate::qemu::Machine { boot_from: Some(p), ..crate::qemu::Machine::default() };
+            let check = crate::qemu::Check {
+                markers: ["selftest: PASS", "holds the running system", "'OCHRE HOME' (ext4) on /home"].map(String::from).to_vec(),
+                forbidden: ["selftest: FAIL", "BUG: sleeping lock", "range checks FAILED"].map(String::from).to_vec(),
+                ..crate::qemu::Check::default()
+            };
+            let out = crate::qemu::boot_test(arch, &o, &m, &check);
+            let _ = fs::write(build_dir().join(format!("suite-{}-installed-boot.log", arch.name())), &out.log);
+            if out.failures.is_empty() { Ok(()) } else { Err(format!("booting the installed disk: {}", out.failures.join("; "))) }
         }
         _ => Err(format!("unknown check '{name}'")),
     }

@@ -195,7 +195,60 @@ pub fn disk_check(path: &str, flags: usize) -> Result<String, isize> {
 /// Whether the system was started in recovery mode (boot menu entry
 /// "Ochre (recovery)").
 pub fn recovery_mode() -> bool {
-    sys::call0(sys::BOOT_MODE) == 1
+    sys::call0(sys::BOOT_MODE) == abi::boot_mode::RECOVERY
+}
+
+/// Whether the system was started to install itself (boot menu entry
+/// "Install Ochre OS").
+pub fn install_mode() -> bool {
+    sys::call0(sys::BOOT_MODE) == abi::boot_mode::INSTALL
+}
+
+/// A whole disk as [`sys::DISK_LIST`] describes it.
+#[derive(Clone, Debug)]
+pub struct Disk {
+    pub name: String,
+    pub sectors: u64,
+    pub flags: String,
+    pub model: String,
+}
+
+impl Disk {
+    pub fn bytes(&self) -> u64 {
+        self.sectors.saturating_mul(512)
+    }
+    pub fn has(&self, flag: char) -> bool {
+        self.flags.contains(flag)
+    }
+}
+
+/// The disks the kernel knows.
+pub fn disks() -> Vec<Disk> {
+    let mut buf = alloc::vec![0u8; 8192];
+    let n = sys::call2(sys::DISK_LIST, buf.as_mut_ptr() as usize, buf.len());
+    buf.truncate(n.clamp(0, 8192) as usize);
+    String::from_utf8_lossy(&buf)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some(Disk { name: f.next()?.into(), sectors: f.next()?.parse().ok()?, flags: f.next()?.into(), model: f.next().unwrap_or("").into() })
+        })
+        .collect()
+}
+
+/// Open a whole disk for raw access (see [`sys::DISK_OPEN`]).
+pub fn disk_open(name: &str, flags: usize) -> Result<fs::File, isize> {
+    sys::check(sys::call3(sys::DISK_OPEN, name.as_ptr() as usize, name.len(), flags)).map(fs::File::from_fd)
+}
+
+/// Size of a boot file (`abi::boot_file`).
+pub fn boot_file_size(which: usize) -> Result<usize, isize> {
+    sys::check(sys::call4(sys::BOOT_FILE, which, 0, 0, 0))
+}
+
+/// Read part of a boot file; returns the bytes copied (0 at the end).
+pub fn boot_file_read(which: usize, offset: usize, buf: &mut [u8]) -> Result<usize, isize> {
+    sys::check(sys::call4(sys::BOOT_FILE, which, offset, buf.as_mut_ptr() as usize, buf.len()))
 }
 
 pub fn dmesg() -> String {

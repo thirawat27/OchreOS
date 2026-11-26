@@ -302,6 +302,12 @@ fn finalize(p: Arc<Process>) {
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
     crate::futex::process_exited(p.pid);
+    // Tell the parent first: once `wait` can see the exit code (on another
+    // CPU it may look at any moment), `SIGCHLD` must already be pending.
+    if let Some(parent) = get(p.ppid) {
+        parent.push_event(Event { kind: abi::ev::CHILD_EXIT, code: p.pid, x: code, ..Default::default() });
+        crate::signal::raise(&parent, abi::sig::CHLD);
+    }
     // Record the exit code before the process leaves the table: `wait` treats
     // "not in the table and no exit code" as "no such child".
     {
@@ -313,11 +319,6 @@ fn finalize(p: Arc<Process>) {
     }
     PROCS.lock().remove(&p.pid);
     klog!("proc: pid {} ({}) exited with {}", p.pid, p.name, code);
-    // Tell the parent and the desktop.
-    if let Some(parent) = get(p.ppid) {
-        parent.push_event(Event { kind: abi::ev::CHILD_EXIT, code: p.pid, x: code, ..Default::default() });
-        crate::signal::raise(&parent, abi::sig::CHLD);
-    }
     let crash = p.crashed.load(Ordering::Relaxed);
     if crash != 0 && !p.quiet.load(Ordering::Relaxed) {
         crate::wm::notify_crash(p.pid, &p.name, crash);

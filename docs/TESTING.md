@@ -83,6 +83,11 @@ the whole suite.
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
+| `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
+| `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
+| `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
+| `install-cancel` | core | answering No to "Erase everything" writes nothing |
+| `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 
 ### What the self-test covers
 
@@ -134,6 +139,14 @@ a file without execute permission (root too), removing or renaming root's file i
 `/tmp`; signals and kills to root's processes; `ELEVATE` with a wrong password (after a
 wait) and over-long input, `PASSWD` refusals, the account file unreadable; `/home` owners.
 It never sets a password: the `users` boot case does that on the test disk.
+Disks for the installer (`apps/selftest/src/disks.rs`): the disk list; `DISK_OPEN` refuses
+an empty, over-long or non-UTF-8 name, bad flags, an unknown disk, the disk with `/home`
+and the boot disk (`EBUSY`), and every disk to an ordinary user (`EPERM`); on a free disk
+(only read, never written) partial sectors and unaligned offsets give `EINVAL`, the end
+gives 0 bytes, a read-only descriptor cannot write, a second writer gets `EBUSY`; the boot
+files (`BOOT_FILE`): the kernel starts with the ELF magic, reads at or past the end give
+nothing, unknown files `EINVAL`. The kernel also probes every disk when it appears: reads
+past the end, with an overflowing LBA or of a partial sector must fail (`range checks ok`).
 
 And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -191,8 +204,9 @@ failed post check fails the case.
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
-`disk=virtio|ahci|nvme`, `net=e1000|virtio|rtl8139|none`, `gpu=std|virtio`, `smp=N`,
-`audio=hda|virtio|none`, `boot=normal|verbose|safe|recovery`.
+`disk=virtio|ahci|nvme|ide`, `net=e1000|virtio|rtl8139|none`, `gpu=std|virtio`, `smp=N`,
+`audio=hda|ac97|virtio|none`, `boot=normal|verbose|safe|recovery|install`, `disk2=<MiB>` (a
+blank extra virtio disk).
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click`, `dclick`, `down`, `up`, `device id`,
@@ -201,7 +215,10 @@ failed post check fails the case.
 `host command` (a shell command on the host with `$OCHRE_HOME_IMG` set; in WSL on
 Windows).
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `wav-sound`.
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `wav-sound`,
+`disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
+the extra disk alone, without the boot medium and the /home disk, and must reach the
+self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`).
 
 Tips:
 

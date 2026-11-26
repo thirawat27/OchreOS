@@ -37,7 +37,8 @@ listed in `Cargo.lock`.
 | `libs/text` | Font rendering with fallback, Thai shaping, dictionary word break |
 | `libs/image` | PNG (8/16-bit, interlaced) and BMP decoders, PNG encoders, scaling |
 | `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
-| `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer |
+| `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
+| `libs/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
 | `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
 | `libs/sha256` | SHA-256 (system file manifest) |
 | `apps/` | One crate per program (desktop shell, Files, Terminal, Browser, ..., `selftest`) |
@@ -61,10 +62,23 @@ modules and the other CPUs (`kernel/src/boot/limine.rs`).
 allocator, heap, kernel page tables (W^X per section), architecture (GDT/IDT/APIC or
 VBAR/GIC), timers, ACPI or device tree, PCI and drivers, the VFS mounts, the scheduler,
 the other CPUs, the window server, and finally `init`: the self-test, then the desktop
-(or, with the `recovery` boot entry, the Repair & Recovery app).
+(or, with the `recovery` boot entry, the Repair & Recovery app; with `install`, the installer).
 
-The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU) and
-recovery. `gom` writes the Limine configuration (`gom/src/image.rs`).
+The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU),
+recovery and, on the boot medium only, install. `gom` writes the Limine configuration
+(`gom/src/image.rs`).
+
+**Installing** (`apps/installer`): the kernel lists whole disks (`DISK_LIST`: size,
+removable, *boot* = the disk Limine loaded the kernel from by its GPT disk GUID or MBR
+signature, or one holding the boot volume, *mounted*) and gives root raw access to a disk
+that is neither (`DISK_OPEN`, one writer at a time, whole sectors). The installer reads
+the kernel and the initrd exactly as Limine loaded them (`BOOT_FILE`) and the boot
+loader, its menu (without the install entry) and artwork from `/sys/boot`, checks
+everything it can before the first write, then writes a GPT (`libs/gpt`), formats a
+128 MiB FAT32 EFI system partition (`OCHRE BOOT`), copies and reads back the files, and
+formats the rest as ext4 (`OCHRE HOME`, `ext4::format`). At the next start the boot volume
+is recognised and not mounted, and the ext4 volume becomes `/home`. Only UEFI starts an
+installed disk; there is no legacy BIOS boot code on it.
 
 ## Hardware abstraction
 
@@ -220,12 +234,13 @@ A device whose interrupt cannot be set up is polled.
 
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
-| Storage | virtio-blk, AHCI, NVMe, USB mass storage |
+| Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage; every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
 | Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC) |
-| Audio | Intel HDA, virtio-sound; a mixer thread resamples and mixes up to 16 streams |
+| Audio | Intel HDA, AC'97 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams |
+| Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |
 
 ## Window server
 

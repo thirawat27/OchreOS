@@ -203,6 +203,19 @@ impl ExecutableCmdlineResponse {
     }
 }
 
+/// The executable (kernel) file as loaded, with the medium it came from.
+#[repr(C)]
+pub struct ExecutableFileResponse {
+    pub revision: u64,
+    file: *const File,
+}
+
+impl ExecutableFileResponse {
+    pub fn file(&self) -> Option<&'static File> {
+        if self.file.is_null() { None } else { Some(unsafe { &*self.file }) }
+    }
+}
+
 pub type GotoAddress = unsafe extern "C" fn(*const MpInfo) -> !;
 
 #[cfg(target_arch = "x86_64")]
@@ -312,6 +325,10 @@ pub static DATE_AT_BOOT: Request<DateAtBootResponse> = Request::new([0x502746e18
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 pub static EXECUTABLE_ADDRESS: Request<ExecutableAddressResponse> = Request::new([0x71ba76863cc55f63, 0xb2644a48c516a487], 0, ());
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+pub static EXECUTABLE_FILE: Request<ExecutableFileResponse> = Request::new([0xad97e90e83f1ed67, 0x31eb5d1c5ff23b69], 0, ());
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]

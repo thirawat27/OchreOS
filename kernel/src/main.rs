@@ -55,6 +55,7 @@ extern "C" fn kmain() -> ! {
     arch::post_mm_init(&boot);
     splash::configure(boot.cmdline);
     recovery::configure(boot.cmdline);
+    drivers::block::set_boot_files(boot.kernel_file, boot.initrd);
     if let Some(fb) = &boot.fb {
         console::init(fb.virt as *mut u32, fb.width, fb.height, fb.pitch / 4);
         // Quiet boot: the splash image replaces the scrolling log (`verbose` keeps it).
@@ -128,6 +129,20 @@ fn init_main() {
         while let Ok(pid) = proc::spawn_ex("/sys/apps/recovery", &args, 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() }) {
             let code = proc::wait(pid, None);
             klog!("init: recovery exited ({:?})", code);
+            if code == Ok(0) {
+                break;
+            }
+            sched::sleep_ms(500);
+        }
+    }
+    // Install boot: the installer instead of the desktop (root: it writes
+    // whole disks). Closing it continues to the live desktop.
+    if recovery::install_mode() {
+        klog!("init: install mode, starting the installer");
+        let args = [alloc::string::String::from("--boot")];
+        while let Ok(pid) = proc::spawn_ex("/sys/apps/installer", &args, 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() }) {
+            let code = proc::wait(pid, None);
+            klog!("init: installer exited ({:?})", code);
             if code == Ok(0) {
                 break;
             }

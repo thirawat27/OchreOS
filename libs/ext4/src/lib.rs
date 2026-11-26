@@ -47,10 +47,12 @@ mod extent;
 mod fs;
 mod inode;
 mod journal;
+mod mkfs;
 mod sb;
 
 pub use check::{CheckOptions, Issue, IssueKind, Report, check_device};
 pub use fs::{DEFAULT_CACHE_BLOCKS, Ext4Fs, MountOptions};
+pub use mkfs::{FormatOptions, MIN_BYTES, format};
 
 /// Size of a device sector in bytes.
 pub const SECTOR_SIZE: usize = 512;

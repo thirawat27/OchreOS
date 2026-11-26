@@ -190,14 +190,15 @@ pub fn probe(pci: PciDevice) {
                 ready = true;
                 break;
             }
-            crate::sched::sleep_ms(1);
+            // Probing runs before the scheduler: busy-wait, never sleep.
+            crate::hal::udelay(1000);
         }
         if !ready {
             klog!("ac97: codec not ready");
             return;
         }
         outw(nam + NAM_RESET, 0);
-        crate::sched::sleep_ms(1);
+        crate::hal::udelay(1000);
         // 0 dB, unmuted.
         outw(nam + NAM_MASTER_VOL, 0x0000);
         outw(nam + NAM_PCM_OUT_VOL, 0x0808);

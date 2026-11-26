@@ -404,6 +404,9 @@ pub fn disk_added(d: Arc<dyn BlockDevice>) {
             let root = g.root();
             g.lookup(root, "boot").and_then(|b| g.lookup(b, "kernel")).is_ok()
         };
+        if is_boot {
+            block::mark_boot_disk(&d.name());
+        }
         let have_home = super::mounts().iter().any(|m| m.0 == "/home" && (m.2 == "fat32" || m.2 == "ext4"));
         let target = if removable {
             Some("/usb")

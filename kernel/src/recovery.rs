@@ -11,6 +11,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use crate::fs;
 
 static RECOVERY: AtomicBool = AtomicBool::new(false);
+static INSTALL: AtomicBool = AtomicBool::new(false);
 
 /// Folder of the crash reports.
 pub const LOG_DIR: &str = "/home/logs";
@@ -22,6 +23,13 @@ const LOG_LINES: usize = 40;
 /// Record the boot options (called once at boot).
 pub fn configure(cmdline: &str) {
     RECOVERY.store(cmdline.split_whitespace().any(|w| w == "recovery"), Ordering::Relaxed);
+    INSTALL.store(cmdline.split_whitespace().any(|w| w == "install"), Ordering::Relaxed);
+}
+
+/// Whether the system was started to install itself (boot menu entry
+/// "Install Ochre OS").
+pub fn install_mode() -> bool {
+    INSTALL.load(Ordering::Relaxed)
 }
 
 /// Whether the system was started in recovery mode.

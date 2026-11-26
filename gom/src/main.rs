@@ -2,7 +2,8 @@
 //!
 //! Commands:
 //!   build   [--arch A|all] [--debug]         kernel + apps + initrd + boot image
-//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme|ide] [--net e1000|virtio|rtl8139|none]
+//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme|ide]
+//!           [--net e1000|virtio|rtl8139|none] [--audio hda|ac97|virtio|none]
 //!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
 //!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
@@ -85,6 +86,8 @@ pub struct Opts {
     pub headless: bool,
     pub gpu: String,
     pub disk: String,
+    /// Sound card (`hda`, `ac97`, `virtio`, `none`); empty: `OCHRE_AUDIO_DEV` or the default.
+    pub audio: String,
     pub force: bool,
     pub net: String,
     pub board: String,
@@ -112,6 +115,7 @@ impl Default for Opts {
             headless: false,
             gpu: String::new(), // virtio-gpu unless `--gpu std`, see qemu::qemu_args
             disk: String::new(),
+            audio: String::new(),
             force: false,
             net: "user".into(),
             board: String::new(),
@@ -241,6 +245,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--headless" => o.headless = true,
             "--gpu" => o.gpu = val(),
             "--disk" => o.disk = val(),
+            "--audio" => o.audio = val(),
             "--net" => o.net = val(),
             "--board" => o.board = val(),
             "--force" => o.force = true,

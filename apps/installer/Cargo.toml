@@ -1,0 +1,22 @@
+[package]
+name = "installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Installs Ochre on a disk: GPT, an EFI system partition with the boot loader and the system, ext4 /home"
+
+[[bin]]
+name = "installer"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
+gfx = { path = "../../libs/gfx" }
+fat = { path = "../../libs/fat" }
+ext4 = { path = "../../libs/ext4" }
+gpt = { path = "../../libs/gpt" }
+sha256 = { path = "../../libs/sha256" }

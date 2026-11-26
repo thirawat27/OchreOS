@@ -155,6 +155,14 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
             Some(("audio", v)) => m.audio_dev = Some(v.into()),
+            Some(("disk2", v)) => {
+                // A blank extra disk of this many MiB.
+                let mb: u64 = v.parse().map_err(|_| format!("bad disk2 size '{v}'"))?;
+                let p = crate::qemu::extra_disk_path(arch);
+                let _ = fs::remove_file(&p);
+                fs::File::create(&p).and_then(|f| f.set_len(mb << 20)).map_err(|e| format!("{}: {e}", p.display()))?;
+                m.extra_disk = Some(p);
+            }
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
             None if item == "gic2" => m.gic = Some("2".into()),
@@ -199,6 +207,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
             forbidden: case.forbidden.iter().map(|s| fx.expand(s)).chain(core::iter::once(String::from("BUG: sleeping lock"))).collect(),
             script: (!case.script.trim().is_empty()).then(|| fx.expand(&case.script)),
             recovery_boot: boot.as_deref() == Some("recovery"),
+            install_boot: boot.as_deref() == Some("install"),
             ..Check::default()
         };
         let out = qemu::boot_test(arch, &o, &m, &check);
@@ -233,7 +242,7 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 11] = ["abi", "gfx", "text", "image", "fat", "ext4", "sha256", "aml", "tls", "hostcmd", "gom"];
+const HOST_CRATES: [&str; 12] = ["abi", "gfx", "text", "image", "fat", "ext4", "gpt", "sha256", "aml", "tls", "hostcmd", "gom"];
 
 fn host_tests() -> CaseResult {
     let t0 = Instant::now();

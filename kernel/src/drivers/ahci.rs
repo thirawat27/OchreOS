@@ -352,7 +352,13 @@ impl BlockDevice for AhciDisk {
     fn sectors(&self) -> u64 {
         self.sectors
     }
+    fn model(&self) -> String {
+        self.model.clone()
+    }
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors) {
+            return Err(());
+        }
         let mut inner = self.inner.lock();
         let mut done = 0;
         while done < buf.len() {
@@ -364,6 +370,9 @@ impl BlockDevice for AhciDisk {
         Ok(())
     }
     fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors) {
+            return Err(());
+        }
         let mut inner = self.inner.lock();
         let mut done = 0;
         while done < buf.len() {

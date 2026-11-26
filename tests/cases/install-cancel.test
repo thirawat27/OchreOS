@@ -1,0 +1,16 @@
+about: Cancelling the installer's "Erase everything" question writes nothing to the disk; the installer can then be closed
+machine: boot=install, disk2=512
+markers: init: install mode | ): ready
+forbidden: installer: installing on | installer: failed
+script:
+wait installer: ready
+sleep 1500
+key ret
+sleep 1500
+key esc
+wait installer: cancelled; nothing was written
+sleep 500
+key esc
+wait installer: closed without installing
+post:
+disk2-blank

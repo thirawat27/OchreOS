@@ -30,9 +30,10 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   Damaged volumes are checked and repaired at mount.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification).
-- **Drivers**: virtio (block, GPU, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
-  mouse, tablet, storage, nested hubs, hot-plug), e1000, Realtek RTL8139 and RTL8168,
-  Bochs/QEMU VGA mode setting, Intel HDA, PS/2.
+- **Drivers**: virtio (block, GPU, net, input, sound), AHCI, NVMe, parallel ATA (IDE),
+  xHCI USB (keyboard, mouse, tablet, storage, nested hubs, hot-plug), e1000, Realtek
+  RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, PS/2, VirtualBox
+  guest integration (mouse, display size).
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
   verification, settings reset, crash reports) and a recovery boot entry.
 
@@ -100,8 +101,8 @@ cargo gom image  --board rpi4            # Raspberry Pi 4 SD image (experimental
 cargo gom new-app hello                  # scaffold an app
 ```
 
-Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme`,
-`--net e1000|virtio|rtl8139|none`, `--headless`, `--timeout <s>`. Environment variables such as
+Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
+`--net e1000|virtio|rtl8139|none`, `--audio hda|ac97|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=kvm|whpx|hvf` and the boot-test variables are listed in
 `gom/src/main.rs`.
 
@@ -111,8 +112,21 @@ Without hardware acceleration QEMU emulates every instruction, which is slow for
 ### Boot menu
 
 Press a key within 2 seconds of the bootloader starting: *verbose boot* (kernel log
-instead of the splash), *safe mode* (one CPU) or *recovery* (Repair & Recovery instead of
-the desktop).
+instead of the splash), *safe mode* (one CPU), *recovery* (Repair & Recovery instead of
+the desktop) or *Install Ochre OS on a disk*.
+
+### Installing
+
+The *Install* entry starts the installer instead of the desktop. It lists the disks
+(the one the system started from, disks in use and disks under 258 MiB cannot be
+chosen), asks before erasing the chosen one, and then writes a GUID partition table
+with a 128 MiB EFI system partition (Limine, the kernel and the system image) and
+an ext4 `/home` on the rest. The installed disk starts with **UEFI** firmware (not
+legacy BIOS). Cancel or <kbd>Esc</kbd> goes on to the live desktop without touching any
+disk. From a terminal as root: `installer --list`, `installer --install <disk> --yes`.
+
+Try it in QEMU: `cargo gom suite --only install` installs on a blank disk and then
+starts that disk on its own.
 
 ### Real hardware
 

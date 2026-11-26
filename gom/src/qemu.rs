@@ -142,9 +142,23 @@ pub struct Machine {
     pub cpu: Option<String>,
     /// Accelerator (`kvm`, `whpx`, `hvf`, `tcg`); default: QEMU's choice (TCG).
     pub accel: Option<String>,
+    /// A second, extra disk (virtio-blk), e.g. a blank one to install on.
+    pub extra_disk: Option<PathBuf>,
+    /// Start from this disk instead of the boot medium, without the /home
+    /// data disk (an installed system).
+    pub boot_from: Option<PathBuf>,
 }
 
 impl Machine {
+    /// [`Machine::from_env`] with the command line's `--audio` on top.
+    pub fn from_opts(o: &Opts) -> Machine {
+        let mut m = Machine::from_env();
+        if !o.audio.is_empty() {
+            m.audio_dev = Some(o.audio.clone());
+        }
+        m
+    }
+
     pub fn from_env() -> Machine {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         Machine {
@@ -158,6 +172,8 @@ impl Machine {
             acpi: var("OCHRE_ACPI"),
             cpu: var("OCHRE_CPU"),
             accel: var("OCHRE_ACCEL"),
+            extra_disk: None,
+            boot_from: None,
         }
     }
 
@@ -268,6 +284,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     push(&format!("if=pflash,format=raw,unit=1,file={}", vars.display()));
     // Boot medium.
     match arch {
+        _ if m.boot_from.is_some() => {
+            push("-drive");
+            push(&format!("file={},format=raw,if=none,id=boot0", m.boot_from.as_ref().unwrap().display()));
+            push("-device");
+            push("virtio-blk-pci,drive=boot0,bootindex=0");
+        }
         Arch::X86_64 => {
             push("-drive");
             push(&format!("file={},media=cdrom,if=none,id=cd0,format=raw", b.join("ochre-x86_64.iso").display()));
@@ -281,10 +303,21 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("virtio-blk-pci,drive=boot0,bootindex=0");
         }
     }
-    // The /home data disk on the chosen bus.
-    push("-drive");
-    push(&format!("file={},format=raw,if=none,id=hd0", data_disk_path(arch).display()));
-    match o.disk.as_str() {
+    if let Some(p) = &m.extra_disk {
+        push("-drive");
+        push(&format!("file={},format=raw,if=none,id=hd1", p.display()));
+        push("-device");
+        push("virtio-blk-pci,drive=hd1");
+    }
+    // The /home data disk on the chosen bus (an installed system has /home
+    // on its own disk).
+    let disk = if m.boot_from.is_some() { "none" } else { o.disk.as_str() };
+    if disk != "none" {
+        push("-drive");
+        push(&format!("file={},format=raw,if=none,id=hd0", data_disk_path(arch).display()));
+    }
+    match disk {
+        "none" => {}
         "ahci" | "sata" if arch == Arch::Aarch64 => {
             push("-device");
             push("ich9-ahci,id=ahci0");
@@ -420,13 +453,18 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
 }
 
 /// The USB stick image attached when it exists.
+/// The suite's extra disk (`disk2=<MiB>`).
+pub fn extra_disk_path(arch: Arch) -> PathBuf {
+    crate::image_path(&format!("suite-disk2-{}.img", arch.name()))
+}
+
 pub fn usb_stick_path(arch: Arch) -> PathBuf {
     crate::image_path(&format!("usb-{}.img", arch.name()))
 }
 
 /// `cargo gom run` / `debug`: QEMU with a window and the serial port on stdio.
 pub fn run(arch: Arch, o: &Opts, debug: bool) {
-    let (bin, mut args) = qemu_args(arch, o, &Machine::from_env(), o.headless);
+    let (bin, mut args) = qemu_args(arch, o, &Machine::from_opts(o), o.headless);
     args.push("-serial".into());
     args.push("mon:stdio".into());
     if debug {
@@ -460,6 +498,8 @@ pub struct Check {
     pub script: Option<String>,
     /// Expect the Repair & Recovery app instead of the desktop.
     pub recovery_boot: bool,
+    /// Expect the installer instead of the desktop.
+    pub install_boot: bool,
     /// Screenshots during boot: milliseconds after start, `serial text@delay`,
     /// or `key=<qcode>` to press a key.
     pub boot_shots: Vec<String>,
@@ -478,6 +518,7 @@ impl Check {
             forbidden: Vec::new(),
             script: std::env::var("OCHRE_TEST_SCRIPT").ok().map(|p| fs::read_to_string(&p).unwrap_or_else(|_| p.replace(';', "\n"))),
             recovery_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "recovery"),
+            install_boot: std::env::var("OCHRE_BOOT_ENTRY").is_ok_and(|e| e == "install"),
             boot_shots: list("OCHRE_BOOT_SHOTS"),
             hang_dump: std::env::var("OCHRE_HANG_DUMP").is_ok(),
         }
@@ -572,6 +613,8 @@ pub fn boot_test(arch: Arch, o: &Opts, m: &Machine, check: &Check) -> Outcome {
     let mut markers = vec![BOOT_MARKER.to_string()];
     if check.recovery_boot {
         markers.push("recovery: ready".into());
+    } else if check.install_boot {
+        markers.push("installer: ready".into());
     } else if crate::image::app_names().iter().any(|a| a == "desktop") {
         markers.push("desktop: ready".into());
     }
@@ -702,7 +745,7 @@ fn boot_shots(port: u16, items: &[String], log: &Path) {
 
 /// `cargo gom test`: one boot test configured from the environment.
 pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
-    let out = boot_test(arch, o, &Machine::from_env(), &Check::from_env());
+    let out = boot_test(arch, o, &Machine::from_opts(o), &Check::from_env());
     println!("[{}] smoke test {}", arch.name(), if out.pass { "PASSED" } else { "FAILED" });
     for f in &out.failures {
         println!("[{}]   {f}", arch.name());

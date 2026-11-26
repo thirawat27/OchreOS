@@ -1,4 +1,5 @@
-about: /home on a parallel ATA (IDE) disk of a PIIX3 controller: identified, mounted, written and checked by the self-test (x86_64: the controller uses I/O ports)
+about: /home on a parallel ATA (IDE) disk of a PIIX3 controller: identified, mounted, written and checked by the self-test (x86_64: the controller uses I/O ports); the block layer refuses reads past the end, overflowing LBAs and partial sectors
 arch: x86_64
 machine: disk=ide
-markers: selftest: PASS | ide: ide0 (master) | LBA48 | on /home
+markers: selftest: PASS | ide: ide0 (master) | LBA48 | on /home | ide0: range checks ok
+forbidden: range checks FAILED

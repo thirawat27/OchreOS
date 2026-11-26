@@ -132,7 +132,16 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::CPU_STATS => sys_cpu_stats(a[0], a[1]),
         sys::GETRANDOM => sys_getrandom(a[0], a[1]),
         sys::DISK_CHECK => sys_disk_check(a[0], a[1], a[2], a[3], a[4]),
-        sys::BOOT_MODE => Ok(crate::recovery::active() as isize),
+        sys::BOOT_MODE => Ok(if crate::recovery::active() {
+            abi::boot_mode::RECOVERY
+        } else if crate::recovery::install_mode() {
+            abi::boot_mode::INSTALL
+        } else {
+            abi::boot_mode::NORMAL
+        }),
+        sys::DISK_LIST => sys_disk_list(a[0], a[1]),
+        sys::DISK_OPEN => sys_disk_open(a[0], a[1], a[2]),
+        sys::BOOT_FILE => sys_boot_file(a[0], a[1], a[2], a[3]),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
             fs::shutdown_all();
@@ -575,6 +584,62 @@ fn sys_disk_check(path: usize, plen: usize, flags: usize, buf: usize, len: usize
     let b = report.as_bytes();
     user::copy_to_user(buf, &b[..b.len().min(len)])?;
     Ok(b.len() as isize)
+}
+
+fn sys_disk_list(buf: usize, len: usize) -> SysResult {
+    let mut s = String::new();
+    let mounts = fs::mounts();
+    for d in crate::drivers::block::disks() {
+        let name = d.name();
+        let mut flags = String::new();
+        if d.removable() {
+            flags.push(abi::disk::REMOVABLE);
+        }
+        if crate::drivers::block::is_boot_disk(&name) {
+            flags.push(abi::disk::BOOT);
+        }
+        if crate::drivers::block::has_mounted_volume(&name, &mounts) {
+            flags.push(abi::disk::MOUNTED);
+        }
+        if flags.is_empty() {
+            flags.push('-');
+        }
+        let model: String = d.model().chars().filter(|c| *c != '\t' && *c != '\n').collect();
+        s.push_str(&alloc::format!("{}\t{}\t{}\t{}\n", name, d.sectors(), flags, model));
+    }
+    let b = s.as_bytes();
+    user::copy_to_user(buf, &b[..b.len().min(len)])?;
+    Ok(b.len() as isize)
+}
+
+/// DISK_OPEN: raw access to a whole disk, for the installer.
+fn sys_disk_open(name: usize, nlen: usize, flags: usize) -> SysResult {
+    if nlen == 0 || nlen > 64 {
+        return Err(-err::EINVAL);
+    }
+    let n = user::read_bytes(name, nlen)?;
+    let name = core::str::from_utf8(&n).map_err(|_| -err::EINVAL)?;
+    let rw = abi::open::READ | abi::open::WRITE;
+    if flags & !rw != 0 || flags & rw == 0 {
+        return Err(-err::EINVAL);
+    }
+    if cred().uid != abi::user::ROOT {
+        return Err(-err::EPERM);
+    }
+    let inode = crate::drivers::block::open_raw(name, flags & abi::open::WRITE != 0)?;
+    let f = alloc::sync::Arc::new(fs::OpenFile::new(inode, flags));
+    cur().alloc_fd(FdObj::File(f)).map(|fd| fd as isize)
+}
+
+fn sys_boot_file(which: usize, off: usize, buf: usize, len: usize) -> SysResult {
+    let data = crate::drivers::block::boot_file(which)?;
+    if len == 0 {
+        return Ok(data.len() as isize);
+    }
+    let start = off.min(data.len());
+    let end = start + len.min(data.len() - start).min(CHUNK);
+    user::copy_to_user(buf, &data[start..end])?;
+    Ok((end - start) as isize)
 }
 
 fn sys_dmesg(buf: usize, len: usize) -> SysResult {

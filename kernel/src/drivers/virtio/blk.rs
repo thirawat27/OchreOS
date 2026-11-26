@@ -68,6 +68,9 @@ impl BlockDevice for VirtioBlk {
         self.sectors
     }
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors) {
+            return Err(());
+        }
         let mut inner = self.inner.lock();
         let mut done = 0;
         while done < buf.len() {
@@ -79,6 +82,9 @@ impl BlockDevice for VirtioBlk {
         Ok(())
     }
     fn write(&self, lba: u64, buf: &[u8]) -> Result<(), ()> {
+        if !crate::drivers::block::in_range(lba, buf.len(), self.sectors) {
+            return Err(());
+        }
         let mut inner = self.inner.lock();
         let mut done = 0;
         while done < buf.len() {
