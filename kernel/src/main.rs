@@ -31,6 +31,7 @@ mod proc;
 mod random;
 mod sched;
 mod smp;
+mod splash;
 mod sync;
 mod syscall;
 mod time;
@@ -43,8 +44,11 @@ extern "C" fn kmain() -> ! {
     arch::early_init();
     let boot = boot::init();
     arch::post_mm_init(&boot);
+    splash::configure(boot.cmdline);
     if let Some(fb) = &boot.fb {
         console::init(fb.virt as *mut u32, fb.width, fb.height, fb.pitch / 4);
+        // Quiet boot: the splash image replaces the scrolling log (`verbose` keeps it).
+        splash::early(fb, boot.initrd, boot.cmdline);
     }
     time::init(boot.boot_unix);
     config::init();

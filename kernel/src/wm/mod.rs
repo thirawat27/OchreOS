@@ -8,6 +8,7 @@
 //! 60 frames per second.
 
 mod anim;
+mod bootscreen;
 pub mod display;
 mod draw;
 mod switcher;
@@ -68,6 +69,8 @@ pub struct Window {
     pub maximized: Option<Rect>,
     pub user_va: usize,
     msgbox: Option<String>,
+    /// The app has presented at least one frame.
+    presented: bool,
 }
 
 impl Window {
@@ -214,6 +217,8 @@ pub struct Wm {
     switcher: Option<switcher::Switcher>,
     /// Snap target shown while a window is dragged to a screen edge.
     snap: Option<Rect>,
+    /// Boot splash (until the desktop is up) or the power-off screen.
+    boot: Option<bootscreen::BootScreen>,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -367,6 +372,29 @@ pub fn replace_display(d: Box<dyn Display>) {
 }
 
 /// Volumes were mounted or removed: tell every application.
+/// Fade in the splash with a status line before the machine powers off or
+/// restarts (called by the SHUTDOWN / REBOOT system calls).
+pub fn power_screen(reboot: bool) {
+    let img = crate::fs::read_file("/sys/boot/splash.png").ok().and_then(|d| image::decode(&d).ok());
+    {
+        let mut g = WM.lock();
+        let Some(wm) = g.as_mut() else { return };
+        let Some(img) = img else { return };
+        let text = match (wm.lang == 1, reboot) {
+            (true, true) => "กำลังรีสตาร์ท…",
+            (true, false) => "กำลังปิดเครื่อง…",
+            (false, true) => "Restarting…",
+            (false, false) => "Shutting down…",
+        };
+        let px = wallpaper::from_image(&img, wm.w, wm.h);
+        wm.boot = Some(bootscreen::BootScreen::new(px, wm.w, wm.h, crate::hal::now_ns(), text, true));
+        wm.damage_all();
+    }
+    kick();
+    // Let the fade-in and a few spinner turns show.
+    sched::sleep_ms(1200);
+}
+
 pub fn usb_changed() {
     for p in proc::all() {
         p.push_event(Event { kind: ev::APPS_CHANGED, code: 1, ..Default::default() });
@@ -432,7 +460,18 @@ fn wm_main(display: Box<dyn Display>) {
         launching: Vec::new(),
         switcher: None,
         snap: None,
+        boot: None,
     };
+    // Show the boot splash first (before the slower wallpaper load), so the
+    // screen is never black while the window server starts.
+    if let Some(img) = crate::splash::take_image() {
+        let px = wallpaper::from_image(&img, wm.w, wm.h);
+        wm.boot = Some(bootscreen::BootScreen::new(px, wm.w, wm.h, crate::hal::now_ns(), "Starting Ochre…", false));
+        wm.wallpaper = alloc::vec![color::OPAQUE; (wm.w * wm.h) as usize];
+        wm.backdrop = wm.wallpaper.clone();
+        wm.damage_all();
+        wm.compose();
+    }
     wm.apply_settings();
     wm.setup_cursor();
     wm.damage_all();
@@ -523,6 +562,14 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let id = a[0] as u32;
             let r: Rect = if a[1] != 0 { user::read_val(a[1])? } else { Rect::new(0, 0, i32::MAX / 2, i32::MAX / 2) };
             let w = wm.get_owned(id, p.pid)?;
+            let first = !w.presented;
+            if let Some(w) = wm.get_mut(id) {
+                w.presented = true;
+            }
+            let w = wm.get(id).unwrap();
+            if first && w.flags & win::DESKTOP != 0 {
+                klog!("wm: desktop is up");
+            }
             if !w.minimized {
                 let c = w.client();
                 let d = Rect::new(c.x + r.x.max(0), c.y + r.y.max(0), r.w, r.h).intersect(&c);
@@ -829,6 +876,7 @@ impl Wm {
             maximized: None,
             user_va,
             msgbox: None,
+            presented: false,
         };
         let cap = w.frames.len() * PAGE_SIZE;
         let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
@@ -1699,7 +1747,8 @@ impl Wm {
     }
 
     fn is_animating(&self) -> bool {
-        self.switcher.as_ref().is_some_and(|s| s.pos != s.sel as f32 || crate::hal::now_ns() < s.opened + 300_000_000)
+        self.boot.is_some()
+            || self.switcher.as_ref().is_some_and(|s| s.pos != s.sel as f32 || crate::hal::now_ns() < s.opened + 300_000_000)
             || !self.anims.is_empty() || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 || !self.launching.is_empty()
     }
 
@@ -1749,6 +1798,41 @@ impl Wm {
         }
         if let Some(sw) = self.switcher.as_mut() {
             if sw.tick(now) {
+                self.damage_all();
+            }
+        }
+        self.tick_boot(now);
+    }
+
+    /// Advance the boot / power screen: spin, then fade into the desktop once
+    /// it has drawn its first frame (or after 60 s without one).
+    fn tick_boot(&mut self, now: u64) {
+        let desktop_up = self.windows.iter().any(|w| w.flags & win::DESKTOP != 0 && w.presented);
+        let Some(b) = self.boot.as_mut() else { return };
+        match b.phase {
+            bootscreen::Phase::Show => {
+                let power = b.status.starts_with("Shutting") || b.status.starts_with("Restart") || b.status.starts_with("กำลัง");
+                // Keep the splash up at least briefly so it never just flashes past.
+                let shown_long_enough = now.saturating_sub(b.start) > bootscreen::MIN_SHOW_NS;
+                if !power && ((desktop_up && shown_long_enough) || now.saturating_sub(b.start) > 60_000_000_000) {
+                    b.phase = bootscreen::Phase::FadeOut(now);
+                    self.damage_all();
+                } else {
+                    let r = b.activity_rect();
+                    self.add_damage(r);
+                }
+            }
+            bootscreen::Phase::FadeOut(t0) => {
+                self.damage_all();
+                if now.saturating_sub(t0) >= bootscreen::FADE_OUT_NS {
+                    self.boot = None;
+                    klog!("wm: boot screen done");
+                }
+            }
+            bootscreen::Phase::FadeIn(t0) => {
+                if now.saturating_sub(t0) >= bootscreen::FADE_IN_NS {
+                    b.phase = bootscreen::Phase::Show;
+                }
                 self.damage_all();
             }
         }
@@ -2009,7 +2093,13 @@ impl Wm {
                     let now = crate::hal::now_ns();
                     sw.draw(&mut c, w, h, &self.backdrop, &mut self.fonts, theme.dark, theme.accent, now);
                 }
-                if !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
+                let mut covered = false;
+                if let Some(b) = self.boot.as_ref() {
+                    let now = crate::hal::now_ns();
+                    b.draw(&mut c, &mut self.fonts, now);
+                    covered = b.alpha(now) >= 1.0;
+                }
+                if !covered && !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
                     draw::cursor(&mut c, self.cx, self.cy);
                 }
             }

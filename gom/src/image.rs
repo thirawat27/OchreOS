@@ -115,13 +115,26 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     out
 }
 
-const LIMINE_CONF: &str = "timeout: 1
+// Quiet boot: no bootloader output; pressing a key within 2 s shows the
+// menu (verbose / safe mode / recovery) over the splash image.
+const LIMINE_CONF: &str = "timeout: 2
+quiet: yes
+wallpaper: boot():/boot/limine/menu.png
+wallpaper_style: stretched
 interface_branding: Ochre OS
-interface_branding_colour: 6
+interface_branding_colour: 3
 
 /Ochre OS
     protocol: limine
     path: boot():/boot/kernel
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1280x800x32
+
+/Ochre OS (verbose boot: show the kernel log)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: verbose
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1280x800x32
@@ -160,6 +173,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
             fs::write(iso_root.join("boot/limine/limine.conf"), LIMINE_CONF).unwrap();
+            fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
             }
@@ -196,6 +210,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             let conf = b.join("limine.conf");
             fs::write(&conf, LIMINE_CONF).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
+            mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
         }
     }

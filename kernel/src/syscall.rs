@@ -87,11 +87,13 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
             fs::sync_all();
+            crate::wm::power_screen(false);
             crate::power::shutdown()
         }
         sys::REBOOT => {
             klog!("system: reboot requested by pid {}", proc::current_pid());
             fs::sync_all();
+            crate::wm::power_screen(true);
             crate::power::reboot()
         }
         sys::DMESG => sys_dmesg(a[0], a[1]),

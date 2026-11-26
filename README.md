@@ -98,6 +98,7 @@ Useful options for `run` / `test`:
 | `OCHRE_AUDIO_WAV=path.wav` | Record the sound output to a file |
 | `OCHRE_TEST_MARKERS="a,b"` | Extra serial markers `test` must see before the script starts |
 | `OCHRE_TEST_MARKERS_AFTER="a"` | Markers that must appear after the script ran |
+| `OCHRE_BOOT_SHOTS="800,wm: desktop is up@200"` | Screenshots during boot (`build/boot-<n>.ppm`): at a time in ms, or a delay after a serial log line |
 | `OCHRE_TEST_SCRIPT=file` | Scripted UI input (`move`, `click`, `type`, `key`, `shot`, `sleep`, `qmp`) |
 
 QEMU without KVM is slow (software emulation); the 3D app especially. With KVM on an x86 host
@@ -110,6 +111,14 @@ DOOM is GPL-2.0 and is built as a separate program; no game data is shipped. Put
 `OCHRE_DOOM_WAD=/path/to/doom1.wad cargo gom disk --force` to copy one onto the data disk.
 On Debian / Ubuntu, `sudo apt-get install doom-wad-shareware` (or `freedoom`) provides one that
 `gom` picks up automatically.
+
+### Boot
+
+The boot is quiet: the firmware logo, then the Ochre splash with a spinner, then the desktop
+fades in. **Press any key within 2 seconds of the bootloader starting** to open the boot menu:
+*verbose boot* (shows the kernel log instead of the splash) and *safe mode* (one CPU).
+Shutting down or restarting shows the same screen with a status line. The artwork is
+`assets/boot/{splash,menu}.png`, made by `tools/boot/gen_splash.py`.
 
 ### Real hardware
 

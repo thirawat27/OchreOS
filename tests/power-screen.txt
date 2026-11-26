@@ -1,0 +1,10 @@
+# Shutdown screen: `shutdown` in the Terminal fades in the splash with "Shutting down…"
+screen 1280 800
+sleep 5000
+move 589 758
+click
+sleep 3000
+type shutdown
+key ret
+sleep 700
+shot power_screen

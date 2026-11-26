@@ -498,7 +498,42 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
     for e in &extra {
         markers.push(e);
     }
+    // OCHRE_BOOT_SHOTS="800,2500,..." takes screenshots that many milliseconds
+    // after QEMU starts (boot splash, early boot), before the markers are seen.
+    let boot_shots = std::env::var("OCHRE_BOOT_SHOTS").ok().map(|v| {
+        let sock = sock.clone();
+        // Items are milliseconds since start ("1500") or "serial text@delay_ms"
+        // (wait for the text on the serial log, then the delay).
+        let items: Vec<String> = v.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        let log = log.clone();
+        std::thread::spawn(move || {
+            let t0 = std::time::Instant::now();
+            let Some(mut q) = Qmp::connect(&sock) else { return };
+            for (i, item) in items.iter().enumerate() {
+                // "key=<qcode>" presses a key instead of taking a screenshot.
+                if let Some(k) = item.strip_prefix("key=") {
+                    q.send_key(&[k]);
+                    continue;
+                }
+                if let Some((text, delay)) = item.rsplit_once('@') {
+                    let end = std::time::Instant::now() + Duration::from_secs(120);
+                    while !fs::read_to_string(&log).unwrap_or_default().contains(text) && std::time::Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
+                } else if let Ok(t) = item.parse::<u64>() {
+                    if let Some(wait) = Duration::from_millis(t).checked_sub(t0.elapsed()) {
+                        std::thread::sleep(wait);
+                    }
+                }
+                q.screendump(&build_dir().join(format!("boot-{i}.ppm")));
+            }
+        })
+    });
     let (ok, text) = wait_for(&log, &markers, &mut child, timeout);
+    if let Some(h) = boot_shots {
+        let _ = h.join();
+    }
     // Markers that must appear only after the UI script ran (e.g. "stress: PASS").
     let after: Vec<String> = std::env::var("OCHRE_TEST_MARKERS_AFTER").map(|s| s.split(',').filter(|m| !m.is_empty()).map(String::from).collect()).unwrap_or_default();
     let mut qmp = Qmp::connect(&sock);
