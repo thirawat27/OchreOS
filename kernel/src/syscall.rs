@@ -23,7 +23,12 @@ fn fault() -> isize {
     -err::EFAULT
 }
 
-pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
+pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
+    if let Some(p) = proc::current_process() {
+        if p.linux.is_some() {
+            return crate::linux::syscall(&p, num, a, f);
+        }
+    }
     let r = match num {
         // ---- process
         sys::EXIT => proc::exit_current(a[0] as i32),
@@ -246,6 +251,8 @@ fn sys_read(fd: usize, buf: usize, len: usize) -> SysResult {
         }
         FdObj::Socket(id) => crate::net::recv(id, buf, len, None),
         FdObj::Audio(_) => Err(-err::EINVAL),
+        FdObj::Pipe(e) => e.read_user(buf, len),
+        FdObj::Dev(d) => d.read_user(buf, len),
     }
 }
 
@@ -266,6 +273,8 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
         }
         FdObj::Socket(id) => crate::net::send(id, buf, len),
         FdObj::Audio(id) => crate::audio::write(id, buf, len),
+        FdObj::Pipe(e) => e.write_user(buf, len),
+        FdObj::Dev(d) => d.write_user(buf, len),
     }
 }
 
