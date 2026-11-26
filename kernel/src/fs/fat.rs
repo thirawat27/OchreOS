@@ -178,16 +178,14 @@ impl FatVolume {
         Ok(())
     }
 
-    /// Flush and clear the in-use mark (shutdown, unmount, idle volume).
+    /// Flush and clear the in-use mark (shutdown, unmount, after the
+    /// repair at mount). The mark may also be one found on the disk, so it
+    /// is always cleared (nothing is written if it is not set).
     fn mark_clean(&self) -> FsResult<()> {
         let mut fs = self.fs.lock();
         self.dirty.store(false, Ordering::Release);
-        if self.marked.load(Ordering::Relaxed) {
-            fs.set_dirty_mark(false).map_err(map_err)?;
-            self.marked.store(false, Ordering::Relaxed);
-        } else {
-            fs.flush().map_err(map_err)?;
-        }
+        fs.set_dirty_mark(false).map_err(map_err)?;
+        self.marked.store(false, Ordering::Relaxed);
         Ok(())
     }
 
