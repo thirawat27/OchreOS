@@ -105,11 +105,20 @@ pub fn sync_all_quiet() -> FsResult<()> {
     Ok(())
 }
 
-/// Background thread that writes dirty filesystem data every few seconds.
+/// Write everything and mark the disk volumes as cleanly unmounted
+/// (before power off / reboot).
+pub fn shutdown_all() {
+    sync_all();
+    fat::mark_all_clean();
+}
+
+/// Background thread that writes dirty filesystem data every few seconds
+/// (and marks FAT volumes clean once they are idle, see [`fat`]).
 pub fn flusher_main() {
     loop {
         crate::sched::sleep_ms(3000);
         sync_all();
+        fat::idle_tick();
     }
 }
 

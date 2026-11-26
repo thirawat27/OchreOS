@@ -296,6 +296,7 @@ pub fn process_exited(pid: u32) {
 }
 
 pub fn notify_crash(pid: u32, name: &str, kind: i32) {
+    crate::recovery::crash_report(pid, name, kind);
     let mut g = WM.lock();
     let Some(wm) = g.as_mut() else { return };
     let th = wm.lang == 1;

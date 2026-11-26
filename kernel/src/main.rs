@@ -29,6 +29,7 @@ mod percpu;
 mod power;
 mod proc;
 mod random;
+mod recovery;
 mod sched;
 mod smp;
 mod splash;
@@ -45,6 +46,7 @@ extern "C" fn kmain() -> ! {
     let boot = boot::init();
     arch::post_mm_init(&boot);
     splash::configure(boot.cmdline);
+    recovery::configure(boot.cmdline);
     if let Some(fb) = &boot.fb {
         console::init(fb.virt as *mut u32, fb.width, fb.height, fb.pitch / 4);
         // Quiet boot: the splash image replaces the scrolling log (`verbose` keeps it).
