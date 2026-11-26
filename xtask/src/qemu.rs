@@ -136,8 +136,13 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
             push("virtio-blk-pci,drive=hd0");
         }
     }
-    // display
-    match o.gpu.as_str() {
+    // display: virtio-gpu by default on aarch64 (1280x800), std VGA on x86_64;
+    // `--gpu std` (or `ramfb`) selects the firmware framebuffer on aarch64.
+    let gpu = match o.gpu.as_str() {
+        "" if arch == Arch::Aarch64 => "virtio",
+        g => g,
+    };
+    match gpu {
         "virtio" => {
             if arch == Arch::X86_64 {
                 push("-vga");

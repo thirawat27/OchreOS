@@ -73,7 +73,10 @@ extern "C" fn kmain() -> ! {
 
     sched::spawn_kernel("reaper", proc::reaper_main);
     sched::spawn_kernel("flusher", fs::flusher_main);
-    if let Some(fb) = &boot.fb {
+    // A virtio-gpu found by drivers::init takes precedence over the firmware framebuffer.
+    if let Some(gpu) = drivers::virtio::gpu::take_display() {
+        wm::init(gpu);
+    } else if let Some(fb) = &boot.fb {
         wm::init(alloc::boxed::Box::new(wm::display::LinearFb {
             base: fb.virt as *mut u32,
             width: fb.width as u32,

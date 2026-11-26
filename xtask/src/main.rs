@@ -3,8 +3,9 @@
 //! Commands:
 //!   build   [--arch A] [--debug]            kernel + apps + initrd + boot image
 //!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme]
+//!           (--gpu defaults to virtio on aarch64, std on x86_64)
 //!   debug   [--arch A]                      like run, with a GDB stub on :1234, CPU halted
-//!   test    [--arch A|all]                  headless smoke test (serial markers + screenshot)
+//!   test    [--arch A|all] [--gpu ...]      headless smoke test (serial markers + screenshot)
 //!   image   [--arch A]                      only (re)build the boot image
 //!   disk    [--arch A] [--force]            create the FAT32 /home data disk
 //!   new-app NAME                            scaffold an application crate
@@ -102,7 +103,7 @@ fn parse_opts(args: &[String]) -> Opts {
         smp: 4,
         mem: "1G".into(),
         headless: false,
-        gpu: "std".into(),
+        gpu: String::new(), // per-arch default, see qemu_args
         disk: String::new(),
         force: false,
         net: "user".into(),
