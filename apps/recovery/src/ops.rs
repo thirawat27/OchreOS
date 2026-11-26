@@ -32,7 +32,9 @@ pub struct VolumeReport {
     pub mount: String,
     pub source: String,
     /// "unclean" (found not cleanly shut down), "mount" (routine check at
-    /// mount) or "user" (DISK_CHECK).
+    /// mount), "user" (DISK_CHECK); ext4 at mount: "errors" (errors were
+    /// recorded), "journal" (after a journal replay), "checksum",
+    /// "mount-failed".
     pub reason: String,
     summary: Vec<(String, String)>,
     pub issues: Vec<Issue>,
@@ -116,6 +118,29 @@ pub fn kind_label(kind: &str) -> &'static str {
         "orphan-lfn" => "Orphaned long file name entries",
         "dir-size" => "Folder entry with a size",
         "bad-entry" => "Invalid folder entry",
+        "superblock" => "Superblock",
+        "superblock-checksum" => "Superblock checksum",
+        "group-desc" => "Block group descriptor",
+        "group-desc-checksum" => "Block group descriptor checksum",
+        "journal" => "Journal",
+        "error-state" => "Disk marked as having errors",
+        "orphans" => "Unfinished delete or truncate",
+        "inode-checksum" => "File record checksum",
+        "bad-inode" => "Damaged file record",
+        "extent-tree" => "Damaged file block map",
+        "bad-block" => "File refers to blocks outside the disk",
+        "inode-size" => "Wrong file size or block count",
+        "xattr" => "Extended attributes",
+        "dir-block" => "Damaged folder block",
+        "dir-checksum" => "Folder block checksum",
+        "dir-index" => "Damaged folder index",
+        "root-dir" => "Root folder",
+        "lost-found" => "lost+found folder",
+        "unattached" => "File without a name",
+        "link-count" => "Wrong link count",
+        "block-bitmap" => "Block bitmap",
+        "inode-bitmap" => "File record bitmap",
+        "bitmap-checksum" => "Bitmap checksum",
         _ => "Other problem",
     }
 }
@@ -131,9 +156,9 @@ pub struct Volume {
 }
 
 impl Volume {
-    /// Whether DISK_CHECK can check it (the kernel checks FAT volumes only).
+    /// Whether DISK_CHECK can check it (FAT and ext4 volumes).
     pub fn checkable(&self) -> bool {
-        self.kind.starts_with("fat")
+        self.kind.starts_with("fat") || self.kind == "ext4"
     }
 }
 

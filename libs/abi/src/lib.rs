@@ -99,7 +99,7 @@ pub mod sys {
     pub const CPU_STATS: usize = 100;
     /// Fill a buffer with cryptographically secure random bytes.
     pub const GETRANDOM: usize = 101;
-    /// Check (and optionally repair) the FAT volume mounted at a path:
+    /// Check (and optionally repair) the FAT or ext4 volume mounted at a path:
     /// `(path, path_len, flags, out, out_len)`, flags from [`disk_check`](super::disk_check).
     /// Writes the report text to `out` (truncated) and returns its full length.
     pub const DISK_CHECK: usize = 102;
@@ -110,12 +110,15 @@ pub mod sys {
 /// `DISK_CHECK` flags. The report is text: a `volume` line
 /// (`volume\t<mount>\t<device 'label'>\t<reason>\ttime=<unix>`), a `summary`
 /// line of tab-separated `key=value` fields (mode, files, dirs, clusters,
-/// free, bad, lost, cluster_size, dirty, problems, fixed), then one
+/// free, bad, lost, cluster_size, dirty, problems, fixed; ext4 volumes add
+/// `fs=ext4`, inodes, free_inodes, journal, errors and report blocks as
+/// clusters and files moved to lost+found as lost), then one
 /// `issue\t<kind>\t<fixed 0/1>\t<path>\t<detail>` line per problem.
 pub mod disk_check {
     /// Repair the problems found (otherwise only check).
     pub const REPAIR: usize = 1;
-    /// Free lost clusters instead of saving them as `/FOUND.000/FILEnnnn.CHK`.
+    /// Free lost clusters instead of saving them as `/FOUND.000/FILEnnnn.CHK`
+    /// (FAT only; ext4 always moves lost files to `/lost+found`).
     pub const FREE_LOST: usize = 2;
 }
 

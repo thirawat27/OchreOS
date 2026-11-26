@@ -420,11 +420,14 @@ fn sys_cpu_stats(buf: usize, max: usize) -> SysResult {
     Ok(n as isize)
 }
 
-/// DISK_CHECK: check / repair the FAT volume mounted at a path and copy the
+/// DISK_CHECK: check / repair the FAT or ext4 volume mounted at a path and copy the
 /// report text out (truncated to `len`); returns the full report length.
 fn sys_disk_check(path: usize, plen: usize, flags: usize, buf: usize, len: usize) -> SysResult {
     let p = path_arg(path, plen)?;
-    let report = fs::fat::check_mounted(&p, &fs::fat::check_options(flags))?;
+    let report = match fs::ext4::check_mounted(&p, flags & abi::disk_check::REPAIR != 0) {
+        Some(r) => r?,
+        None => fs::fat::check_mounted(&p, &fs::fat::check_options(flags))?,
+    };
     let b = report.as_bytes();
     user::copy_to_user(buf, &b[..b.len().min(len)])?;
     Ok(b.len() as isize)

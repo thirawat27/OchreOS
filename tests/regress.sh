@@ -139,6 +139,12 @@ for arch in $arches; do
         python3 tests/corrupt-fat.py --no-dirty build/usb-aarch64.img > /dev/null 2>&1
         run aarch64 recovery-pages 200 OCHRE_TEST_SCRIPT=tests/recovery-pages.txt OCHRE_TEST_MARKERS="selftest: PASS"
         check "recovery-pages:usb-clean" fsck.fat -n build/usb-aarch64.img
+        sh tests/corrupt-ext4.sh build/home-aarch64.img > /dev/null 2>&1
+        run aarch64 recovery-ext4 200 OCHRE_TEST_SCRIPT=tests/recovery-ext4.txt OCHRE_TEST_MARKERS="selftest: PASS" OCHRE_TEST_MARKERS_AFTER="ext4: repair by pid"
+        check "recovery-ext4:home-clean" e2fsck -fn "build/home-aarch64.img?offset=1048576"
+        sh tests/corrupt-ext4.sh --errors build/home-aarch64.img > /dev/null 2>&1
+        run aarch64 recovery-ext4-boot 150 OCHRE_TEST_SCRIPT=tests/recovery-ext4-boot.txt OCHRE_TEST_MARKERS="selftest: PASS,ext4: vdbp1 (errors)"
+        check "recovery-ext4-boot:home-clean" e2fsck -fn "build/home-aarch64.img?offset=1048576"
         run aarch64 power-screen 150 OCHRE_TEST_SCRIPT=tests/power-screen.txt OCHRE_TEST_MARKERS="selftest: PASS"
     fi
     if want doom-music && debugfs -R 'ls /Games' "build/home-$arch.img?offset=1048576" 2>/dev/null | grep -qi '\.wad'; then

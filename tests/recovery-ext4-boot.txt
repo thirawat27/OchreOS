@@ -1,0 +1,17 @@
+# The ext4 check at startup (aarch64): damage the data disk and mark it as
+# having errors, boot, and look at the Startup repair page.
+#   sh tests/corrupt-ext4.sh --errors build/home-aarch64.img
+# OCHRE_TEST_SCRIPT=tests/recovery-ext4-boot.txt OCHRE_TEST_MARKERS="selftest: PASS,ext4: vdbp1 (errors)" cargo gom test --arch aarch64
+# Screenshot: build/ext4-startup.ppm. Afterwards `e2fsck -fn` on the
+# partition is clean.
+screen 1280 800
+sleep 1500
+move 589 758
+click
+sleep 2500
+type run /sys/apps/recovery
+key ret
+wait recovery: ready
+sleep 2000
+shot ext4-startup
+sleep 3000

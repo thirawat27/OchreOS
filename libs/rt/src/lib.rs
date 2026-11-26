@@ -164,7 +164,7 @@ pub fn mprotect(addr: usize, len: usize, prot: usize) -> Result<(), isize> {
     sys::check(sys::call3(sys::MPROTECT, addr, len, prot)).map(|_| ())
 }
 
-/// Check (`abi::disk_check` flags; `REPAIR` to also repair) the FAT volume
+/// Check (`abi::disk_check` flags; `REPAIR` to also repair) the FAT or ext4 volume
 /// mounted at `path`. Returns the report text (format: see `abi::disk_check`).
 pub fn disk_check(path: &str, flags: usize) -> Result<String, isize> {
     let mut cap = if flags & abi::disk_check::REPAIR != 0 { 1 << 20 } else { 64 * 1024 };

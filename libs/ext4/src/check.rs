@@ -357,10 +357,8 @@ impl<D: BlockDev> BlockDev for Overlay<D> {
             return Err(());
         }
         let mut map = self.sectors.borrow_mut();
-        for (i, c) in buf.chunks_exact(SECTOR_SIZE).enumerate() {
-            let mut s = [0u8; SECTOR_SIZE];
-            s.copy_from_slice(c);
-            map.insert(lba + i as u64, s);
+        for (i, c) in buf.as_chunks::<SECTOR_SIZE>().0.iter().enumerate() {
+            map.insert(lba + i as u64, *c);
         }
         Ok(())
     }
@@ -912,6 +910,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         if ck.abort {
             return Ok(());
         }
+        self.ck_names(ck)?;
         let st = self.sb.state();
         if st & STATE_ERROR != 0 {
             ck.fix(IssueKind::ErrorState, 0, "the volume was marked as having errors".into());
@@ -1834,7 +1833,8 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             if shared == 0 {
                 continue;
             }
-            let others: Vec<String> = with.iter().take(4).map(|&x| if x == 0 { "the file system metadata".to_string() } else { format!("inode {}", x) }).collect();
+            let others: Vec<String> =
+                with.iter().take(4).map(|&x| if x == 0 { "the file system metadata".to_string() } else { format!("inode {}", x) }).collect();
             let d = format!("{} blocks are also used by {}{}", shared, others.join(", "), if ok { "; the file got its own copy" } else { "" });
             if ok { ck.fix(IssueKind::CrossLinked, ino, d) } else { ck.unfixable(IssueKind::CrossLinked, ino, d) }
         }
@@ -2448,7 +2448,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
     }
 
     /// Give `ino` the name `#ino` in /lost+found.
-    fn to_lost_found(&mut self, ck: &mut Ck, ino: u32) -> Result<bool, Error> {
+    fn move_to_lost_found(&mut self, ck: &mut Ck, ino: u32) -> Result<bool, Error> {
         if ck.lost_found == 0 {
             return Ok(false);
         }
@@ -2518,7 +2518,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     }
                     ck.parent.remove(&t);
                 }
-                if self.to_lost_found(ck, t)? {
+                if self.move_to_lost_found(ck, t)? {
                     ck.parent.insert(t, ck.lost_found);
                     ck.fix(IssueKind::Unattached, t, "the folder was not linked from any folder; moved to lost+found".into());
                 } else {
@@ -2575,6 +2575,43 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         Ok(())
     }
 
+    /// Find a name for the inodes mentioned in problems that have none yet
+    /// (problems found after the directory pass), for the report.
+    fn ck_names(&mut self, ck: &mut Ck) -> Result<(), Error> {
+        let mut want: BTreeSet<u32> = ck.issues.iter().map(|i| i.ino).filter(|&i| i != 0 && i != ROOT_INO && !ck.names.contains_key(&i)).collect();
+        if want.is_empty() {
+            return Ok(());
+        }
+        let lim = self.bs - self.tail_size();
+        for d in ck.dirs.clone() {
+            let mut ind = self.raw_inode(d)?;
+            let w = self.list_blocks(ck, &mut ind)?;
+            for l in &w.leaves {
+                for i in 0..l.len {
+                    let b = self.cache.get(&self.dev, l.pblk + i)?.to_vec();
+                    let mut o = 0;
+                    while o + 12 <= lim {
+                        let ino = le32(&b, o);
+                        let rl = self.rec_len_from_disk(le16(&b, o + 4));
+                        let nl = b[o + 6] as usize;
+                        if rl < 12 || o + 8 + nl > self.bs {
+                            break;
+                        }
+                        let dots = &b[o + 8..o + 8 + nl] == b"." || &b[o + 8..o + 8 + nl] == b"..";
+                        if !dots && want.remove(&ino) {
+                            ck.names.insert(ino, (d, b[o + 8..o + 8 + nl].to_vec()));
+                            if want.is_empty() {
+                                return Ok(());
+                            }
+                        }
+                        o += rl;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     // ---- pass 4: files without names, link counts ----
 
     fn ck_links(&mut self, ck: &mut Ck) -> Result<(), Error> {
@@ -2593,7 +2630,7 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
                     ck.iused.clear(ino as u64);
                     continue;
                 }
-                if self.to_lost_found(ck, ino)? {
+                if self.move_to_lost_found(ck, ino)? {
                     ck.fix(IssueKind::Unattached, ino, "the file had no name; moved to lost+found".into());
                 } else {
                     ck.unfixable(IssueKind::Unattached, ino, "the file has no name".into());

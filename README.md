@@ -35,7 +35,9 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP, **IPv6** (link-local,
   SLAAC, `ping6`, dual-stack connect) and **HTTPS** (TLS 1.3 / 1.2 with certificate checks).
 - **Repairs itself**: FAT volumes left dirty by a crash are checked and repaired at mount, the
-  ext4 journal is replayed, a **Repair & Recovery** app checks disks, verifies system files
+  ext4 journal is replayed and an ext4 volume with recorded errors is checked and repaired
+  (fsck in the kernel) before use, a **Repair & Recovery** app checks and repairs FAT and ext4
+  disks (also the mounted `/home`), verifies system files
   against a SHA-256 manifest, resets settings and keeps crash reports, and a *recovery* boot
   entry starts it instead of the desktop.
 - **ext4** persistent home (`/home`: extents, metadata checksums, jbd2 journal replayed after a
@@ -193,7 +195,7 @@ libs/gfx       64-bit canvas, blending, glass, icons, 3D (g3d), wallpapers
 libs/text      Font rendering, Thai shaping and word break
 libs/image     PNG (8/16-bit) and BMP codecs
 libs/fat       FAT12/16/32 with long file names
-libs/ext4      ext4 (extents, metadata_csum, htree, jbd2 journal), host-tested against e2fsprogs
+libs/ext4      ext4 (extents, metadata_csum, htree, jbd2 journal, check/repair), host-tested against e2fsprogs
 apps/          The applications
 assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
 art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
@@ -240,7 +242,10 @@ Not done or not verified yet:
 - Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
 - Wi-Fi and Bluetooth (QEMU cannot emulate them, so there is nothing to test against).
 - IPv6: one SLAAC prefix, no DHCPv6, DNS over the IPv4 resolver only.
-- Disk repair covers FAT only; ext4 relies on its journal (no ext4 fsck inside Ochre yet).
+- The ext4 repair handles common damage (bitmaps, counts, checksums, link counts, lost files, broken
+  folder blocks and extent trees, shared blocks) but not everything `e2fsck` does: a destroyed root
+  folder or a damaged journal is only reported, holes in folders are not filled, and inline-data,
+  quota, bigalloc or encrypted volumes are not checked.
 - HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
   revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
@@ -272,7 +277,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
 - **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI และ USB hub), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
 - **ระบบไฟล์**: `/home` เป็น ext4 (มี journal กู้คืนหลังเครื่องค้าง), แฟลชไดรฟ์และพาร์ทิชันบูตเป็น FAT32
 - **อินเทอร์เน็ต**: HTTPS (TLS 1.3/1.2 ตรวจใบรับรอง) ใน Browser และ Terminal, IPv6
-- **ซ่อมตัวเอง**: ซ่อมดิสก์ FAT อัตโนมัติตอนบูต, แอป Repair & Recovery, เมนูบูต Recovery, ตรวจไฟล์ระบบ, บันทึกตอนแอปล่ม
+- **ซ่อมตัวเอง**: ซ่อมดิสก์ FAT และ ext4 อัตโนมัติตอนบูต, แอป Repair & Recovery, เมนูบูต Recovery, ตรวจไฟล์ระบบ, บันทึกตอนแอปล่ม
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
 - **ทดลองรัน**: `cargo gom run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
 - **ทดสอบแล้ว (บน QEMU)**: ทุก milestone M0–M16 มีสคริปต์ทดสอบอัตโนมัติใน `tests/` เช่น

@@ -371,7 +371,10 @@ fn bitmaps_and_counts() {
     });
     assert!(has(&r, IssueKind::InodeBitmap));
     let r = scenario(&fx, "group-counts", &[], true, |img| {
-        debugfs_w(img, &["set_bg 1 free_blocks_count 3".into(), "set_bg 1 checksum calc".into(), "set_bg 0 used_dirs_count 1".into(), "set_bg 0 checksum calc".into()]);
+        debugfs_w(
+            img,
+            &["set_bg 1 free_blocks_count 3".into(), "set_bg 1 checksum calc".into(), "set_bg 0 used_dirs_count 1".into(), "set_bg 0 checksum calc".into()],
+        );
     });
     assert!(has(&r, IssueKind::FreeCount));
     let r = scenario(&fx, "superblock-counts", &[], false, |img| {
@@ -541,7 +544,7 @@ fn directories() {
     // Every file of /many still exists (some now in lost+found).
     let img = fx.t.path("bad-rec-len.img");
     let in_many = debugfs_text(&img, "ls /many").matches("with-a-longer-name").count();
-    assert!(in_many < 300 && in_many >= 150, "{in_many}");
+    assert!((150..300).contains(&in_many), "{in_many}");
     assert_eq!(r.moved as usize, 300 - in_many);
     let r = scenario(&fx, "dot-entry", &[], true, |img| {
         // Overwrite the '..' entry of /dir2/sub with a bogus inode.
