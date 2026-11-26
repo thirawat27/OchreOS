@@ -603,7 +603,11 @@ impl<D: BlockDev> FatFs<D> {
             write = true;
         } else {
             let stored = rd32(&fi, 0x1E8);
-            if stored != 0xFFFF_FFFF && stored != free {
+            if stored != 0xFFFF_FFFF && stored != free && ck.fat_changed {
+                // A consequence of the repairs above, not a separate problem.
+                wr32(&mut fi, 0x1E8, free);
+                write = true;
+            } else if stored != 0xFFFF_FFFF && stored != free {
                 ck.issue(
                     IssueKind::FreeCount,
                     "/",
@@ -850,6 +854,15 @@ impl<D: BlockDev> FatFs<D> {
                     IssueKind::BadLink,
                     path,
                     format!("cluster {c} links to invalid cluster {v:#x}; chain ends there"),
+                );
+                self.ck_cut(ck, c)?;
+                break;
+            }
+            if !self.ck_startable(v)? {
+                ck.issue(
+                    IssueKind::BadLink,
+                    path,
+                    format!("cluster {c} links to cluster {v}, which is free or bad; chain ends there"),
                 );
                 self.ck_cut(ck, c)?;
                 break;
@@ -1135,15 +1148,21 @@ impl<D: BlockDev> FatFs<D> {
                     r.count += 1;
                     r.expect -= 1;
                 } else {
-                    self.ck_orphans(ck, &loc, &mut run, &d.path)?;
-                    run = Some(LfnRun {
-                        start: idx,
-                        count: 1,
-                        expect: 0xFF,
-                        total: 0,
-                        csum: 0,
-                        units: [0; 20 * LFN_CHARS],
-                    });
+                    // A broken continuation: it and the run before it go.
+                    match run.as_mut() {
+                        Some(r) if r.start + r.count == idx => r.count += 1,
+                        _ => {
+                            self.ck_orphans(ck, &loc, &mut run, &d.path)?;
+                            run = Some(LfnRun {
+                                start: idx,
+                                count: 1,
+                                expect: 0xFF,
+                                total: 0,
+                                csum: 0,
+                                units: [0; 20 * LFN_CHARS],
+                            });
+                        }
+                    }
                     self.ck_orphans(ck, &loc, &mut run, &d.path)?;
                 }
                 continue;
