@@ -189,8 +189,8 @@ impl Driver for VirtioSound {
 
     fn stop(&mut self) {
         // Let queued periods play out (they end in silence), then stop.
-        self.drain(NPERIODS as u64 * PERIOD_MS as u64 * 4);
         if self.started {
+            self.drain(NPERIODS as u64 * PERIOD_MS as u64 * 4);
             let _ = self.pcm_simple(R_PCM_STOP);
         }
         let _ = self.pcm_simple(R_PCM_RELEASE);
