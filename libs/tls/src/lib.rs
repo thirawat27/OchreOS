@@ -190,7 +190,10 @@ impl Error {
             Error::BadName => ErrorKind::BadName,
             Error::Config(_) => ErrorKind::Config,
             Error::Tls(E::InvalidCertificate(c)) => match c {
-                CertificateError::UnknownIssuer => ErrorKind::CertUntrusted,
+                // Without std, webpki's structural chain errors (a CA certificate used as the
+                // server certificate, which is what most self-signed certificates are, path
+                // length or name constraints...) arrive as an opaque `Other`.
+                CertificateError::UnknownIssuer | CertificateError::Other(_) => ErrorKind::CertUntrusted,
                 CertificateError::Expired | CertificateError::ExpiredContext { .. } => ErrorKind::CertExpired,
                 CertificateError::NotValidYet | CertificateError::NotValidYetContext { .. } => ErrorKind::CertNotYetValid,
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
@@ -225,7 +228,9 @@ impl fmt::Display for Error {
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
                     f.write_str("certificate name mismatch (issued for a different host)")
                 }
-                CertificateError::Other(o) => write!(f, "invalid certificate: {o}"),
+                CertificateError::Other(_) => {
+                    f.write_str("certificate not trusted (invalid chain or self-signed certificate)")
+                }
                 other => write!(f, "invalid certificate: {other:?}"),
             },
             Error::Tls(E::FailedToGetCurrentTime) => f.write_str("system clock not set; cannot check certificates"),

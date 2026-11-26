@@ -363,7 +363,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                 ("mem, df, uptime, uname", "system information"),
                 ("dmesg", "kernel log"),
                 ("date, tz <+7>", "date and time zone"),
-                ("ip, ping <host>, http get <url>", "networking"),
+                ("ip, ping <host>, http get <http(s)://url>", "networking"),
                 ("lang en|th, theme light|dark", "appearance"),
                 ("res [WxH]", "show or set the screen resolution"),
                 ("echo, clear, history", ""),
@@ -627,9 +627,24 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             t.print(&alloc::format!("GET {}", url), 3);
             draw(win, t);
             win.present();
-            match rt::net::http_get(url) {
-                Ok((code, head, body)) => {
-                    t.print(head.lines().next().unwrap_or(""), if code < 400 { 5 } else { 2 });
+            match rt::http::get(url) {
+                Ok(r) => {
+                    if r.url != *url {
+                        t.print(&alloc::format!("-> {}", r.url), 3);
+                    }
+                    rt::println!(
+                        "terminal: http: {} -> {} {} bytes, {}",
+                        r.url,
+                        r.status,
+                        r.body.len(),
+                        r.secure.map(|i| i.version).unwrap_or("not secure")
+                    );
+                    match r.secure {
+                        Some(i) => t.print(&alloc::format!("secure: {}, {}, certificate verified", i.version, i.suite), 5),
+                        None => t.print("not secure (plain HTTP)", 3),
+                    }
+                    t.print(r.head.lines().next().unwrap_or(""), if r.status < 400 { 5 } else { 2 });
+                    let body = r.body;
                     let s = String::from_utf8_lossy(&body).into_owned();
                     let lines: Vec<&str> = s.lines().collect();
                     for l in lines.iter().take(200) {
@@ -639,7 +654,10 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                         t.print(&alloc::format!("... ({} more lines, {} bytes total)", lines.len() - 200, body.len()), 3);
                     }
                 }
-                Err(e) => t.err(&alloc::format!("http: {}", errstr(e))),
+                Err(e) => {
+                    rt::println!("terminal: http: {}: {}", url, e);
+                    t.err(&alloc::format!("http: {}", e));
+                }
             }
         }
         "lang" => {

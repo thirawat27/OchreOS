@@ -873,6 +873,8 @@ name = "rt"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "miniz_oxide",
+ "tls",
 ]
 
 [[package]]

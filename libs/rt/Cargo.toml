@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 abi = { workspace = true }
+tls = { path = "../tls" }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
