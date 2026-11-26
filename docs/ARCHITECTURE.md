@@ -97,7 +97,7 @@ linked programs (`PT_INTERP`) are refused with `ENOEXEC`.
   wake-all) map onto the kernel futex.
 - **Files**: the program sees the Ochre VFS directly (`/home`, `/sys`, `/tmp`, `/usb`), plus
   `/dev/null|zero|random|urandom|tty`, generated `/proc/meminfo|mounts|cpuinfo|uptime|loadavg|version|self/cmdline`
-  and `readlink /proc/self/exe`. `stat`/`statx` synthesise modes (FAT has no permissions:
+  and `readlink /proc/self/exe`. `stat`/`statx` synthesise modes (the VFS has no permissions:
   files are 0755, read-only volumes 0555), inode numbers are path hashes.
 - **Memory**: `brk`, anonymous `mmap` (hints, `MAP_FIXED`, `PROT_NONE` reservations),
   private copies of file mappings, exact `munmap`, `mprotect` across areas, `MADV_DONTNEED`.
@@ -124,9 +124,35 @@ A small VFS with mount points:
 | Mount | Contents |
 |---|---|
 | `/sys` | read-only initrd (tar): apps, fonts, dictionary, translations, icons, wallpapers |
-| `/home` | FAT32 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed fallback if none) |
-| `/usb` | FAT32 on removable USB storage, mounted and unmounted on hot-plug |
+| `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed fallback if none) |
+| `/usb` | FAT32 (or ext4) on removable USB storage, mounted and unmounted on hot-plug |
 | `/tmp` | RAM filesystem |
+
+Partitions are probed by content, not partition type: an ext4 superblock (magic `0xEF53` at
+byte 1080) first, then a FAT boot sector. The data disk made by `cargo gom disk` has one MBR
+partition (type 0x83) at 1 MiB, formatted by the host's `mkfs.ext4 -d` from a staging directory;
+`cargo gom put` / `cat` copy files in and out with debugfs. FAT32 stays for the boot / EFI
+volume and USB sticks.
+
+The ext4 implementation (`libs/ext4`, `no_std` + `alloc`, adapted to the VFS in
+`kernel/src/fs/ext4.rs`) reads and writes the features `mke2fs` enables by default: extent
+trees of any depth (leaf and index splits, tree growth, unwritten extents read as zeros),
+64bit, flex_bg and uninitialised groups, sparse_super, filetype, huge_file, dir_nlink,
+extra_isize timestamps and metadata_csum (superblock, group descriptors, bitmaps, inodes, extent
+blocks, directory blocks; also metadata_csum_seed, gdt_csum). htree (`dir_index`) directories
+are read by a linear scan; the first change to one turns it into a valid linear directory and
+clears its index flag, as Linux allows. Volumes with other incompatible or read-only-compatible
+features (inline_data, quota, bigalloc, ...) are mounted read-only with the reason in the log.
+
+Journal: on mount a dirty jbd2 log is replayed (descriptor, commit and revoke blocks, 32/64-bit
+tags, checksum v2/v3, escaped blocks). Writes are real jbd2 transactions in ordered mode: on each
+sync (the flusher runs every 3 s, and early when many metadata blocks are dirty) file data is
+written first, then all dirty metadata blocks as one transaction (descriptor + copies + commit
+block, with `needs_recovery` set), then the blocks are checkpointed to their home locations and
+the log is marked empty again. Blocks freed in a transaction are not reused before it commits.
+Between syncs the volume is therefore clean; a crash during a sync is recovered by the next
+mount (or by Linux / `e2fsck`). Each transaction is checkpointed before the next one starts, so
+no revoke records are needed for our own logs.
 
 The FAT implementation (`libs/fat`) supports FAT12/16/32 with long names and a write-back
 cache; a flusher thread syncs dirty volumes.
@@ -134,7 +160,7 @@ cache; a flusher thread syncs dirty volumes.
 ## Drivers (`kernel/src/drivers`)
 
 PCI via ACPI MCFG (ECAM) with MSI / MSI-X (x86) and INTx through the GIC (ARM). Block devices
-register with the block layer, which reads MBR / GPT and mounts FAT volumes. Network cards
+register with the block layer, which reads MBR / GPT and mounts ext4 and FAT volumes. Network cards
 register with `net`, audio devices with `audio`.
 
 | Area | Drivers |
@@ -175,6 +201,7 @@ Apps double-buffer privately (`libs/ui`), so the compositor never shows half-dra
 | `text` | font fallback (Noto Sans / Thai / Mono), Thai shaping, dictionary word-break |
 | `image` | PNG (8 / 16-bit, interlaced) and BMP decoders, PNG encoders |
 | `fat` | FAT filesystem |
+| `ext4` | ext4 filesystem with jbd2 journal (host tests run mkfs.ext4 / e2fsck / debugfs) |
 | `tls` | TLS 1.3 / 1.2 client: rustls with a pure-Rust (RustCrypto) crypto provider, Mozilla roots from `webpki-roots` |
 
 ### HTTPS
@@ -216,7 +243,10 @@ spaces with ASIDs on ARM.
 
 ## Testing
 
-- Host unit tests: `cargo test -p abi -p gfx -p text -p image -p fat`.
+- Host unit tests: `cargo test -p abi -p gfx -p text -p image -p fat -p ext4` (the ext4 tests
+  need e2fsprogs: they format images with mkfs.ext4, change them through the crate, require
+  `e2fsck -fn` to be clean and compare contents with `debugfs cat`; journal replay is tested
+  against logs written by debugfs and by a simulated crash, cross-checked with e2fsck).
 - `cargo gom test --arch all`: boots QEMU headless, waits for the serial markers
   (`Ochre boot OK`, `desktop: ready`, `selftest: PASS`, plus `OCHRE_TEST_MARKERS`), takes a
   screenshot through QMP and fails on a kernel panic or blank screen.
@@ -227,7 +257,7 @@ spaces with ASIDs on ARM.
   start it from the Terminal and CI requires `stress: PASS`.
 - HTTPS: `tests/tls/make-certs.sh <dir>` creates a test CA and good / expired / wrong-name /
   self-signed server certificates, `tests/tls/server.py` serves them on 127.0.0.1 (TLS 1.2 only,
-  1.3 only or both); copy `ca.pem` to `/home/certs` on the data disk and run
+  1.3 only or both); copy `ca.pem` to `/home/certs` on the data disk (`cargo gom put`) and run
   `tests/tls-terminal.txt` / `tests/tls-browser.txt` (see the comments in those scripts).
 - Scripted UI tests (`OCHRE_TEST_SCRIPT`) drive the mouse and keyboard through QMP and take
   screenshots; CI runs the smoke test on both architectures (`.github/workflows/ci.yml`).

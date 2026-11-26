@@ -32,8 +32,8 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Real drivers**: virtio (blk, gpu, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
   mouse, tablet, mass storage, hot-plug), e1000, Intel HDA, PS/2, PCI/ECAM + MSI/MSI-X.
 - **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
-- **FAT32** persistent home (`/home`), USB sticks on `/usb`, read-only initrd on `/sys`,
-  RAM-backed `/tmp`.
+- **ext4** persistent home (`/home`: extents, metadata checksums, jbd2 journal replayed after a
+  crash), FAT32 USB sticks on `/usb`, read-only initrd on `/sys`, RAM-backed `/tmp`.
 - **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
   personality: type their name in the Terminal; output is live and typed lines go to stdin.
   Try `tests/linux/build.sh` to put test programs on the data disk.
@@ -70,7 +70,7 @@ Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / En
 ```sh
 # Debian / Ubuntu
 sudo apt-get install qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 \
-                     xorriso mtools dosfstools clang lld
+                     xorriso mtools dosfstools e2fsprogs clang lld
 ```
 
 Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 plus the
@@ -85,7 +85,9 @@ cargo gom run    --arch x86_64 --smp 4 --mem 1G
 cargo gom test   --arch all         # headless smoke tests (serial markers + screenshot)
 cargo gom debug  --arch x86_64      # QEMU with a GDB stub on :1234, CPU halted
 cargo gom image  --arch x86_64      # only rebuild the boot image
-cargo gom disk   --arch x86_64 --force   # recreate the FAT32 /home data disk
+cargo gom disk   --arch x86_64 --force   # recreate the ext4 /home data disk (mkfs.ext4)
+cargo gom put    --arch x86_64 a.txt /Documents/   # copy host files into /home (debugfs)
+cargo gom cat    --arch x86_64 /Documents/a.txt    # print a file from /home
 cargo gom new-app hello             # scaffold a new app (see SDK below)
 ```
 
@@ -145,7 +147,7 @@ C++ exceptions and SEH (no unwinder), 32-bit x86 and ARM programs, programs with
 relocation table. On AArch64, winrun explains that Windows programs need an x86-64 PC.
 
 Test programs: `tests/win/*.c`, built with `sh tests/win/build.sh --install`
-(`apt install gcc-mingw-w64-x86-64 mtools`; copies them to `/home/win` on the x86_64 data
+(`apt install gcc-mingw-w64-x86-64 e2fsprogs`; copies them with `cargo gom put` to `/home/win` on the x86_64 data
 disk; `DISK=build/home-aarch64.img` for the AArch64 disk), checked by `tests/win-*-x86_64.txt`
 and `tests/win-files-aarch64.txt` (double-click in Files shows the x86-64 explanation).
 
@@ -213,6 +215,7 @@ libs/gfx       64-bit canvas, blending, glass, icons, 3D (g3d), wallpapers
 libs/text      Font rendering, Thai shaping and word break
 libs/image     PNG (8/16-bit) and BMP codecs
 libs/fat       FAT12/16/32 with long file names
+libs/ext4      ext4 (extents, metadata_csum, htree, jbd2 journal), host-tested against e2fsprogs
 apps/          The applications
 assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
 art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
@@ -234,7 +237,7 @@ Results on QEMU (AArch64 unless noted):
 |---|---|---|
 | M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
 | M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
-| M8 | Notepad → Save → reboot → `cat` shows the file, and Linux `mtype` reads it from the disk image | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` |
+| M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` (keyboard-only for x86_64: `m8-*-kbd.txt`) |
 | M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |
 | M10 | USB keyboard, tablet and flash drive on `qemu-xhci`, hot-plug | ✓ both archs (`OCHRE_USB_HID=1`) |
 | M11 | `cargo gom new-app hello`, ELF on a USB stick → `cp` to `/home/apps` → appears in Start, runs | ✓ `m11-install-from-usb.txt` |
@@ -247,8 +250,8 @@ Results on QEMU (AArch64 unless noted):
 
 ## Status and limitations
 
-Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, FAT32
-persistence (settings survive a reboot), USB HID and storage with hot-plug, networking
+Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, ext4
+persistence (settings survive a reboot, `e2fsck -fn` clean afterwards), USB HID and storage with hot-plug, networking
 (DHCP, ping, HTTP against a local server), audio (clean 440 Hz capture), virtio-gpu with
 hardware cursor and run-time resolution change, all apps, DOOM (shareware WAD).
 

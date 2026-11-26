@@ -7,7 +7,8 @@
 #
 # Needs: musl-tools (musl-gcc), gcc, gcc-aarch64-linux-gnu with
 # libc6-dev-arm64-cross (static glibc), the Rust targets
-# x86_64-unknown-linux-musl and aarch64-unknown-linux-musl, mtools.
+# x86_64-unknown-linux-musl and aarch64-unknown-linux-musl, e2fsprogs
+# (the files go onto the ext4 /home disk with `cargo gom put`, i.e. debugfs).
 # busybox-static (x86_64 only) is copied too when installed.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -41,14 +42,6 @@ for arch in $arches; do
         cp /bin/busybox "$out/busybox"
     fi
     img="$root/build/home-$arch.img"
-    if [ ! -f "$img" ]; then
-        echo "no data disk $img yet: run 'cargo gom build --arch $arch' (or run/test) first" >&2
-        exit 1
-    fi
-    spec="$img@@1048576"
-    mmd -i "$spec" ::/linux 2>/dev/null || true
-    for f in "$out"/*; do
-        mcopy -o -i "$spec" "$f" "::/linux/$(basename "$f")"
-    done
+    (cd "$root" && cargo gom put --arch "$arch" "$out"/* /linux/)
     echo "installed $(ls "$out" | tr '\n' ' ')into $img:/linux"
 done

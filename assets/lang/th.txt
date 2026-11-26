@@ -329,6 +329,7 @@ Missing = หายไป
 No app has crashed. = ยังไม่มีแอปขัดข้อง
 No disk to check = ไม่มีดิสก์ให้ตรวจสอบ
 No disk was checked at startup (no /home disk). = ไม่ได้ตรวจสอบดิสก์ตอนเริ่มระบบ (ไม่มีดิสก์ /home)
+/home is ext4: its journal is replayed automatically at startup (disk check is for FAT disks). = /home เป็น ext4: ระบบเล่นเจอร์นัลซ้ำโดยอัตโนมัติตอนเริ่มระบบ (การตรวจสอบดิสก์ใช้กับดิสก์ FAT)
 No problems found = ไม่พบปัญหา
 Not in manifest = ไม่อยู่ในรายการไฟล์ระบบ
 Not verified yet. = ยังไม่ได้ตรวจสอบ

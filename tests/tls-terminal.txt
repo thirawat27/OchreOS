@@ -8,8 +8,7 @@
 #   python3 tests/tls/server.py --port 8447 --cert /tmp/pki/expired.pem   --key /tmp/pki/expired.key &
 #   python3 tests/tls/server.py --port 8448 --cert /tmp/pki/wrongname.pem --key /tmp/pki/wrongname.key &
 #   python3 tests/tls/server.py --port 8080 --redirect-to https://10.0.2.2:8443/ &
-#   cargo gom disk --arch A; mmd -i build/home-A.img@@1048576 ::/certs
-#   mcopy -i build/home-A.img@@1048576 /tmp/pki/ca.pem ::/certs/testca.pem
+#   cargo gom put --arch A /tmp/pki/ca.pem /certs/testca.pem   (ext4 /home disk, via debugfs)
 # Run: OCHRE_TEST_SCRIPT=tests/tls-terminal.txt \
 #   OCHRE_TEST_MARKERS_AFTER="8443/: certificate not trusted,8443/ -> 200" \
 #   cargo gom test --arch A --timeout 150

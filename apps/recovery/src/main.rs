@@ -358,7 +358,10 @@ impl App {
                 let r2 = Rect::new(cr.x, r1.bottom() + 12, cr.w, cr.bottom() - r1.bottom() - 12);
                 ui::card(&mut c, &t, r2, Some(&tr("Automatic disk check at startup")));
                 let any_unclean = self.startup.iter().any(|v| v.reason == "unclean");
-                let note = if self.startup.is_empty() {
+                let home_ext4 = self.volumes.iter().any(|v| v.mount == "/home" && v.kind == "ext4");
+                let note = if self.startup.is_empty() && home_ext4 {
+                    tr("/home is ext4: its journal is replayed automatically at startup (disk check is for FAT disks).")
+                } else if self.startup.is_empty() {
                     tr("No disk was checked at startup (no /home disk).")
                 } else if any_unclean {
                     tr("A disk was not shut down cleanly (power loss or crash) and was checked and repaired.")

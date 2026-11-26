@@ -590,7 +590,10 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
         if ok {
             // Interactive checks: open the Start menu etc. are done by scripts in tests/.
             if let Ok(script) = std::env::var("OCHRE_TEST_SCRIPT") {
-                run_script(q, &script, &log);
+                if !run_script(q, &script, &log, &data_disk_path(arch)) {
+                    println!("[{}] a host check of the script failed", arch.name());
+                    pass = false;
+                }
                 // Give long-running jobs started by the script time to report.
                 for _ in 0..(timeout.as_secs() as usize) {
                     let t = fs::read_to_string(&log).unwrap_or_default();
@@ -644,8 +647,12 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
 
 /// Tiny scripting language for interactive tests:
 /// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`, `qmp {json}`,
-/// `device id` (send the following input to that QEMU device)
-pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
+/// `device id` (send the following input to that QEMU device),
+/// `host <shell command>` (runs on the host with `$OCHRE_HOME_IMG` set to the data disk's ext4
+/// partition, e.g. for debugfs / e2fsck; a non-zero exit fails the test).
+/// Returns false if a host command failed.
+pub fn run_script(q: &mut Qmp, script: &str, log: &Path, home: &Path) -> bool {
+    let mut ok = true;
     let text = fs::read_to_string(script).unwrap_or_else(|_| script.replace(';', "\n"));
     let (mut sw, mut sh) = (1280, 800);
     for line in text.lines() {
@@ -710,8 +717,20 @@ pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
+            "host" => {
+                let out = Command::new("sh").arg("-c").arg(rest).env("OCHRE_HOME_IMG", crate::image::ext4_spec(home)).output();
+                let good = out.as_ref().is_ok_and(|o| o.status.success());
+                if let Ok(o) = &out {
+                    for l in String::from_utf8_lossy(&o.stdout).lines().chain(String::from_utf8_lossy(&o.stderr).lines()) {
+                        println!("host: {l}");
+                    }
+                }
+                println!("host: `{rest}` {}", if good { "ok" } else { "FAILED" });
+                ok &= good;
+            }
             _ => eprintln!("unknown script command {cmd}"),
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    ok
 }

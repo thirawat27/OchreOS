@@ -1,8 +1,9 @@
 //! Virtual file system: mount table, path resolution and open files.
 //!
-//! Mounts: `/sys` (initrd tar, read only), `/tmp` (ramfs), `/home` (FAT32 on
-//! the first disk), `/usb` (FAT32 on a USB flash drive).
+//! Mounts: `/sys` (initrd tar, read only), `/tmp` (ramfs), `/home` (ext4 on
+//! the first disk), `/usb` (FAT32 or ext4 on a USB flash drive).
 
+pub mod ext4;
 pub mod fat;
 pub mod initrd;
 pub mod ramfs;

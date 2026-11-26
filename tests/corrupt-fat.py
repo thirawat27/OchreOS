@@ -4,8 +4,11 @@ would: set the in-use (dirty) mark, leave a lost cluster chain and make the
 two FAT copies differ. Used to test the automatic repair at boot and the
 Repair & Recovery app:
 
-    python3 tests/corrupt-fat.py build/home-aarch64.img      # repaired at boot
+    python3 tests/corrupt-fat.py build/usb-aarch64.img      # repaired at mount
     python3 tests/corrupt-fat.py --no-dirty build/usb-aarch64.img  # found by "Check disk"
+
+(/home is ext4 since the data disk switched file systems; FAT32 is used for
+USB sticks and the boot volume, so use a FAT USB image here.)
 
 Afterwards  on the partition reports the problems; after the
 repair it reports a clean file system."""

@@ -13,5 +13,5 @@ type m8.txt
 key ret
 sleep 2500
 shot m8_saved
-# give the flusher time to write the FAT cache back
+# give the flusher time to commit the ext4 journal transaction
 sleep 8000
