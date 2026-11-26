@@ -239,7 +239,16 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
     let usb = b.join(format!("usb-{}.img", arch.name()));
     push("-device");
     push("qemu-xhci,id=xhci");
-    if std::env::var("OCHRE_USB_HID").is_ok() {
+    // OCHRE_USB_HUB=1 puts the USB devices behind hubs instead: a hub on root
+    // port 1 with the keyboard (1.1) and tablet (1.2), and a second hub on
+    // its port 3 with the flash drive (1.3.1).
+    let hub = std::env::var("OCHRE_USB_HUB").is_ok_and(|v| v != "0");
+    if hub {
+        for d in ["usb-hub,bus=xhci.0,port=1,id=hub1", "usb-kbd,bus=xhci.0,port=1.1,id=hubkbd", "usb-tablet,bus=xhci.0,port=1.2,id=hubtablet", "usb-hub,bus=xhci.0,port=1.3,id=hub2"] {
+            push("-device");
+            push(d);
+        }
+    } else if std::env::var("OCHRE_USB_HID").is_ok() {
         push("-device");
         push("usb-kbd,bus=xhci.0");
         push("-device");
@@ -249,12 +258,19 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
         push("-drive");
         push(&format!("file={},format=raw,if=none,id=usb0", usb.display()));
         push("-device");
-        push("usb-storage,drive=usb0,bus=xhci.0");
+        push(if hub { "usb-storage,drive=usb0,bus=xhci.0,port=1.3.1,id=usbstick" } else { "usb-storage,drive=usb0,bus=xhci.0" });
     }
     // network
     if o.net != "none" {
+        // User networking, dual-stack (IPv6 prefix fec0::/64, host fec0::2).
+        // OCHRE_NETDEV=<backend options> replaces it, e.g.
+        // "dgram,local.type=inet,local.host=127.0.0.1,local.port=5550,remote.type=inet,remote.host=127.0.0.1,remote.port=5551"
+        // to exchange raw frames with a test peer (tests/ipv6peer.py).
         push("-netdev");
-        push("user,id=net0");
+        match std::env::var("OCHRE_NETDEV") {
+            Ok(nd) if !nd.is_empty() => push(&format!("{nd},id=net0")),
+            _ => push("user,id=net0,ipv4=on,ipv6=on"),
+        }
         push("-device");
         push(if arch == Arch::X86_64 && o.net != "virtio" { "e1000,netdev=net0" } else { "virtio-net-pci,netdev=net0" });
     }
@@ -305,6 +321,9 @@ pub fn run(arch: Arch, o: &Opts, debug: bool) {
 
 pub struct Qmp {
     s: BufReader<UnixStream>,
+    /// Input device (QEMU id) that key and pointer events are sent to, set by
+    /// the script command `device <id>` (`device` alone: QEMU's default).
+    device: Option<String>,
 }
 
 impl Qmp {
@@ -312,7 +331,7 @@ impl Qmp {
         for _ in 0..100 {
             if let Ok(s) = UnixStream::connect(path) {
                 s.set_read_timeout(Some(Duration::from_secs(10))).ok();
-                let mut q = Qmp { s: BufReader::new(s) };
+                let mut q = Qmp { s: BufReader::new(s), device: None };
                 q.line();
                 q.cmd(r#"{"execute":"qmp_capabilities"}"#);
                 return Some(q);
@@ -336,7 +355,22 @@ impl Qmp {
             }
         }
     }
+    /// `"device":"id",` for input-send-event when a target device is set.
+    fn dev_arg(&self) -> String {
+        self.device.as_ref().map(|d| format!(r#""device":"{d}","#)).unwrap_or_default()
+    }
     pub fn send_key(&mut self, keys: &[&str]) {
+        if self.device.is_some() {
+            // send-key cannot pick a device: press and release explicitly.
+            let ev = |k: &str, down: bool| format!(r#"{{"type":"key","data":{{"down":{down},"key":{{"type":"qcode","data":"{k}"}}}}}}"#);
+            let downs: Vec<String> = keys.iter().map(|k| ev(k, true)).collect();
+            let ups: Vec<String> = keys.iter().rev().map(|k| ev(k, false)).collect();
+            let d = self.dev_arg();
+            self.cmd(&format!(r#"{{"execute":"input-send-event","arguments":{{{d}"events":[{}]}}}}"#, downs.join(",")));
+            std::thread::sleep(Duration::from_millis(20));
+            self.cmd(&format!(r#"{{"execute":"input-send-event","arguments":{{{d}"events":[{}]}}}}"#, ups.join(",")));
+            return;
+        }
         let k: Vec<String> = keys.iter().map(|k| format!(r#"{{"type":"qcode","data":"{k}"}}"#)).collect();
         self.cmd(&format!(r#"{{"execute":"send-key","arguments":{{"keys":[{}]}}}}"#, k.join(",")));
     }
@@ -354,8 +388,9 @@ impl Qmp {
     pub fn mouse_move_abs(&mut self, x: i32, y: i32, w: i32, h: i32) {
         let ax = x * 32767 / w;
         let ay = y * 32767 / h;
+        let d = self.dev_arg();
         self.cmd(&format!(
-            r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"abs","data":{{"axis":"x","value":{ax}}}}},{{"type":"abs","data":{{"axis":"y","value":{ay}}}}}]}}}}"#
+            r#"{{"execute":"input-send-event","arguments":{{{d}"events":[{{"type":"abs","data":{{"axis":"x","value":{ax}}}}},{{"type":"abs","data":{{"axis":"y","value":{ay}}}}}]}}}}"#
         ));
     }
     pub fn mouse_rel(&mut self, dx: i32, dy: i32) {
@@ -364,7 +399,8 @@ impl Qmp {
         ));
     }
     pub fn mouse_button(&mut self, down: bool) {
-        self.cmd(&format!(r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"btn","data":{{"down":{down},"button":"left"}}}}]}}}}"#));
+        let d = self.dev_arg();
+        self.cmd(&format!(r#"{{"execute":"input-send-event","arguments":{{{d}"events":[{{"type":"btn","data":{{"down":{down},"button":"left"}}}}]}}}}"#));
     }
     pub fn screendump(&mut self, file: &Path) {
         self.cmd(&format!(r#"{{"execute":"screendump","arguments":{{"filename":"{}"}}}}"#, file.display()));
@@ -595,7 +631,8 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
 }
 
 /// Tiny scripting language for interactive tests:
-/// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`, `qmp {json}`
+/// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`, `qmp {json}`,
+/// `device id` (send the following input to that QEMU device)
 pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
     let text = fs::read_to_string(script).unwrap_or_else(|_| script.replace(';', "\n"));
     let (mut sw, mut sh) = (1280, 800);
@@ -627,6 +664,8 @@ pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
                     q.mouse_rel(v[0], v[1]);
                 }
             }
+            // Route the following input to one QEMU device (e.g. a USB keyboard behind a hub).
+            "device" => q.device = Some(rest.trim().to_string()).filter(|d| !d.is_empty()),
             "down" => q.mouse_button(true),
             "up" => q.mouse_button(false),
             "click" => {

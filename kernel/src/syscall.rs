@@ -75,7 +75,7 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         // ---- windows
         sys::WIN_CREATE..=sys::TIMER_SET => crate::wm::syscall(num, a),
         // ---- network
-        sys::SOCKET..=sys::PING => crate::net::syscall(num, a),
+        sys::SOCKET..=sys::NET_INFO6 => crate::net::syscall(num, a),
         // ---- audio
         sys::AUDIO_OPEN..=sys::AUDIO_VOLUME => crate::audio::syscall(num, a),
         // ---- system

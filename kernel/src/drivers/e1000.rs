@@ -46,6 +46,7 @@ const CTRL_PHY_RST: u32 = 1 << 31;
 const STATUS_LU: u32 = 1 << 1;
 
 const RCTL_EN: u32 = 1 << 1;
+const RCTL_MPE: u32 = 1 << 4;
 const RCTL_BAM: u32 = 1 << 15;
 const RCTL_SECRC: u32 = 1 << 26;
 const TCTL_EN: u32 = 1 << 1;
@@ -299,8 +300,9 @@ fn probe(pci: PciDevice) {
     wr(mmio, RDLEN, (NRX * 16) as u32);
     wr(mmio, RDH, 0);
     wr(mmio, RDT, (NRX - 1) as u32);
-    // Broadcast accept, strip CRC, 2 KiB buffers (BSIZE = 00).
-    wr(mmio, RCTL, RCTL_EN | RCTL_BAM | RCTL_SECRC);
+    // Broadcast and multicast accept (IPv6 neighbour discovery needs the
+    // all-nodes and solicited-node groups), strip CRC, 2 KiB buffers (BSIZE = 00).
+    wr(mmio, RCTL, RCTL_EN | RCTL_BAM | RCTL_MPE | RCTL_SECRC);
 
     // Transmit ring.
     wr(mmio, TDBAL, tx_ring.pa as u32);
