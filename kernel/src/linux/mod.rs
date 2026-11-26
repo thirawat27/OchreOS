@@ -245,6 +245,24 @@ fn unimplemented(p: &Process, num: usize, s: Option<Sys>, why: &str) {
     }
 }
 
+/// Returned by a group of handlers for calls it does not serve.
+const UNHANDLED: isize = isize::MIN;
+
+/// Features already reported by [`note_once`].
+static NOTED: SpinLock<Vec<&'static str>> = SpinLock::named("linux-noted", Vec::new());
+
+/// Log a limitation of the compatibility layer once per boot.
+pub fn note_once(what: &'static str, why: &str) {
+    {
+        let mut n = NOTED.lock();
+        if n.contains(&what) {
+            return;
+        }
+        n.push(what);
+    }
+    klog!("linux: {}: {}", what, why);
+}
+
 /// Entry point for every system call of a Linux process.
 pub fn syscall(p: &Arc<Process>, num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
     let Some(s) = nr::decode(num) else {
@@ -252,13 +270,17 @@ pub fn syscall(p: &Arc<Process>, num: usize, a: [usize; 6], f: &mut TrapFrame) -
         return -err::ENOSYS;
     };
     let lx = p.linux.as_deref().expect("linux syscall without linux state");
-    let r = fs::dispatch(p, s, a)
-        .or_else(|| mm::dispatch(p, lx, s, a))
-        .or_else(|| task::dispatch(p, lx, s, a, f))
-        .unwrap_or_else(|| {
-            unimplemented(p, num, Some(s), "");
-            Err(-err::ENOSYS)
-        });
+    let mut r = fs::dispatch(p, s, a);
+    if r == Err(UNHANDLED) {
+        r = mm::dispatch(p, lx, s, a);
+    }
+    if r == Err(UNHANDLED) {
+        r = task::dispatch(p, lx, s, a, f);
+    }
+    if r == Err(UNHANDLED) {
+        unimplemented(p, num, Some(s), "");
+        r = Err(-err::ENOSYS);
+    }
     match r {
         Ok(v) => v,
         Err(e) => e,

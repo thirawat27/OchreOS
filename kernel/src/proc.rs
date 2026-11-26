@@ -99,6 +99,8 @@ pub struct SpawnOpts {
     pub stdio: [Option<FdObj>; 3],
     /// Initial working directory (default: `/home` for programs in /home, else `/`).
     pub cwd: Option<String>,
+    /// Give `stdio` to native programs too (see `abi::spawn::NATIVE_STDIO`).
+    pub native_stdio: bool,
 }
 
 pub const MAX_FDS: usize = 64;
@@ -155,6 +157,26 @@ impl Process {
         if let Some(i) = f.iter().position(|x| x.is_none()) {
             f[i] = Some(obj);
             return Ok(i);
+        }
+        if f.len() >= MAX_FDS {
+            return Err(-err::EMFILE);
+        }
+        f.push(Some(obj));
+        Ok(f.len() - 1)
+    }
+
+    /// Put `obj` at the lowest free descriptor that is at least `min`.
+    pub fn alloc_fd_from(&self, min: usize, obj: FdObj) -> Result<usize, isize> {
+        if min >= MAX_FDS {
+            return Err(-err::EINVAL);
+        }
+        let mut f = self.fds.lock();
+        while f.len() < min {
+            f.push(None);
+        }
+        if let Some(i) = f.iter().skip(min).position(|x| x.is_none()) {
+            f[min + i] = Some(obj);
+            return Ok(min + i);
         }
         if f.len() >= MAX_FDS {
             return Err(-err::EMFILE);
@@ -262,6 +284,9 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         }
         (frame, Some(alloc::boxed::Box::new(lx)))
     } else {
+        if !opts.native_stdio {
+            stdio = Default::default();
+        }
         let entry = crate::elf::load(image, &mut aspace)?;
         // Main thread stack (guard page below is simply left unmapped).
         let stack_base = layout::STACK_TOP - layout::STACK_SIZE;

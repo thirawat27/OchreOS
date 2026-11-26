@@ -28,6 +28,9 @@ pub mod sys {
     pub const GETTID: usize = 14;
     /// Set process flags (bit 0: do not show a crash dialog for this process).
     pub const PROC_FLAGS: usize = 15;
+    /// Spawn with stdio descriptors and a working directory:
+    /// (path, path_len, args, args_len, *mut [`SpawnEx`](crate::SpawnEx)) -> pid.
+    pub const SPAWN_EX: usize = 16;
     // memory
     pub const MMAP: usize = 20;
     pub const MUNMAP: usize = 21;
@@ -46,6 +49,10 @@ pub mod sys {
     pub const STAT: usize = 39;
     pub const FSYNC: usize = 40;
     pub const MOUNTS: usize = 41;
+    /// Create a pipe: (*mut [u32; 2] (read fd, write fd), flags: [`pipe`](crate::pipe)).
+    pub const PIPE: usize = 42;
+    /// Make descriptor `new` refer to what `old` refers to: (old, new) -> new.
+    pub const DUP2: usize = 43;
     // windows
     pub const WIN_CREATE: usize = 50;
     pub const WIN_PRESENT: usize = 51;
@@ -174,6 +181,44 @@ pub mod open {
     pub const TRUNCATE: usize = 8;
     pub const APPEND: usize = 16;
     pub const DIRECTORY: usize = 32;
+}
+
+/// Flags for `PIPE`.
+pub mod pipe {
+    /// Reads from the read end return `EAGAIN` instead of waiting.
+    pub const NONBLOCK_READ: usize = 1;
+    /// Writes to the write end return `EAGAIN` (or a short count) instead of waiting.
+    pub const NONBLOCK_WRITE: usize = 2;
+    /// The pipe stands for a terminal: Linux programs see it as a tty.
+    pub const TTY: usize = 4;
+}
+
+/// Flags for [`SpawnEx`].
+pub mod spawn {
+    /// Give the stdio descriptors to native Ochre programs too (by default
+    /// only Linux programs, which expect descriptors 0-2, receive them).
+    pub const NATIVE_STDIO: u32 = 1;
+    /// `SpawnEx::personality` values.
+    pub const OCHRE: u32 = 0;
+    pub const LINUX: u32 = 1;
+}
+
+/// Parameters of `SPAWN_EX`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnEx {
+    /// Descriptors of the caller that become 0, 1 and 2 of the new process
+    /// (-1: none; Linux programs then get a console that is logged).
+    pub stdio: [i32; 3],
+    /// [`spawn`] flags.
+    pub flags: u32,
+    /// Working directory of the new process (UTF-8, not NUL-terminated);
+    /// length 0 for the default.
+    pub cwd_ptr: u64,
+    pub cwd_len: u64,
+    /// Set by the kernel: [`spawn::OCHRE`] or [`spawn::LINUX`].
+    pub personality: u32,
+    pub _pad: u32,
 }
 
 /// `whence` for `seek`.

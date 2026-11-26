@@ -40,6 +40,9 @@ pub struct PipeEnd {
     pipe: Arc<Pipe>,
     pub write: bool,
     pub nonblock: AtomicBool,
+    /// Made for a terminal: Linux programs see this end as a tty (`isatty`),
+    /// so their stdio is line buffered and output shows up live.
+    pub tty: bool,
 }
 
 /// Readiness of a pipe end for `poll`.
@@ -52,10 +55,10 @@ pub struct Ready {
 }
 
 /// Create a pipe; returns (read end, write end).
-pub fn new(nonblock_read: bool, nonblock_write: bool) -> (Arc<PipeEnd>, Arc<PipeEnd>) {
+pub fn new(nonblock_read: bool, nonblock_write: bool, tty: bool) -> (Arc<PipeEnd>, Arc<PipeEnd>) {
     let p = Arc::new(Pipe { state: SpinLock::named("pipe", State { data: VecDeque::new(), readers: 1, writers: 1 }), wq: WaitQueue::new() });
-    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: AtomicBool::new(nonblock_read) });
-    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: AtomicBool::new(nonblock_write) });
+    let r = Arc::new(PipeEnd { pipe: p.clone(), write: false, nonblock: AtomicBool::new(nonblock_read), tty });
+    let w = Arc::new(PipeEnd { pipe: p, write: true, nonblock: AtomicBool::new(nonblock_write), tty });
     (r, w)
 }
 
