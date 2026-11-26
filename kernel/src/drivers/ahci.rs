@@ -428,11 +428,8 @@ fn probe(pci: PciDevice) {
         if cap & CAP_S64A != 0 { ", 64-bit" } else { "" }
     );
 
-    let irq: &'static HbaIrq = alloc::boxed::Box::leak(alloc::boxed::Box::new(HbaIrq {
-        abar,
-        status: [const { AtomicU32::new(0) }; 32],
-        sig: IrqSignal::new(),
-    }));
+    let irq: &'static HbaIrq =
+        alloc::boxed::Box::leak(alloc::boxed::Box::new(HbaIrq { abar, status: [const { AtomicU32::new(0) }; 32], sig: IrqSignal::new() }));
     wr(abar + IS, 0xffff_ffff);
     let mode = pci.setup_irq(hba_irq, irq as *const HbaIrq as usize);
     let has_irq = mode.is_some();
@@ -474,13 +471,13 @@ fn init_port(abar: usize, port: usize, cap: u32, irq: &'static HbaIrq, has_irq: 
     }
     program_port(pr, &mem);
     wr(pr + P_CMD, rd(pr + P_CMD) | CMD_FRE);
-    let mut cmd = rd(pr + P_CMD) | CMD_POD;
-    if cap & CAP_SSS != 0 {
-        cmd |= CMD_SUD;
-    }
-    wr(pr + P_CMD, cmd);
+    // Spin up the device if firmware has not (SUD is read-only 1 without
+    // staggered spin-up support); only then give the link time to come up.
+    let cmd = rd(pr + P_CMD);
+    let spun_up = cmd & CMD_SUD != 0 || cap & CAP_SSS == 0;
+    wr(pr + P_CMD, cmd | CMD_POD | CMD_SUD);
     // Device present with PHY communication established?
-    if !spin_until(20, || rd(pr + P_SSTS) & 0xf == 3) {
+    if !spin_until(if spun_up { 1 } else { 20 }, || rd(pr + P_SSTS) & 0xf == 3) {
         return None;
     }
     // Wait for the device's initial D2H register FIS (signature).
@@ -530,11 +527,7 @@ fn init_port(abar: usize, port: usize, cap: u32, irq: &'static HbaIrq, has_irq: 
     }
     let word = |w: usize| u16::from_le_bytes([id[w * 2], id[w * 2 + 1]]);
     disk.lba48 = word(83) & (1 << 10) != 0;
-    disk.sectors = if disk.lba48 {
-        (0..4).fold(0u64, |a, i| a | (word(100 + i) as u64) << (16 * i))
-    } else {
-        word(60) as u64 | (word(61) as u64) << 16
-    };
+    disk.sectors = if disk.lba48 { (0..4).fold(0u64, |a, i| a | (word(100 + i) as u64) << (16 * i)) } else { word(60) as u64 | (word(61) as u64) << 16 };
     disk.model = ata_string(&id, 27, 20);
     // Logical sector size other than 512 bytes (word 106 bit 12)?
     let w106 = word(106);

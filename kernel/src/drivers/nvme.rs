@@ -244,7 +244,18 @@ impl Controller {
             wr32(self.regs + INTMC, 1);
         }
         loop {
-            let ok = self.irq.sig.wait(self.has_irq, timeout_ms, || q.has_completion());
+            let (regs, intx) = (self.regs, self.irq.intx());
+            let ok = self.irq.sig.wait(self.has_irq, timeout_ms, || {
+                if q.has_completion() {
+                    return true;
+                }
+                // The handler masks INTx even when a device sharing the line
+                // interrupted; unmask while we still wait for ours.
+                if intx {
+                    wr32(regs + INTMC, 1);
+                }
+                false
+            });
             if !ok {
                 klog!("nvme{}: command {:#04x} on queue {} timed out (CSTS {:#x})", self.index, c.opcode, q.id, rd32(self.regs + CSTS));
                 return Err(());
@@ -257,13 +268,7 @@ impl Controller {
                 continue;
             }
             if status & 0x7ff != 0 {
-                klog!(
-                    "nvme{}: command {:#04x} failed: type {} code {:#x}",
-                    self.index,
-                    c.opcode,
-                    (status >> 8) & 7,
-                    status & 0xff
-                );
+                klog!("nvme{}: command {:#04x} failed: type {} code {:#x}", self.index, c.opcode, (status >> 8) & 7, status & 0xff);
                 return Err(());
             }
             return Ok(());
@@ -451,15 +456,8 @@ fn probe(pci: PciDevice) {
     wr32(regs + INTMS, 0xffff_ffff);
 
     let irq: &'static NvmeIrq = alloc::boxed::Box::leak(alloc::boxed::Box::new(NvmeIrq { regs, intx: AtomicBool::new(false), sig: IrqSignal::new() }));
-    let mut ctrl = Controller {
-        regs,
-        irq,
-        has_irq: false,
-        state: Mutex::new(IoState { admin, io: None, data, prp_list }),
-        max_xfer: MAX_XFER,
-        vwc: false,
-        index,
-    };
+    let mut ctrl =
+        Controller { regs, irq, has_irq: false, state: Mutex::new(IoState { admin, io: None, data, prp_list }), max_xfer: MAX_XFER, vwc: false, index };
 
     // Identify controller.
     let mut st = ctrl.state.lock();
