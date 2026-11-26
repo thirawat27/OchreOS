@@ -38,7 +38,7 @@ use crate::proc::{self, FdObj};
 use crate::sched::WaitQueue;
 use crate::sync::SpinLock;
 use abi::{NetInfo, err, sys};
-use device::{MAX_FRAME, NetDevice};
+use device::{MAX_FRAME, NET_WQ, NetDevice};
 
 const TCP_RX_BUF: usize = 64 * 1024;
 const TCP_TX_BUF: usize = 32 * 1024;
@@ -366,12 +366,10 @@ fn net_main(dev: Box<dyn NetDevice>) {
             wait_ms = wait_ms.min(if busy { POLL_BUSY_MS } else { POLL_IDLE_MS });
         }
         if wait_ms > 0 {
-            NET_WAIT.wait_until_timeout(Some(now_ns() + wait_ms * 1_000_000), device::kicked);
+            NET_WQ.wait_until_timeout(Some(now_ns() + wait_ms * 1_000_000), device::kicked);
         }
     }
 }
-
-use device::NET_WQ as NET_WAIT;
 
 // ---- blocking helpers ----------------------------------------------------------------
 
@@ -659,10 +657,12 @@ fn ping(ip: Ipv4Address, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
         let sock = s.sockets.get_mut::<icmp::Socket>(handle);
         while let Ok((data, from)) = sock.recv() {
             let Ok(pkt) = Icmpv4Packet::new_checked(data) else { continue };
-            if let Ok(Icmpv4Repr::EchoReply { ident: i, seq_no, .. }) = Icmpv4Repr::parse(&pkt, &caps) {
-                if i == ident && seq_no == seq && from == IpAddress::Ipv4(ip) {
-                    return Some(Ok((now_ns() - t0) / 1000));
-                }
+            if let Ok(Icmpv4Repr::EchoReply { ident: i, seq_no, .. }) = Icmpv4Repr::parse(&pkt, &caps)
+                && i == ident
+                && seq_no == seq
+                && from == IpAddress::Ipv4(ip)
+            {
+                return Some(Ok((now_ns() - t0) / 1000));
             }
         }
         None
