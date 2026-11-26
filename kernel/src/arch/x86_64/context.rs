@@ -84,7 +84,7 @@ unsafe extern "C" {
 pub fn new_kernel(stack_top: usize, entry: extern "C" fn(usize) -> !, arg: usize) -> KContext {
     // Layout popped by ctx_switch: r15 r14 r13 r12 rbx rbp, then ret.
     let top = stack_top & !0xf;
-    let frame = [0usize, 0, arg, entry as usize, 0, 0, ctx_trampoline as usize];
+    let frame = [0usize, 0, arg, entry as usize, 0, 0, ctx_trampoline as *const () as usize];
     let sp = top - frame.len() * 8;
     unsafe { core::ptr::copy_nonoverlapping(frame.as_ptr(), sp as *mut usize, frame.len()) };
     KContext { rsp: sp }

@@ -1,6 +1,9 @@
 //! C memory functions for the x86_64 application target (linux-musl
 //! core does not ship them; the bare-metal targets do).
 
+// These are the C library's memory functions on purpose (the musl target ships none).
+#![allow(suspicious_runtime_symbol_definitions)]
+
 use core::arch::asm;
 
 #[unsafe(no_mangle)]

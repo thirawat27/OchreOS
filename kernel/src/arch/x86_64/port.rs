@@ -48,7 +48,7 @@ pub fn rdtsc() -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 pub fn cpuid(leaf: u32, sub: u32) -> (u32, u32, u32, u32) {
-    let r = unsafe { core::arch::x86_64::__cpuid_count(leaf, sub) };
+    let r = core::arch::x86_64::__cpuid_count(leaf, sub);
     (r.eax, r.ebx, r.ecx, r.edx)
 }
 pub unsafe fn read_cr0() -> u64 { let v; unsafe { asm!("mov {}, cr0", out(reg) v) }; v }

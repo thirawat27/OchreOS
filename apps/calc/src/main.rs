@@ -7,7 +7,7 @@ extern crate alloc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use abi::{Event, Rect, ev, key, mods};
+use abi::{Event, ev, key, mods};
 use ui::{Button, Style, Window, color, fonts, tr};
 
 rt::entry!(main);

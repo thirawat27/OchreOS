@@ -243,7 +243,7 @@ fn init_features(cpu: usize) {
         asm!("fninit");
         // syscall
         wrmsr(0xc000_0081, (0x10u64 << 48) | ((gdt::KCODE as u64) << 32));
-        wrmsr(0xc000_0082, context::syscall_entry as usize as u64);
+        wrmsr(0xc000_0082, context::syscall_entry as *const () as usize as u64);
         wrmsr(0xc000_0084, 0x47700); // FMASK: TF DF IF IOPL AC NT
     }
     idt::load();
@@ -468,7 +468,6 @@ fn exception(f: &mut TrapFrame) {
                 return;
             }
             crate::proc::user_fault(abi::fault::PAGE_FAULT, addr, f.pc());
-            return;
         }
         crate::panic::kernel_fault("page fault", addr, f);
     }
@@ -480,7 +479,6 @@ fn exception(f: &mut TrapFrame) {
             _ => abi::fault::OTHER,
         };
         crate::proc::user_fault(kind, 0, f.pc());
-        return;
     }
     let name = match v {
         0 => "divide error",

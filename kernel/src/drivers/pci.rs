@@ -2,6 +2,7 @@
 //! (MSI/MSI-X on x86, legacy INTx through the GIC on ARM).
 
 use alloc::vec::Vec;
+#[allow(unused_imports)] // Ordering is only used by the INTx path (AArch64)
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::mm::kvm;
