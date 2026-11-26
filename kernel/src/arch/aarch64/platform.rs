@@ -106,7 +106,8 @@ fn discover(dt: Option<DeviceTree>, acpi: Option<&'static crate::acpi::Info>) ->
         }
     });
     let acpi_board = acpi.map(|i| {
-        if &i.oem_id == b"RPIFDN" || i.oem_table_id.starts_with(b"RPI4") {
+        // The GIC-400 distributor at 0xff84_1000 is specific to the BCM2711.
+        if &i.oem_id == b"RPIFDN" || i.oem_table_id.starts_with(b"RPI4") || i.gicd_base == 0xff84_1000 {
             Board::RaspberryPi4
         } else if &i.oem_id == b"BOCHS " || &i.oem_table_id == b"BXPC    " {
             Board::QemuVirt
