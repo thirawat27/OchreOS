@@ -116,8 +116,13 @@ struct Video {
     clear: bool,
     keys: VecDeque<(bool, u8)>,
     held: [bool; 256],
+    /// When each key's last press was handed to DOOM (ms since boot).
+    down_at: [u64; 256],
     focused: bool,
 }
+
+/// Minimum time a key stays down as seen by DOOM (a bit over one 35 Hz tic).
+const TAP_MS: u64 = 40;
 
 static mut VIDEO: Option<Video> = None;
 
@@ -135,6 +140,7 @@ fn handle(v: &mut Video, e: &Event) {
     match e.kind {
         ev::KEY_DOWN | ev::KEY_UP => {
             let down = e.kind == ev::KEY_DOWN;
+            rt::println!("DBG key {} {:#x} -> {:?}", down, e.code, doom_key(e.code));
             if let Some(k) = doom_key(e.code) {
                 if down || v.held[k as usize] {
                     v.held[k as usize] = down;
@@ -182,7 +188,7 @@ pub extern "C" fn DG_Init() {
         rt::proc::exit(1)
     });
     unsafe {
-        VIDEO = Some(Video { win, w: WIN_W, h: WIN_H, clear: true, keys: VecDeque::new(), held: [false; 256], focused: true });
+        VIDEO = Some(Video { win, w: WIN_W, h: WIN_H, clear: true, keys: VecDeque::new(), held: [false; 256], down_at: [0; 256], focused: true });
     }
 }
 
@@ -249,6 +255,15 @@ pub extern "C" fn DG_DrawFrame() {
         }
     }
     rt::win::present(v.win.id, Rect::new(0, 0, w as i32, h as i32));
+    unsafe {
+        static mut FR: (u64, u32) = (0, 0);
+        FR.1 += 1;
+        let now = rt::time::uptime_ms();
+        if now - FR.0 > 3000 {
+            rt::println!("DBG fps {}", FR.1 as u64 * 1000 / (now - FR.0));
+            FR = (now, 0);
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -275,8 +290,20 @@ pub unsafe extern "C" fn DG_GetKey(pressed: *mut c_int, k: *mut u8) -> c_int {
     if v.keys.is_empty() {
         pump(0);
     }
+    // A release that arrives right after its press (a quick tap, or input
+    // delivered in a burst) would cancel the press within the same game tic
+    // and DOOM would never see it: hold the release back for one tic.
+    let now = rt::time::uptime_ms();
+    if let Some(&(false, k)) = v.keys.front() {
+        if now.saturating_sub(v.down_at[k as usize]) < TAP_MS {
+            return 0;
+        }
+    }
     match v.keys.pop_front() {
         Some((down, code)) => {
+            if down {
+                v.down_at[code as usize] = now;
+            }
             unsafe {
                 *pressed = down as c_int;
                 *k = code;

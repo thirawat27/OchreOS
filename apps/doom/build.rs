@@ -28,9 +28,11 @@ fn main() {
         .collect();
     sources.sort();
     sources.push(libc_dir.join("libc.c"));
+    sources.push(manifest.join("c/i_ochresound.c"));
 
     println!("cargo:rerun-if-changed={}", doom_src.display());
     println!("cargo:rerun-if-changed={}", libc_dir.display());
+    println!("cargo:rerun-if-changed={}", manifest.join("c").display());
     for s in &sources {
         println!("cargo:rerun-if-changed={}", s.display());
     }
@@ -63,6 +65,7 @@ fn main() {
         "-DDOOMGENERIC_RESX=320",
         "-DDOOMGENERIC_RESY=200",
         "-D_OCHRE",
+        "-DFEATURE_SOUND",
     ]
     .iter()
     .map(|s| s.to_string())
