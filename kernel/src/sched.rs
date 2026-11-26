@@ -360,7 +360,7 @@ pub fn schedule() {
     if next.is_none() {
         next = steal(cpu);
     }
-    let next = match next {
+    let mut next = match next {
         Some(n) => n,
         None => {
             if prev_state == State::Running {
@@ -380,6 +380,36 @@ pub fn schedule() {
         return;
     }
 
+    // `next` may still be switching away on another CPU (it was woken while it
+    // blocked there). Wait briefly for that, but not forever: that CPU can be
+    // spinning here too, for a thread that is still on this CPU (two threads
+    // woken while switching out, each queued on the other's CPU). Then give it
+    // back to the run queue and run something else; the switch completes and a
+    // later schedule() picks it up.
+    if next.on_cpu.load(Ordering::Acquire) {
+        let mut spins = 0u32;
+        while next.on_cpu.load(Ordering::Acquire) && spins < 2000 {
+            spins += 1;
+            core::hint::spin_loop();
+            crate::arch::spin_hook();
+        }
+        if next.on_cpu.load(Ordering::Acquire) {
+            cs.rq.lock().high.push_front(next);
+            cs.need_resched.store(true, Ordering::Relaxed);
+            if prev_state == State::Running || prev.is_idle {
+                // Keep running the current thread (or stay idle) and retry soon.
+                if prev_state == State::Running {
+                    prev.set_state(State::Running);
+                }
+                cs.slice.store(SLICE_TICKS, Ordering::Relaxed);
+                hal::irq_restore(irq);
+                return;
+            }
+            // The current thread is blocking or exiting: switch to idle.
+            next = unsafe { (*cs.idle.get()).clone().unwrap() };
+        }
+    }
+
     if prev_state == State::Running && !prev.is_idle {
         // Preempted / yielded: back to the run queue.
         prev.set_state(State::Ready);
@@ -390,11 +420,6 @@ pub fn schedule() {
         prev.set_state(State::Ready);
     }
 
-    // Wait until the next thread has fully left its previous CPU.
-    while next.on_cpu.load(Ordering::Acquire) {
-        core::hint::spin_loop();
-        crate::arch::spin_hook();
-    }
     next.on_cpu.store(true, Ordering::Release);
     next.set_state(State::Running);
     next.cpu.store(cpu, Ordering::Relaxed);
