@@ -284,11 +284,10 @@ fn main() -> i32 {
                     }
                 }
                 (0, 1) => {
-                    if ed.confirm_discard() {
-                        if let Some(p) = dialog::open_file(&tr("Open"), "/home/Documents", &["txt", "md", "ini", "rs", "log", "csv", "conf", "cfg", "json"]) {
+                    if ed.confirm_discard()
+                        && let Some(p) = dialog::open_file(&tr("Open"), "/home/Documents", &["txt", "md", "ini", "rs", "log", "csv", "conf", "cfg", "json"]) {
                             ed.load(&p);
                         }
-                    }
                 }
                 (0, 2) => {
                     ed.save(false);
@@ -332,11 +331,10 @@ fn main() -> i32 {
                     }
                 }
                 (1, 9) => {
-                    if ed.find.is_empty() {
-                        if let Some(s) = dialog::input(&tr("Find"), &tr("Find what:"), "") {
+                    if ed.find.is_empty()
+                        && let Some(s) = dialog::input(&tr("Find"), &tr("Find what:"), "") {
                             ed.find = s;
                         }
-                    }
                     ed.find_next();
                 }
                 (1, 11) => ed.area.buf.select_all(),

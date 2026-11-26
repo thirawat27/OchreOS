@@ -259,7 +259,7 @@ fn decode_inner(data: &[u8], want64: bool) -> Result<(u32, u32, Vec<u32>, Vec<u6
         match &ty {
             b"IHDR" => return Err(Error::Corrupt),
             b"PLTE" => {
-                if body.is_empty() || body.len() % 3 != 0 || body.len() > 256 * 3 {
+                if body.is_empty() || !body.len().is_multiple_of(3) || body.len() > 256 * 3 {
                     return Err(Error::Corrupt);
                 }
                 palette = Some(body);

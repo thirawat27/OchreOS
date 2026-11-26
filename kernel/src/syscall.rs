@@ -278,11 +278,10 @@ fn sys_munmap(addr: usize, len: usize) -> SysResult {
     let p = cur();
     let mut a = p.aspace.lock();
     // Window buffers must be released with win_destroy.
-    if let Some(v) = a.find(addr) {
-        if v.kind != crate::mm::vmm::VmaKind::Anon {
+    if let Some(v) = a.find(addr)
+        && v.kind != crate::mm::vmm::VmaKind::Anon {
             return Err(-err::EINVAL);
         }
-    }
     a.unmap(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
 }
 
@@ -332,11 +331,10 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
 fn sys_close(fd: usize) -> SysResult {
     let p = cur();
     let o = p.take_fd(fd)?;
-    if let FdObj::File(f) = &o {
-        if f.flags & abi::open::WRITE != 0 {
+    if let FdObj::File(f) = &o
+        && f.flags & abi::open::WRITE != 0 {
             let _ = f.inode.sync();
         }
-    }
     proc::close_obj(p.pid, o);
     Ok(0)
 }

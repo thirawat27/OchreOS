@@ -111,7 +111,7 @@ fn parse_genmidi(d: &[u8]) -> Option<Vec<Instrument>> {
 fn exp2(x: f32) -> f32 {
     let i = if x < 0.0 { x as i32 - 1 } else { x as i32 };
     let f = x - i as f32;
-    let p = 1.0 + f * (0.693_147_2 + f * (0.240_226_5 + f * (0.055_504_11 + f * (0.009_618_129 + f * 0.001_333_355))));
+    let p = 1.0 + f * (core::f32::consts::LN_2 + f * (0.240_226_5 + f * (0.055_504_11 + f * (0.009_618_129 + f * 0.001_333_355))));
     if i >= 0 { p * (1u64 << i.min(62)) as f32 } else { p / (1u64 << (-i).min(62)) as f32 }
 }
 
@@ -640,7 +640,7 @@ pub fn render(acc: &mut [i32]) {
     }
     let Some(tables) = m.tables.take() else { return };
     let master = VOICE_PEAK * m.volume as f32 / 127.0;
-    for frame in acc.chunks_exact_mut(2) {
+    for frame in acc.as_chunks_mut::<2>().0 {
         m.tick_phase += TICK_HZ;
         if m.tick_phase >= RATE {
             m.tick_phase -= RATE;

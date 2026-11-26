@@ -203,7 +203,9 @@ impl Error {
             },
             Error::Tls(E::FailedToGetCurrentTime) => ErrorKind::NoClock,
             Error::Tls(E::PeerIncompatible(_)) | Error::Tls(E::NoCertificatesPresented) => ErrorKind::Incompatible,
-            Error::Tls(E::AlertReceived(a)) if matches!(a, rustls::AlertDescription::HandshakeFailure | rustls::AlertDescription::ProtocolVersion | rustls::AlertDescription::InsufficientSecurity) => {
+            Error::Tls(E::AlertReceived(
+                rustls::AlertDescription::HandshakeFailure | rustls::AlertDescription::ProtocolVersion | rustls::AlertDescription::InsufficientSecurity,
+            )) => {
                 ErrorKind::Incompatible
             }
             Error::Tls(_) => ErrorKind::Protocol,

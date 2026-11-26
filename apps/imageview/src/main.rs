@@ -178,16 +178,14 @@ fn main() -> i32 {
             v.zoom = 0.0;
             v.pan = (0, 0);
         }
-        if rot.event(e) {
-            if let Some(p) = &v.pic {
+        if rot.event(e)
+            && let Some(p) = &v.pic {
                 v.pic = Some(rotate(p));
             }
-        }
-        if open.event(e) {
-            if let Some(p) = dialog::open_file(&tr("Open"), &v.path, &["png", "bmp"]) {
+        if open.event(e)
+            && let Some(p) = dialog::open_file(&tr("Open"), &v.path, &["png", "bmp"]) {
                 v.open(&p);
             }
-        }
         let on_bar = bar.contains(e.x, e.y);
         match e.kind {
             ev::KEY_DOWN => match e.code {

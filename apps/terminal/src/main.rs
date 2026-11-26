@@ -143,7 +143,8 @@ fn main() -> i32 {
     t.print(&alloc::format!("Ochre OS 0.1 — {} · {} CPUs · {} MB RAM", if info.arch == 1 { "x86_64" } else { "AArch64" }, info.ncpu, info.total_mem >> 20), 1);
     t.print("Type 'help' for a list of commands.", 3);
     t.out("");
-    let r = ui::App::run(&mut win, |win, e| {
+    
+    ui::App::run(&mut win, |win, e| {
         // Polling a quiet job must not redraw the window every tick.
         if e.kind == ev::TIMER && e.code == JOB_TIMER && !pump(&mut t) {
             return true;
@@ -155,8 +156,7 @@ fn main() -> i32 {
         handle(win, &mut t, e);
         draw(win, &mut t);
         true
-    });
-    r
+    })
 }
 
 fn cell_h() -> i32 {
@@ -193,8 +193,8 @@ fn selected_text(t: &Term) -> String {
     let Some((a, b)) = t.sel else { return String::new() };
     let (s, e) = if a <= b { (a, b) } else { (b, a) };
     let mut out = String::new();
-    for r in s.0..=e.0.min(t.lines.len().saturating_sub(1)) {
-        let l = &t.lines[r].text;
+    for (r, line) in t.lines.iter().enumerate().take(e.0 + 1).skip(s.0) {
+        let l = &line.text;
         let from = if r == s.0 { s.1.min(l.len()) } else { 0 };
         let to = if r == e.0 { e.1.min(l.len()) } else { l.len() };
         if from < to {
@@ -319,11 +319,10 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
         }
         ev::MOUSE_UP => {
             t.selecting = false;
-            if let Some((a, b)) = t.sel {
-                if a == b {
+            if let Some((a, b)) = t.sel
+                && a == b {
                     t.sel = None;
                 }
-            }
         }
         ev::TIMER if e.code == 1 => ping_tick(t),
         ev::CHILD_EXIT if t.job.as_ref().is_some_and(|j| j.pid == e.code) => job_exited(t, e.x),
@@ -476,11 +475,10 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         "touch" => {
             for a in &args[1..] {
                 let p = t.abs(a);
-                if !rt::fs::exists(&p) {
-                    if let Err(e) = rt::fs::write(&p, b"") {
+                if !rt::fs::exists(&p)
+                    && let Err(e) = rt::fs::write(&p, b"") {
                         t.err(&alloc::format!("touch: {}: {}", p, errstr(e)));
                     }
-                }
             }
         }
         "mkdir" => {
@@ -1024,15 +1022,14 @@ fn draw(win: &mut Window, t: &mut Term) {
         let y = ta.y + i as i32 * ch;
         if row < t.lines.len() {
             let l = &t.lines[row];
-            if let Some((s, e)) = sel {
-                if row >= s.0 && row <= e.0 {
+            if let Some((s, e)) = sel
+                && row >= s.0 && row <= e.0 {
                     let a = if row == s.0 { s.1.min(l.text.len()) } else { 0 };
                     let b = if row == e.0 { e.1.min(l.text.len()) } else { l.text.len() };
                     let xa = fonts().x_of(&l.text, SIZE, Style::Mono, a);
                     let xb = fonts().x_of(&l.text, SIZE, Style::Mono, b) + if row != e.0 { 6 } else { 0 };
                     c.fill_rect(Rect::new(ta.x + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
                 }
-            }
             fonts().draw(&mut c, ta.x, y, &l.text, SIZE, Style::Mono, palette(l.color, &th));
         } else if row == t.lines.len() {
             let pw = fonts().draw(&mut c, ta.x, y, &prompt, SIZE, Style::Mono, palette(1, &th));

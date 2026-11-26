@@ -216,7 +216,7 @@ pub fn blend_px(d: Px, s: Px) -> Px {
     let ia = 0xffff - a;
     let ch = |sh: u32| ((((s >> sh) & 0xffff) * a + ((d >> sh) & 0xffff) * ia) / 0xffff) << sh;
     // result alpha: a + da*(1-a)
-    let da = (d >> 48) as u64;
+    let da = d >> 48;
     let ra = a + da * ia / 0xffff;
     (ra << 48) | ch(32) | ch(16) | ch(0)
 }
@@ -968,7 +968,6 @@ impl<'a> Canvas<'a> {
 
     /// Invert a rectangle outline (rubber band / text cursor).
     pub fn invert_outline(&mut self, r: Rect) {
-        let r = r;
         for x in r.x..r.right() {
             self.inv(x, r.y);
             self.inv(x, r.bottom() - 1);
@@ -1022,7 +1021,7 @@ fn box_pass(src: &[Px], dst: &mut [Px], w: usize, h: usize, r: usize, horizontal
             }
         };
         for i in 0..=r {
-            add(&mut acc, src[idx(o, 0.max(i.min(inner - 1)))], true);
+            add(&mut acc, src[idx(o, i.min(inner - 1))], true);
         }
         for _ in 0..r {
             add(&mut acc, src[idx(o, 0)], true);

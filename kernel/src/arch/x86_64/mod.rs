@@ -292,11 +292,10 @@ pub fn init_bsp() {
         outb(0x21, 0xff);
         outb(0xa1, 0xff);
     }
-    if let Some(i) = info {
-        if let Some(&(_, addr, base)) = i.ioapics.first() {
+    if let Some(i) = info
+        && let Some(&(_, addr, base)) = i.ioapics.first() {
             apic::init_ioapic(addr, base);
         }
-    }
     apic::TSC_BASE.store(rdtsc(), Ordering::Relaxed);
     apic::calibrate(info.map(|i| i.hpet_base).unwrap_or(0));
     crate::time::set_ready();
@@ -408,11 +407,10 @@ pub fn hw_random() -> Option<u64> {
         }
         None
     };
-    if b7 & (1 << 18) != 0 {
-        if let Some(v) = try_insn(true) {
+    if b7 & (1 << 18) != 0
+        && let Some(v) = try_insn(true) {
             return Some(v);
         }
-    }
     if c1 & (1 << 30) != 0 { try_insn(false) } else { None }
 }
 
@@ -537,7 +535,7 @@ pub fn dump_frame(f: &TrapFrame) {
 /// Walk the frame-pointer chain for a backtrace.
 pub fn backtrace(mut rbp: usize, mut f: impl FnMut(usize)) {
     for _ in 0..16 {
-        if rbp < 0xffff_8000_0000_0000 || rbp % 8 != 0 {
+        if rbp < 0xffff_8000_0000_0000 || !rbp.is_multiple_of(8) {
             break;
         }
         let ret = unsafe { *((rbp + 8) as *const usize) };
@@ -563,8 +561,8 @@ pub fn frame_fp(f: &TrapFrame) -> usize {
 
 pub fn shutdown() -> ! {
     hal::irq_disable();
-    if let Some(i) = crate::acpi::info() {
-        if let (Some((a, _)), true) = (i.s5, i.pm1a_cnt != 0) {
+    if let Some(i) = crate::acpi::info()
+        && let (Some((a, _)), true) = (i.s5, i.pm1a_cnt != 0) {
             unsafe {
                 outw(i.pm1a_cnt as u16, ((a as u16) << 10) | (1 << 13));
                 if i.pm1b_cnt != 0 {
@@ -572,7 +570,6 @@ pub fn shutdown() -> ! {
                 }
             }
         }
-    }
     // QEMU / Bochs fallbacks
     unsafe {
         outw(0x604, 0x2000);
@@ -583,13 +580,11 @@ pub fn shutdown() -> ! {
 
 pub fn reboot() -> ! {
     hal::irq_disable();
-    if let Some(i) = crate::acpi::info() {
-        if let Some(r) = i.reset_reg {
-            if r.space == 1 {
+    if let Some(i) = crate::acpi::info()
+        && let Some(r) = i.reset_reg
+            && r.space == 1 {
                 unsafe { outb(r.address as u16, i.reset_value) };
             }
-        }
-    }
     unsafe {
         outb(0xcf9, 0x06);
         // keyboard controller pulse

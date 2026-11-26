@@ -96,7 +96,7 @@ impl Stream {
     fn mix_into(&mut self, acc: &mut [i32]) -> bool {
         let avail = self.frames();
         let mut produced = false;
-        for out in acc.chunks_exact_mut(2) {
+        for out in acc.as_chunks_mut::<2>().0 {
             let i = (self.pos >> 32) as usize;
             if i >= avail {
                 break;
@@ -171,7 +171,7 @@ impl Mixer {
         self.streams.retain(|s| !(s.is_draining() && s.queued() == 0));
         let g = gain as i64;
         let sat = |v: i32| ((v as i64 * g) >> 16).clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-        for (f, o) in self.acc.chunks_exact(2).zip(out.chunks_exact_mut(ch)) {
+        for (f, o) in self.acc.as_chunks::<2>().0.iter().zip(out.chunks_exact_mut(ch)) {
             match ch {
                 1 => o[0] = sat((f[0] + f[1]) / 2),
                 _ => {

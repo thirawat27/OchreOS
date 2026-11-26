@@ -221,12 +221,11 @@ pub fn get(url: &str) -> Result<Response, Error> {
     let mut u = Url::parse(url).ok_or(Error::BadUrl)?;
     for _ in 0..=MAX_REDIRECTS {
         let r = get_once(&u)?;
-        if matches!(r.status, 301 | 302 | 303 | 307 | 308) {
-            if let Some(next) = r.header("location").and_then(|l| u.join(l)) {
+        if matches!(r.status, 301 | 302 | 303 | 307 | 308)
+            && let Some(next) = r.header("location").and_then(|l| u.join(l)) {
                 u = next;
                 continue;
             }
-        }
         return Ok(r);
     }
     Err(Error::TooManyRedirects)
@@ -247,7 +246,7 @@ pub fn get_once(u: &Url) -> Result<Response, Error> {
         let mut s = net::tls_connect(&u.host, u.port)?;
         s.write_all(req.as_bytes()).map_err(Error::Tls)?;
         let info = s.info();
-        (Conn::Tls(s), Some(info))
+        (Conn::Tls(alloc::boxed::Box::new(s)), Some(info))
     } else {
         let ip = net::resolve_any(&u.host).map_err(Error::Net)?;
         let s = TcpStream::connect_addr(ip, u.port).map_err(Error::Net)?;
@@ -269,7 +268,7 @@ pub fn get_once(u: &Url) -> Result<Response, Error> {
 /// The connection a response is read from.
 enum Conn {
     Plain(TcpStream),
-    Tls(TlsStream),
+    Tls(alloc::boxed::Box<TlsStream>),
 }
 
 /// A buffered reader over a connection (`buf[pos..len]` is unread).

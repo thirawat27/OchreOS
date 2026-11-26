@@ -34,7 +34,6 @@ pub struct VolumeReport {
     /// "unclean" (found not cleanly shut down), "mount" (routine check at
     /// mount) or "user" (DISK_CHECK).
     pub reason: String,
-    pub time: u64,
     summary: Vec<(String, String)>,
     pub issues: Vec<Issue>,
     /// The check itself failed (I/O error, not a FAT volume, ...).
@@ -67,12 +66,12 @@ pub fn parse_reports(text: &str) -> Vec<VolumeReport> {
         let f: Vec<&str> = line.split('\t').collect();
         match f[0] {
             "volume" => {
-                let mut v = VolumeReport::default();
-                v.mount = f.get(1).unwrap_or(&"").to_string();
-                v.source = f.get(2).unwrap_or(&"").to_string();
-                v.reason = f.get(3).unwrap_or(&"").to_string();
-                v.time = f.iter().find_map(|x| x.strip_prefix("time=")).and_then(|t| t.parse().ok()).unwrap_or(0);
-                out.push(v);
+                out.push(VolumeReport {
+                    mount: f.get(1).unwrap_or(&"").to_string(),
+                    source: f.get(2).unwrap_or(&"").to_string(),
+                    reason: f.get(3).unwrap_or(&"").to_string(),
+                    ..Default::default()
+                });
             }
             "summary" => {
                 if let Some(v) = out.last_mut() {

@@ -305,11 +305,10 @@ fn handle_port(hc: &'static Xhci, dev: &Arc<Device>, p: u8, usb3: bool) {
     if port_state(dev, p) != PortState::Empty && (!connected || st.change & CH_CONNECTION != 0) {
         detach_port(hc, dev, p);
     }
-    if connected && port_state(dev, p) == PortState::Empty && !attach_port(hc, dev, p, usb3) {
-        if port_state(dev, p) == PortState::Empty {
+    if connected && port_state(dev, p) == PortState::Empty && !attach_port(hc, dev, p, usb3)
+        && port_state(dev, p) == PortState::Empty {
             set_port_state(dev, p, PortState::Failed);
         }
-    }
 }
 
 /// Remove whatever is behind port `p` (a device, or a hub and its subtree).

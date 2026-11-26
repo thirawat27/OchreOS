@@ -305,11 +305,10 @@ impl App {
                     self.show_crash();
                 }
                 self.crash_view.event(e);
-                if self.open_crash.event(e) {
-                    if let Some(r) = self.crash_list.selected.and_then(|i| self.crashes.get(i)) {
+                if self.open_crash.event(e)
+                    && let Some(r) = self.crash_list.selected.and_then(|i| self.crashes.get(i)) {
                         let _ = rt::proc::spawn("notepad", &[&r.path]);
                     }
-                }
                 if self.delete_crashes.event(e) && dialog::confirm(&tr("Crash reports"), &tr("Delete all crash reports?")) {
                     ops::delete_crash_reports();
                     self.load_crashes();

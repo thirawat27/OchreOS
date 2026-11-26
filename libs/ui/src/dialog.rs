@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::widgets::*;
-use crate::{App, Event, Icon, Rect, Style, Window, ev, key, measure, tr};
+use crate::{App, Icon, Rect, Style, Window, ev, key, measure, tr};
 
 /// Show a message; returns the index of the button pressed (or the last on close).
 pub fn message(title: &str, text: &str, icon: Icon, buttons: &[&str]) -> usize {
@@ -187,8 +187,8 @@ pub fn file_dialog(title: &str, start: &str, exts: &[&str], save: bool, default_
             _ => {}
         }
         name.event(e);
-        if ok.event(e) || name.submitted(e) {
-            if !name.text().is_empty() {
+        if (ok.event(e) || name.submitted(e))
+            && !name.text().is_empty() {
                 let n = name.text();
                 let p = if n.starts_with('/') { n.to_string() } else { rt::fs::join(&dir, n) };
                 if rt::fs::stat(&p).map(|s| s.is_dir != 0).unwrap_or(false) {
@@ -197,7 +197,6 @@ pub fn file_dialog(title: &str, start: &str, exts: &[&str], save: bool, default_
                     accept = Some(p);
                 }
             }
-        }
         if cancel.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::ESCAPE) {
             return false;
         }
@@ -267,9 +266,6 @@ pub fn human_size(s: u64) -> String {
         alloc::format!("{:.2} GB", s as f64 / 1073741824.0)
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: &Event) {}
 
 /// The application that opens a file, by extension.
 pub fn app_for(path: &str) -> Option<&'static str> {

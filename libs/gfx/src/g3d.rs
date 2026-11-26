@@ -75,7 +75,7 @@ pub fn tan(a: f32) -> f32 {
 }
 
 pub fn clamp01(x: f32) -> f32 {
-    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+    x.clamp(0.0, 1.0)
 }
 
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -259,6 +259,7 @@ impl Mat4 {
 /// screen point (`cx`, `cy`), rotated by `rx`/`ry` (radians) around its
 /// centre, scaled by `scale`, viewed from a camera `dist` pixels in front of
 /// the screen. Returns the 4 screen corners (TL, TR, BR, BL).
+#[allow(clippy::too_many_arguments)]
 pub fn card_corners(w: f32, h: f32, cx: f32, cy: f32, rx: f32, ry: f32, scale: f32, dist: f32) -> [(f32, f32); 4] {
     let m = Mat4::rotate_x(rx).mul(&Mat4::rotate_y(ry));
     let hw = w * scale / 2.0;
@@ -769,7 +770,7 @@ mod tests {
         }
         assert!(abs(sin(PI / 6.0) - 0.5) < 1e-3);
         assert!(abs(cos(PI / 3.0) - 0.5) < 1e-3);
-        assert!(abs(sqrt(2.0) - 1.414_213_5) < 1e-5);
+        assert!(abs(sqrt(2.0) - core::f32::consts::SQRT_2) < 1e-5);
         assert!(abs(sqrt(1e6) - 1000.0) < 1e-2);
     }
 

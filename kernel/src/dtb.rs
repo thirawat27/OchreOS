@@ -256,7 +256,7 @@ impl DeviceTree {
     /// triples: type 0 = SPI, 1 = PPI).
     pub fn gic_interrupts(&self, n: usize) -> Vec<u32> {
         self.cells(n, "interrupts")
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|t| match t[0] {
                 1 => t[1] + 16,
                 _ => t[1] + 32,

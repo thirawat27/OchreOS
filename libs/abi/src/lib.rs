@@ -531,7 +531,7 @@ pub mod key {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ProcInfo {
     pub pid: u32,
     pub ppid: u32,
@@ -546,12 +546,6 @@ pub struct ProcInfo {
     /// Accumulated CPU time in milliseconds
     pub cpu_ms: u64,
     pub name: [u8; 32],
-}
-
-impl Default for ProcInfo {
-    fn default() -> Self {
-        ProcInfo { pid: 0, ppid: 0, state: 0, cpu: 0, threads: 0, windows: 0, mem_kb: 0, cpu_ms: 0, name: [0; 32] }
-    }
 }
 
 impl ProcInfo {

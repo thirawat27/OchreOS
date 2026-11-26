@@ -204,7 +204,7 @@ fn stress_worker(id: u32) {
         }
         drop(v);
         // mmap / write / verify / munmap
-        if round % 4 == 0 {
+        if round.is_multiple_of(4) {
             let len = 4096 * (1 + (rng(&mut seed) % 8) as usize);
             match rt::heap::mmap(len, rt::abi::mmap::READ | rt::abi::mmap::WRITE) {
                 Some(a) => {
@@ -233,11 +233,11 @@ fn stress_worker(id: u32) {
         for _ in 0..200 {
             x = x * 1.0000001 + 0.5;
         }
-        if !(x > 1.0) {
+        if x.is_nan() || x <= 1.0 {
             ERRORS.fetch_add(1, Ordering::Relaxed);
         }
         // file I/O in the RAM filesystem
-        if round % 8 == 0 {
+        if round.is_multiple_of(8) {
             let path = alloc::format!("/tmp/stress-{}", id);
             let data = alloc::vec![id as u8; 3000 + (rng(&mut seed) % 5000) as usize];
             if rt::fs::write(&path, &data).is_err() || rt::fs::read(&path).map(|r| r != data).unwrap_or(true) {
@@ -246,7 +246,7 @@ fn stress_worker(id: u32) {
             let _ = rt::fs::remove(&path);
         }
         OPS.fetch_add(1, Ordering::Relaxed);
-        if round % 16 == 0 {
+        if round.is_multiple_of(16) {
             rt::time::sleep_ms(1);
         }
     }

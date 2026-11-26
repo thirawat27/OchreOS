@@ -264,9 +264,6 @@ impl Img {
             self.d[ent + 20..ent + 22].copy_from_slice(&((c >> 16) as u16).to_le_bytes());
         }
     }
-    fn size(&self, ent: usize) -> u32 {
-        u32::from_le_bytes(self.d[ent + 28..ent + 32].try_into().unwrap())
-    }
     fn set_size(&mut self, ent: usize, s: u32) {
         self.d[ent + 28..ent + 32].copy_from_slice(&s.to_le_bytes());
     }

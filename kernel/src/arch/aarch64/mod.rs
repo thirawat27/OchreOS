@@ -761,7 +761,7 @@ pub fn dump_frame(f: &TrapFrame) {
 
 pub fn backtrace(mut fp: usize, mut f: impl FnMut(usize)) {
     for _ in 0..16 {
-        if fp < 0xffff_0000_0000_0000 || fp % 8 != 0 {
+        if fp < 0xffff_0000_0000_0000 || !fp.is_multiple_of(8) {
             break;
         }
         let ret = unsafe { *((fp + 8) as *const usize) };

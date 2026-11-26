@@ -54,13 +54,12 @@ pub fn release(va: usize, pages: usize) {
         len += nl;
     }
     // merge with previous
-    if let Some((&ps, &pl)) = s.free.range(..start).next_back() {
-        if ps + pl == start {
+    if let Some((&ps, &pl)) = s.free.range(..start).next_back()
+        && ps + pl == start {
             s.free.remove(&ps);
             start = ps;
             len += pl;
         }
-    }
     s.free.insert(start, len);
 }
 

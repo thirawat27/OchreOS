@@ -356,13 +356,12 @@ impl EditBuf {
             }
             _ => {
                 let ch = e.ch;
-                if ch >= 0x20 && ch != 0x7f {
-                    if let Some(c) = char::from_u32(ch) {
+                if ch >= 0x20 && ch != 0x7f
+                    && let Some(c) = char::from_u32(ch) {
                         let mut b = [0u8; 4];
                         self.insert(c.encode_utf8(&mut b));
                         return Some(true);
                     }
-                }
                 return None;
             }
         }
@@ -478,13 +477,12 @@ impl TextBox {
         if s.is_empty() && (!self.focused || self.flat) {
             text(c, r.x + 10, ty, &self.placeholder, t.text2);
         }
-        if let Some((a, b)) = self.buf.selection() {
-            if !self.password {
+        if let Some((a, b)) = self.buf.selection()
+            && !self.password {
                 let xa = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, a);
                 let xb = fonts().x_of(&s, crate::FONT_SIZE, Style::Regular, b);
                 c.fill_rect(Rect::new(x0 + xa, ty, xb - xa, lh), t.selection);
             }
-        }
         text(c, x0, ty, &s, t.text);
         if self.focused {
             c.fill_rect(Rect::new(x0 + cx, ty + 1, 1, lh - 2), t.text);
@@ -1320,17 +1318,14 @@ impl MenuBar {
         MenuBar { titles: spec.iter().map(|s| s.0.to_string()).collect(), menus: spec.iter().map(|s| Menu::new(s.1)).collect(), active: None, y: 0, hover: None }
     }
     fn title_rect(&self, i: usize) -> Rect {
-        let mut x = 6;
-        for j in 0..i {
-            x += measure(&self.titles[j]) + 24;
-        }
+        let x = 6 + self.titles[..i].iter().map(|t| measure(t) + 24).sum::<i32>();
         Rect::new(x, self.y + 3, measure(&self.titles[i]) + 20, MENUBAR_H - 6)
     }
     /// Returns (consumed, Some((menu, item))) when an item was chosen.
     pub fn event(&mut self, e: &Event, win_w: i32, win_h: i32) -> (bool, Option<(usize, usize)>) {
         if let Some(a) = self.active {
-            if e.kind == ev::MOUSE_MOVE || e.kind == ev::MOUSE_DOWN {
-                if let Some(i) = (0..self.titles.len()).find(|&i| self.title_rect(i).contains(e.x, e.y)) {
+            if (e.kind == ev::MOUSE_MOVE || e.kind == ev::MOUSE_DOWN)
+                && let Some(i) = (0..self.titles.len()).find(|&i| self.title_rect(i).contains(e.x, e.y)) {
                     if e.kind == ev::MOUSE_DOWN && i == a {
                         self.menus[a].open = false;
                         self.active = None;
@@ -1342,7 +1337,6 @@ impl MenuBar {
                         return (true, None);
                     }
                 }
-            }
             let (consumed, chosen) = self.menus[a].event(e);
             if !self.menus[a].open {
                 self.active = None;

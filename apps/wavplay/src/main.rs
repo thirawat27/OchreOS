@@ -56,9 +56,9 @@ fn parse_wav(d: &[u8]) -> Result<Wav, String> {
             let data = &d[body..end];
             let samples: Vec<i16> = match bits {
                 8 => data.iter().map(|&b| ((b as i16) - 128) << 8).collect(),
-                16 => data.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect(),
-                24 => data.chunks_exact(3).map(|c| i16::from_le_bytes([c[1], c[2]])).collect(),
-                32 => data.chunks_exact(4).map(|c| i16::from_le_bytes([c[2], c[3]])).collect(),
+                16 => data.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]])).collect(),
+                24 => data.as_chunks::<3>().0.iter().map(|c| i16::from_le_bytes([c[1], c[2]])).collect(),
+                32 => data.as_chunks::<4>().0.iter().map(|c| i16::from_le_bytes([c[2], c[3]])).collect(),
                 _ => return Err(tr("Unsupported sample format")),
             };
             return Ok(Wav { rate, channels: ch as u32, samples });

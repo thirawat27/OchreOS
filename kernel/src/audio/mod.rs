@@ -211,11 +211,10 @@ fn open(rate: usize, channels: usize) -> Result<isize, isize> {
 pub fn close(pid: u32, id: u32) {
     {
         let mut m = MIXER.lock();
-        if let Some(s) = m.get(id) {
-            if s.pid == pid {
+        if let Some(s) = m.get(id)
+            && s.pid == pid {
                 s.pid = 0;
             }
-        }
         m.streams.retain(|s| !(s.is_draining() && s.queued() == 0));
     }
     SPACE_WQ.wake_all();

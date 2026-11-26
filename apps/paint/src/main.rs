@@ -298,29 +298,26 @@ fn main() -> i32 {
             p.path = None;
             p.modified = false;
         }
-        if btn_open.event(e) && p.confirm_discard() {
-            if let Some(path) = dialog::open_file(&tr("Open"), "/home/Pictures", &["png", "bmp"]) {
+        if btn_open.event(e) && p.confirm_discard()
+            && let Some(path) = dialog::open_file(&tr("Open"), "/home/Pictures", &["png", "bmp"]) {
                 p.open(&path);
             }
-        }
         if btn_save.event(e) {
             p.save(false);
         }
         let ctrl = e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0;
         let do_undo = btn_undo.event(e) || (ctrl && e.code == key::letter(b'z') && !shift);
         let do_redo = btn_redo.event(e) || (ctrl && (e.code == key::letter(b'y') || (e.code == key::letter(b'z') && shift)));
-        if do_undo {
-            if let Some(prev) = p.undo.pop() {
+        if do_undo
+            && let Some(prev) = p.undo.pop() {
                 let cur = core::mem::replace(&mut p.img.px, prev);
                 p.redo.push(cur);
             }
-        }
-        if do_redo {
-            if let Some(next) = p.redo.pop() {
+        if do_redo
+            && let Some(next) = p.redo.pop() {
                 let cur = core::mem::replace(&mut p.img.px, next);
                 p.undo.push(cur);
             }
-        }
         if ctrl && e.code == key::letter(b's') {
             p.save(shift);
         }

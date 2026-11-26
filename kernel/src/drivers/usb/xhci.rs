@@ -528,7 +528,7 @@ impl Device {
         } else {
             // Not halted on the host: re-initialise the endpoint to reset its toggle.
             self.hc.reset_endpoint(self, &ep);
-            let _ = self.hc.configure_endpoints(self, &[ep.clone()], true);
+            let _ = self.hc.configure_endpoints(self, core::slice::from_ref(&ep), true);
         }
         r
     }
@@ -1622,8 +1622,8 @@ impl Xhci {
         }
         let halted = dev.ep_state(dci) == EP_HALTED;
         self.reset_endpoint(&dev, &ep);
-        if halted {
-            if let Some(d) = ep.desc {
+        if halted
+            && let Some(d) = ep.desc {
                 let _ = dev.control_out(
                     super::RT_EP_OUT,
                     super::REQ_CLEAR_FEATURE,
@@ -1632,7 +1632,6 @@ impl Xhci {
                     &[],
                 );
             }
-        }
         if errors > 1 {
             sched::sleep_ms(10 * errors as u64);
         }

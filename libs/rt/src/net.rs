@@ -237,11 +237,10 @@ pub fn tls_config() -> Result<Arc<tls::rustls::ClientConfig>, tls::Error> {
         let Ok(entries) = crate::fs::read_dir(dir) else { continue };
         for e in entries {
             let name = e.name();
-            if e.is_dir == 0 && (name.ends_with(".pem") || name.ends_with(".crt")) {
-                if let Ok(pem) = crate::fs::read(&crate::fs::join(dir, name)) {
+            if e.is_dir == 0 && (name.ends_with(".pem") || name.ends_with(".crt"))
+                && let Ok(pem) = crate::fs::read(&crate::fs::join(dir, name)) {
                     extra += trust.add_pem(&pem);
                 }
-            }
         }
     }
     EXTRA_ROOTS.store(extra, Ordering::Relaxed);

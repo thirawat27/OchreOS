@@ -94,7 +94,7 @@ pub fn render(kind: i64, w: i32, h: i32) -> Vec<Px> {
         for x in 0..w {
             let xi = x as i64 * 1024 / w as i64;
             // crest height in 1/256 pixel (sub-pixel x for smoothness)
-            let xs = (x as i64 * 1024 * 16 / w as i64) as i64; // 1/16 of a table step
+            let xs = x as i64 * 1024 * 16 / w as i64; // 1/16 of a table step
             let s1 = interp_sin(xs * f1 / 2 + ph * 16);
             let s2 = interp_sin(xs * f2 / 2 + ph * 3 * 16);
             let yf = (base_y * 256) + amp1 * 256 * s1 / 32767 + amp2 * 256 * s2 / 32767;
@@ -245,6 +245,7 @@ fn sincos(a: f32) -> (f32, f32) {
 
 /// A soft petal: an ellipse along direction (dx, dy) from (ox, oy), filled
 /// with a translucent gradient and a brighter rim.
+#[allow(clippy::too_many_arguments)]
 fn petal(c: &mut crate::Canvas, ox: f32, oy: f32, dx: f32, dy: f32, len: f32, half_w: f32, col: Px) {
     let (w, h) = (c.width, c.height);
     let cx = ox + dx * len * 0.5;

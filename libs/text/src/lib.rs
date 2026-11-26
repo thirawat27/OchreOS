@@ -52,11 +52,10 @@ impl Face {
             if with_variants {
                 let mut by_name: BTreeMap<String, u16> = BTreeMap::new();
                 for g in 0..face.number_of_glyphs() {
-                    if let Some(n) = face.glyph_name(ttf_parser::GlyphId(g)) {
-                        if n.contains('.') {
+                    if let Some(n) = face.glyph_name(ttf_parser::GlyphId(g))
+                        && n.contains('.') {
                             by_name.insert(String::from(n), g);
                         }
-                    }
                 }
                 for cp in 0x0E00u32..0x0E80 {
                     let Some(c) = char::from_u32(cp) else { continue };
@@ -68,13 +67,11 @@ impl Face {
                     if narrow | small | less != 0 {
                         variants.insert(c, [narrow, small, less]);
                     }
-                    if narrow != 0 {
-                        if let (Some(n), Some(b)) = (face.glyph_index(c), Some(ttf_parser::GlyphId(narrow))) {
-                            if let (Some(bn), Some(bb)) = (face.glyph_bounding_box(n), face.glyph_bounding_box(b)) {
+                    if narrow != 0
+                        && let (Some(n), Some(b)) = (face.glyph_index(c), Some(ttf_parser::GlyphId(narrow)))
+                            && let (Some(bn), Some(bb)) = (face.glyph_bounding_box(n), face.glyph_bounding_box(b)) {
                                 narrow_dx.insert(c, (bb.x_min - bn.x_min) as f32);
                             }
-                        }
-                    }
                 }
             }
         }
@@ -248,11 +245,13 @@ impl FontSet {
     }
 
     /// Draw `text` with its top-left at (x, y). Returns the advance.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, px: f32, style: Style, color: gfx::Px) -> i32 {
         let (asc, _, _) = self.line_metrics(px);
         self.draw_baseline(c, x, y + asc, text, px, style, color)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_baseline(&mut self, c: &mut Canvas, x: i32, baseline: i32, text: &str, px: f32, style: Style, color: gfx::Px) -> i32 {
         let (placed, w) = self.layout(text, px, style);
         for p in &placed {

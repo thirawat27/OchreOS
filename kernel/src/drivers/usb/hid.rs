@@ -355,11 +355,10 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
             }
         }
     };
-    if matches!(kind, Kind::BootKeyboard | Kind::BootMouse) {
-        if let Err(e) = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_PROTOCOL, PROTOCOL_BOOT, iface, &[]) {
+    if matches!(kind, Kind::BootKeyboard | Kind::BootMouse)
+        && let Err(e) = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_PROTOCOL, PROTOCOL_BOOT, iface, &[]) {
             klog!("usb-hid: slot {}: SET_PROTOCOL failed ({:?})", dev.slot, e);
         }
-    }
     // Report only on change; a STALL here is allowed (mice often refuse).
     let _ = dev.control_out(RT_CLASS_IFACE_OUT, REQ_SET_IDLE, 0, iface, &[]);
     let what = match &kind {

@@ -214,7 +214,7 @@ Results on QEMU (AArch64 unless noted):
 | Milestone | Check | Result |
 |---|---|---|
 | M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads, pipes), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
-| M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
+| M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); `stress10-aarch64.txt` runs it for 10 minutes |
 | Terminal | a program typed by name shows its output live, gets typed lines on stdin, ends on <kbd>Ctrl</kbd>+<kbd>D</kbd>, stops on <kbd>Ctrl</kbd>+<kbd>C</kbd> | ✓ `terminal-job.txt` (both archs) |
 | M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` (keyboard-only for x86_64: `m8-*-kbd.txt`) |
 | M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |

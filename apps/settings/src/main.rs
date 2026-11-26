@@ -244,8 +244,8 @@ impl App {
                         self.set("wallpaper", k);
                     }
                 }
-                if self.browse.event(e) {
-                    if let Some(p) = dialog::open_file(&tr("Choose a picture"), "/home/Pictures", &["png", "bmp"]) {
+                if self.browse.event(e)
+                    && let Some(p) = dialog::open_file(&tr("Choose a picture"), "/home/Pictures", &["png", "bmp"]) {
                         let ok = match rt::fs::read(&p) {
                             Ok(data) if image::decode(&data).is_ok() => {
                                 let dst = if p.to_ascii_lowercase().ends_with(".bmp") { "/home/wallpaper.bmp" } else { "/home/wallpaper.png" };
@@ -261,7 +261,6 @@ impl App {
                             dialog::error(&tr("Settings"), &tr("This picture cannot be used as a wallpaper."));
                         }
                     }
-                }
                 if self.effects.event(e) {
                     let v = self.effects.on as i64;
                     self.set("effects", v);
@@ -319,11 +318,10 @@ impl App {
                 }
             }
             Page::About => {
-                if self.recovery.event(e) {
-                    if let Err(e) = rt::proc::spawn("recovery", &[]) {
+                if self.recovery.event(e)
+                    && let Err(e) = rt::proc::spawn("recovery", &[]) {
                         dialog::error(&tr("Settings"), &format!("{}: {}", tr("Cannot start app"), abi::err::name(e)));
                     }
-                }
             }
             _ => {}
         }

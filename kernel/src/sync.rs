@@ -49,11 +49,10 @@ impl<T: ?Sized> SpinLock<T> {
             if self.locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
                 break;
             }
-            if cfg!(feature = "debug-checks") || spins == 0 {
-                if self.owner.load(Ordering::Relaxed) == me && spins == 0 {
+            if (cfg!(feature = "debug-checks") || spins == 0)
+                && self.owner.load(Ordering::Relaxed) == me && spins == 0 {
                     panic!("deadlock: lock '{}' taken recursively on cpu {}", self.name, me - 1);
                 }
-            }
             while self.locked.load(Ordering::Relaxed) {
                 core::hint::spin_loop();
                 crate::arch::spin_hook();

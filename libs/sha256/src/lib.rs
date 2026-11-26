@@ -57,11 +57,10 @@ impl Sha256 {
             compress(&mut self.h, &block);
             self.buf_len = 0;
         }
-        let mut blocks = data.chunks_exact(64);
-        for b in &mut blocks {
-            compress(&mut self.h, b.try_into().unwrap_or(&[0; 64]));
+        let (blocks, rest) = data.as_chunks::<64>();
+        for b in blocks {
+            compress(&mut self.h, b);
         }
-        let rest = blocks.remainder();
         self.buf[..rest.len()].copy_from_slice(rest);
         self.buf_len = rest.len();
     }
@@ -79,7 +78,7 @@ impl Sha256 {
         self.total = total;
         debug_assert_eq!(self.buf_len, 0);
         let mut out = [0u8; 32];
-        for (o, h) in out.chunks_exact_mut(4).zip(self.h.iter()) {
+        for (o, h) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.h.iter()) {
             o.copy_from_slice(&h.to_be_bytes());
         }
         out
@@ -88,7 +87,7 @@ impl Sha256 {
 
 fn compress(h: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (i, c) in block.chunks_exact(4).enumerate() {
+    for (i, c) in block.as_chunks::<4>().0.iter().enumerate() {
         w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
     }
     for i in 16..64 {

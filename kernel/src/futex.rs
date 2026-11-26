@@ -15,7 +15,7 @@ fn queue(key: (u32, usize)) -> Arc<WaitQueue> {
 }
 
 pub fn wait(addr: usize, val: u32, timeout_ms: usize) -> Result<isize, isize> {
-    if addr % 4 != 0 {
+    if !addr.is_multiple_of(4) {
         return Err(-err::EINVAL);
     }
     let pid = crate::proc::current_pid();

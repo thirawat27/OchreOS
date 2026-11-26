@@ -61,16 +61,14 @@ impl Process {
         {
             let mut q = self.events.lock();
             // Coalesce consecutive mouse moves for the same window.
-            if e.kind == abi::ev::MOUSE_MOVE {
-                if let Some(last) = q.back_mut() {
-                    if last.kind == abi::ev::MOUSE_MOVE && last.window == e.window {
+            if e.kind == abi::ev::MOUSE_MOVE
+                && let Some(last) = q.back_mut()
+                    && last.kind == abi::ev::MOUSE_MOVE && last.window == e.window {
                         *last = e;
                         drop(q);
                         self.event_wq.wake_all();
                         return;
                     }
-                }
-            }
             if q.len() >= MAX_EVENTS {
                 q.pop_front();
             }
@@ -354,16 +352,14 @@ pub fn wait(pid: u32, timeout_ms: Option<u64>) -> Result<i32, isize> {
 
 /// Hook run before every return to user mode.
 pub fn on_return_to_user() {
-    if let Some(t) = sched::current() {
-        if let Some(p) = &t.process {
-            if p.killed.load(Ordering::Relaxed) {
+    if let Some(t) = sched::current()
+        && let Some(p) = &t.process
+            && p.killed.load(Ordering::Relaxed) {
                 let code = p.exit_code.load(Ordering::Relaxed);
                 drop(t);
                 crate::hal::irq_enable();
                 exit_current(code);
             }
-        }
-    }
 }
 
 pub fn handle_page_fault(addr: usize, write: bool, exec: bool) -> bool {

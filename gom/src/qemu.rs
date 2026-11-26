@@ -490,7 +490,7 @@ pub fn analyse_ppm(p: &Path) -> Option<(usize, usize, usize, f32)> {
     let px = &d[i..];
     let mut colors = std::collections::HashSet::new();
     let mut teal = 0usize;
-    for c in px.chunks_exact(3).step_by(7) {
+    for c in px.as_chunks::<3>().0.iter().step_by(7) {
         colors.insert((c[0], c[1], c[2]));
         if c[0] < 40 && (100..150).contains(&c[1]) && (100..150).contains(&c[2]) {
             teal += 1;
@@ -569,11 +569,10 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
                         std::thread::sleep(Duration::from_millis(20));
                     }
                     std::thread::sleep(Duration::from_millis(delay.parse().unwrap_or(0)));
-                } else if let Ok(t) = item.parse::<u64>() {
-                    if let Some(wait) = Duration::from_millis(t).checked_sub(t0.elapsed()) {
+                } else if let Ok(t) = item.parse::<u64>()
+                    && let Some(wait) = Duration::from_millis(t).checked_sub(t0.elapsed()) {
                         std::thread::sleep(wait);
                     }
-                }
                 q.screendump(&build_dir().join(format!("boot-{i}.ppm")));
             }
         })

@@ -187,8 +187,8 @@ fn main() -> i32 {
                 _ => {}
             }
             let do_end = end.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::DELETE);
-            if do_end {
-                if let Some(pid) = selected_pid {
+            if do_end
+                && let Some(pid) = selected_pid {
                     let name = m.rows.iter().find(|r| r.pid == pid).map(|r| r.name.clone()).unwrap_or_default();
                     if name == "desktop" || pid <= 1 {
                         dialog::error(&tr("Task Manager"), &tr("This system process cannot be ended."));
@@ -200,7 +200,6 @@ fn main() -> i32 {
                         m.update();
                     }
                 }
-            }
         }
         if selected_pid.is_some_and(|p| !m.rows.iter().any(|r| r.pid == p)) {
             selected_pid = None;

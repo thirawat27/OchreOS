@@ -112,14 +112,13 @@ fn main() -> i32 {
             }
             continue;
         }
-        if let Some(p) = panel.as_mut() {
-            if e.window == p.window_id() || (e.kind == ev::TIMER && e.code == p.window_id()) {
+        if let Some(p) = panel.as_mut()
+            && (e.window == p.window_id() || (e.kind == ev::TIMER && e.code == p.window_id())) {
                 if !p.event(&e) {
                     panel = None;
                 }
                 continue;
             }
-        }
         if e.kind == ev::TIMER {
             let sig = apps_signature();
             if sig != last_apps_sig {
@@ -171,11 +170,10 @@ fn main() -> i32 {
             match e.kind {
                 ev::MOUSE_DOWN => {
                     let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));
-                    if desk.is_double_click(&e) {
-                        if let Some(i) = hit {
+                    if desk.is_double_click(&e)
+                        && let Some(i) = hit {
                             launch(&icons_on_desk[i].entry);
                         }
-                    }
                     if hit != selected {
                         selected = hit;
                         draw_desktop(&mut desk, &icons_on_desk, selected);
@@ -379,12 +377,11 @@ fn launcher_event(l: &mut Launcher, apps: &[AppEntry], e: &Event) -> bool {
             if e.code == key::ESCAPE {
                 return false;
             }
-            if e.code == key::ENTER {
-                if let Some(&i) = l.filtered.first() {
+            if e.code == key::ENTER
+                && let Some(&i) = l.filtered.first() {
                     launch(&apps[i]);
                     return false;
                 }
-            }
         }
         _ => {}
     }

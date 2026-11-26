@@ -116,11 +116,10 @@ impl Inode for RamInode {
         match &mut *self.content.lock() {
             Content::Dir(c) => {
                 let n = c.get(name).ok_or(-err::ENOENT)?;
-                if let Content::Dir(sub) = &*n.content.lock() {
-                    if !sub.is_empty() {
+                if let Content::Dir(sub) = &*n.content.lock()
+                    && !sub.is_empty() {
                         return Err(-err::ENOTEMPTY);
                     }
-                }
                 c.remove(name);
                 Ok(())
             }

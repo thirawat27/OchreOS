@@ -53,11 +53,10 @@ impl KernelAllocator {
                 let mut r = REGIONS.lock();
                 let n = r.count;
                 for i in 0..n {
-                    if let Some((_, _, h)) = r.heaps[i].as_mut() {
-                        if let Ok(p) = h.allocate_first_fit(layout) {
+                    if let Some((_, _, h)) = r.heaps[i].as_mut()
+                        && let Ok(p) = h.allocate_first_fit(layout) {
                             return p.as_ptr();
                         }
-                    }
                 }
             }
             // Grow: at least 16 MiB or twice the request.
@@ -72,12 +71,11 @@ impl KernelAllocator {
         let a = ptr as usize;
         let n = r.count;
         for i in 0..n {
-            if let Some((s, e, h)) = r.heaps[i].as_mut() {
-                if a >= *s && a < *e {
+            if let Some((s, e, h)) = r.heaps[i].as_mut()
+                && a >= *s && a < *e {
                     unsafe { h.deallocate(NonNull::new_unchecked(ptr), layout) };
                     return;
                 }
-            }
         }
         panic!("heap: dealloc of foreign pointer {:#x}", a);
     }

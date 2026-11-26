@@ -46,7 +46,7 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     let target = arch.user_target();
     let ld = r.join(format!("libs/rt/link-{}.ld", arch.name()));
     let mut c = Command::new("cargo");
-    c.current_dir(&r).arg("build").arg("--target").arg(&target);
+    c.current_dir(&r).arg("build").arg("--target").arg(target);
     if release {
         c.arg("--release");
     }

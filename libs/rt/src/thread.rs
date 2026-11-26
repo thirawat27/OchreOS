@@ -10,7 +10,9 @@ extern "C" fn trampoline(arg: usize) -> ! {
     let f: Box<Box<dyn FnOnce() + Send>> = unsafe { Box::from_raw(arg as *mut Box<dyn FnOnce() + Send>) };
     f();
     sys::call0(sys::THREAD_EXIT);
-    loop {}
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 /// Start a thread running `f`. Returns its thread id.

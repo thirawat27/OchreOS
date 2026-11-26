@@ -69,8 +69,8 @@ fn mixer_thread() {
                         break;
                     }
                     let s = (unsafe { *c.data.add(i) } as i32 - 128) << 8;
-                    acc[f * 2] += s * c.left >> 8;
-                    acc[f * 2 + 1] += s * c.right >> 8;
+                    acc[f * 2] += (s * c.left) >> 8;
+                    acc[f * 2 + 1] += (s * c.right) >> 8;
                     c.pos += c.step;
                 }
             }

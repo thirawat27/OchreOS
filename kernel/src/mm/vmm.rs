@@ -76,11 +76,10 @@ impl AddressSpace {
     }
 
     fn overlaps(&self, start: usize, end: usize) -> bool {
-        if let Some((_, v)) = self.vmas.range(..end).next_back() {
-            if v.end > start {
+        if let Some((_, v)) = self.vmas.range(..end).next_back()
+            && v.end > start {
                 return true;
             }
-        }
         false
     }
 
@@ -90,7 +89,7 @@ impl AddressSpace {
             return Err(VmError::Invalid);
         }
         let end = start.checked_add(align_up(len, PAGE_SIZE)).ok_or(VmError::Invalid)?;
-        if start % PAGE_SIZE != 0 || start < layout::USER_MIN || end > layout::USER_MAX {
+        if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX {
             return Err(VmError::Invalid);
         }
         if self.overlaps(start, end) {
@@ -152,7 +151,7 @@ impl AddressSpace {
         if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
             return Err(VmError::Invalid);
         }
-        if start % PAGE_SIZE != 0 || len == 0 {
+        if !start.is_multiple_of(PAGE_SIZE) || len == 0 {
             return Err(VmError::Invalid);
         }
         let end = start.checked_add(align_up(len, PAGE_SIZE)).ok_or(VmError::Invalid)?;
@@ -200,12 +199,11 @@ impl AddressSpace {
     fn release_pages(&mut self, v: &Vma) {
         let mut va = v.start;
         while va < v.end {
-            if let Some(pa) = self.pt.unmap(va) {
-                if v.kind == VmaKind::Anon {
+            if let Some(pa) = self.pt.unmap(va)
+                && v.kind == VmaKind::Anon {
                     frame::free(pa);
                     self.resident -= 1;
                 }
-            }
             va += PAGE_SIZE;
         }
     }

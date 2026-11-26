@@ -177,12 +177,11 @@ pub fn route_isa(irq: u8, vector: u8, apic_id: u32) {
     }
     let mut gsi = irq as u32;
     let mut flags = 0u16;
-    if let Some(info) = crate::acpi::info() {
-        if let Some(&(_, g, f)) = info.overrides.iter().find(|o| o.0 == irq) {
+    if let Some(info) = crate::acpi::info()
+        && let Some(&(_, g, f)) = info.overrides.iter().find(|o| o.0 == irq) {
             gsi = g;
             flags = f;
         }
-    }
     let pin = gsi - IOAPIC_GSI_BASE.load(Ordering::Relaxed);
     let mut lo = vector as u32;
     if flags & 3 == 3 {

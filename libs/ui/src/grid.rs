@@ -237,19 +237,17 @@ impl Grid {
             for (k, cr) in cols.iter().enumerate() {
                 let Some(cell) = rr.cells.get(k) else { continue };
                 let mut x0 = cr.x + 4;
-                if k == 0 {
-                    if let Some(icon) = rr.icon {
+                if k == 0
+                    && let Some(icon) = rr.icon {
                         let s = (self.row_h - 12).min(22);
                         crate::icons::draw(c, icon, x0, y + (self.row_h - s) / 2, s);
                         x0 += s + 10;
                     }
-                }
-                if let Some(&h) = rr.heat.get(k) {
-                    if h > 0.01 {
+                if let Some(&h) = rr.heat.get(k)
+                    && h > 0.01 {
                         let hr = Rect::new(cr.x - 2, y + 5, cr.w + 4, self.row_h - 10);
                         c.round_rect(hr, 5, color::alpha(t.accent, (25.0 + h.min(1.0) * 130.0) as u8));
                     }
-                }
                 let cell_clip = Rect::new(x0, row.y, cr.right() - x0, row.h).intersect(&body).intersect(&old);
                 c.set_clip(cell_clip);
                 let tw = measure(cell);

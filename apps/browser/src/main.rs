@@ -232,11 +232,10 @@ impl Builder {
         let has_text = self.cur.iter().any(|s| !s.text.trim().is_empty());
         if has_text {
             // trim leading space of the first span
-            if self.kind != Kind::Pre {
-                if let Some(f) = self.cur.first_mut() {
+            if self.kind != Kind::Pre
+                && let Some(f) = self.cur.first_mut() {
                     f.text = f.text.trim_start().to_string();
                 }
-            }
             self.blocks.push(Block::Para { kind: self.kind, spans: core::mem::take(&mut self.cur), indent: self.indent, bullet: self.bullet.take() });
         } else {
             self.cur.clear();
@@ -734,20 +733,18 @@ fn main() -> i32 {
         addr.rect.w = w - addr.rect.x - 14;
         let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
         let mut go: Option<(String, bool)> = None;
-        if b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT) {
-            if let Some(u) = br.back.pop() {
+        if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
+            && let Some(u) = br.back.pop() {
                 let cur = core::mem::take(&mut br.url);
                 br.fwd.push(cur);
                 go = Some((u, false));
             }
-        }
-        if b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT) {
-            if let Some(u) = br.fwd.pop() {
+        if (b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT))
+            && let Some(u) = br.fwd.pop() {
                 let cur = core::mem::take(&mut br.url);
                 br.back.push(cur);
                 go = Some((u, false));
             }
-        }
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
             // Re-read /home/certs, so a certificate copied there just now takes effect.
             rt::net::tls_reload_trust();

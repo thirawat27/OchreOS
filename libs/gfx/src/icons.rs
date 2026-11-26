@@ -253,9 +253,9 @@ pub fn blit(c: &mut Canvas, b: &Bitmap, x: i32, y: i32, size: i32, tint: Option<
             for (p, wgt) in taps {
                 let pa = color::a(p) as u64 * wgt;
                 a += pa;
-                r += color::r(p) as u64 * pa >> 16;
-                g += color::g(p) as u64 * pa >> 16;
-                bl += color::b(p) as u64 * pa >> 16;
+                r += (color::r(p) as u64 * pa) >> 16;
+                g += (color::g(p) as u64 * pa) >> 16;
+                bl += (color::b(p) as u64 * pa) >> 16;
             }
             if a == 0 {
                 continue;

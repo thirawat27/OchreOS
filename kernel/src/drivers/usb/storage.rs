@@ -362,13 +362,12 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
         cdb[0] = 0x9e;
         cdb[1] = 0x10;
         cdb[13] = 32;
-        if let Ok(n) = s.command(&mut inner, &cdb, 32, true) {
-            if n >= 12 {
+        if let Ok(n) = s.command(&mut inner, &cdb, 32, true)
+            && n >= 12 {
                 let d = inner.data.as_slice();
                 last = u64::from_be_bytes(d[0..8].try_into().unwrap());
                 bs = u32::from_be_bytes(d[8..12].try_into().unwrap());
             }
-        }
     }
     if !(512..=65536).contains(&bs) || bs % 512 != 0 {
         klog!("usb-storage: slot {}: unsupported block size {}", dev.slot, bs);
@@ -383,7 +382,7 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
         s.name,
         vendor,
         product,
-        s.blocks * bs as u64 >> 20,
+        (s.blocks * bs as u64) >> 20,
         s.blocks,
         bs,
         if removable { ", removable medium" } else { "" },
