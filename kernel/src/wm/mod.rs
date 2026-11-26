@@ -10,6 +10,7 @@
 mod anim;
 pub mod display;
 mod draw;
+mod switcher;
 mod wallpaper;
 
 use alloc::boxed::Box;
@@ -206,6 +207,8 @@ pub struct Wm {
     dock_mag_target: f32,
     /// Apps launched from the dock that have no window yet (bounce).
     launching: Vec<(String, u64)>,
+    /// The Alt+Tab 3D switcher, while open.
+    switcher: Option<switcher::Switcher>,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -402,6 +405,7 @@ fn wm_main(display: Box<dyn Display>) {
         dock_mag: 0.0,
         dock_mag_target: 0.0,
         launching: Vec::new(),
+        switcher: None,
     };
     wm.apply_settings();
     wm.setup_cursor();
@@ -1307,6 +1311,17 @@ impl Wm {
 
     fn mouse_down(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
+        if let Some(sw) = self.switcher.as_mut() {
+            match sw.card_at(x, y) {
+                Some(i) => {
+                    sw.sel = i;
+                    self.close_switcher(true);
+                }
+                None => self.close_switcher(false),
+            }
+            let _ = bit;
+            return;
+        }
         let h = self.hover_at(x, y);
         self.pressed = h;
         match h {
@@ -1450,6 +1465,23 @@ impl Wm {
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
+        if self.switcher.is_some() {
+            match (code, pressed) {
+                (key::TAB, true) => {
+                    let back = m & mods::SHIFT != 0;
+                    self.switcher.as_mut().unwrap().step(if back { -1 } else { 1 });
+                }
+                (key::RIGHT, true) => self.switcher.as_mut().unwrap().step(1),
+                (key::LEFT, true) => self.switcher.as_mut().unwrap().step(-1),
+                (key::ENTER | key::KP_ENTER | key::SPACE, true) => self.close_switcher(true),
+                (key::ESCAPE, true) => self.close_switcher(false),
+                (key::LALT | key::RALT, false) => self.close_switcher(true),
+                _ => {}
+            }
+            self.damage_all();
+            kick();
+            return;
+        }
         if pressed {
             if code == key::PRINTSCREEN {
                 let _ = proc::spawn("/sys/apps/shot", &[], 0);
@@ -1466,10 +1498,7 @@ impl Wm {
                 return;
             }
             if code == key::TAB && m & mods::ALT != 0 {
-                let list: Vec<u32> = self.windows.iter().filter(|w| w.on_dock()).map(|w| w.id).collect();
-                if !list.is_empty() {
-                    self.activate(list[0]);
-                }
+                self.open_switcher(m & mods::SHIFT != 0);
                 return;
             }
             if code == key::LGUI || code == key::RGUI || (code == key::ESCAPE && m & mods::CTRL != 0) {
@@ -1555,7 +1584,8 @@ impl Wm {
     }
 
     fn is_animating(&self) -> bool {
-        !self.anims.is_empty() || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 || !self.launching.is_empty()
+        self.switcher.as_ref().is_some_and(|s| s.pos != s.sel as f32 || crate::hal::now_ns() < s.opened + 300_000_000)
+            || !self.anims.is_empty() || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 || !self.launching.is_empty()
     }
 
     /// Advance animations: repaint where cards were and where they are now,
@@ -1602,6 +1632,47 @@ impl Wm {
             self.launching.retain(|(_, t0)| now - t0 < 2_400_000_000);
             self.damage_dock();
         }
+        if let Some(sw) = self.switcher.as_mut() {
+            if sw.tick(now) {
+                self.damage_all();
+            }
+        }
+    }
+
+    // ---- 3D window switcher -------------------------------------------------------------
+
+    fn open_switcher(&mut self, backwards: bool) {
+        // Most recently used first (top of the stack).
+        let ids: Vec<u32> = self.windows.iter().rev().filter(|w| w.on_dock()).map(|w| w.id).collect();
+        let mut snaps = Vec::new();
+        for id in ids {
+            let (title, app) = match self.get(id) {
+                Some(w) => (w.title.clone(), w.app.clone()),
+                None => continue,
+            };
+            if let Some((px, w, h)) = self.snapshot(id) {
+                snaps.push(switcher::Snap { id, px, w, h, title, app });
+            }
+        }
+        let n = snaps.len();
+        let sel = if n < 2 { 0 } else if backwards { n - 1 } else { 1 };
+        let mut sw = switcher::Switcher::new(snaps, 0, crate::hal::now_ns());
+        sw.sel = sel;
+        sw.pos = 0.0;
+        self.switcher = Some(sw);
+        self.damage_all();
+        kick();
+    }
+
+    fn close_switcher(&mut self, activate: bool) {
+        if let Some(sw) = self.switcher.take() {
+            if activate {
+                if let Some(id) = sw.selected_id() {
+                    self.activate(id);
+                }
+            }
+        }
+        self.damage_all();
     }
 
     /// Render window `id` (frame included, no shadow) into its own buffer.
@@ -1808,6 +1879,10 @@ impl Wm {
                 }
                 for card in cards.iter().filter(|k| k.high) {
                     Self::draw_card(&mut c, card, theme.dark);
+                }
+                if let Some(sw) = self.switcher.as_mut() {
+                    let now = crate::hal::now_ns();
+                    sw.draw(&mut c, w, h, &self.backdrop, &mut self.fonts, theme.dark, theme.accent, now);
                 }
                 if !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
                     draw::cursor(&mut c, self.cx, self.cy);
