@@ -195,19 +195,21 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
         push("-device");
         push(if arch == Arch::X86_64 && o.net != "virtio" { "e1000,netdev=net0" } else { "virtio-net-pci,netdev=net0" });
     }
-    // audio
+    // audio: HD Audio on x86, virtio-sound on ARM; OCHRE_AUDIO_DEV=hda|virtio|none overrides
     push("-audiodev");
     push(&format!("{},id=snd0", audio_backend(headless)));
-    match arch {
-        Arch::X86_64 => {
+    let default_dev = if arch == Arch::X86_64 { "hda" } else { "virtio" };
+    match std::env::var("OCHRE_AUDIO_DEV").unwrap_or_else(|_| default_dev.into()).as_str() {
+        "none" => {}
+        "virtio" => {
+            push("-device");
+            push("virtio-sound-pci,audiodev=snd0");
+        }
+        _ => {
             push("-device");
             push("intel-hda");
             push("-device");
             push("hda-output,audiodev=snd0");
-        }
-        Arch::Aarch64 => {
-            push("-device");
-            push("virtio-sound-pci,audiodev=snd0");
         }
     }
     push("-rtc");
