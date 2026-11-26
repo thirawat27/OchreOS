@@ -142,6 +142,10 @@ pub struct Window {
     /// Set by an event handler on `CLOSE` to keep the window open (e.g. the
     /// user cancelled a "save changes?" prompt).
     pub cancel_close: bool,
+    /// Private back buffer: apps draw here and `present` copies the changed
+    /// area to the shared surface, so the compositor never shows a
+    /// half-drawn frame.
+    back: Vec<Px>,
 }
 
 impl Window {
@@ -176,6 +180,7 @@ impl Window {
             click_count: 1,
             glass: flags & abi::win::GLASS != 0,
             cancel_close: false,
+            back: Vec::new(),
         }
     }
 
@@ -184,7 +189,19 @@ impl Window {
     }
 
     pub fn canvas(&mut self) -> Canvas<'_> {
-        unsafe { Canvas::from_raw(self.raw.buf, self.width, self.height, self.raw.stride as i32) }
+        let stride = self.raw.stride as usize;
+        let need = stride * self.height.max(1) as usize;
+        if self.back.len() < need {
+            // Start from what is on screen so partial redraws stay correct.
+            let old = self.back.len();
+            self.back.resize(need, 0);
+            let cap = self.raw.cap / 8;
+            let n = need.min(cap);
+            if old < n {
+                unsafe { core::ptr::copy_nonoverlapping(self.raw.buf.add(old), self.back.as_mut_ptr().add(old), n - old) };
+            }
+        }
+        Canvas::new(&mut self.back, self.width, self.height, stride as i32)
     }
 
     /// Glass windows (`abi::win::GLASS`) should fill with a translucent background.
@@ -207,6 +224,18 @@ impl Window {
 
     pub fn present(&mut self) {
         if !self.dirty.is_empty() {
+            let r = self.dirty.intersect(&self.bounds());
+            let stride = self.raw.stride as usize;
+            let cap = self.raw.cap / 8;
+            if !r.is_empty() && !self.back.is_empty() {
+                for y in r.y..r.bottom() {
+                    let o = y as usize * stride + r.x as usize;
+                    if o + r.w as usize > self.back.len() || o + r.w as usize > cap {
+                        break;
+                    }
+                    unsafe { core::ptr::copy_nonoverlapping(self.back.as_ptr().add(o), self.raw.buf.add(o), r.w as usize) };
+                }
+            }
             rt::win::present(self.raw.id, self.dirty);
             self.dirty = Rect::default();
         }

@@ -63,6 +63,7 @@ pub fn for_app(name: &str) -> Icon {
         "imageview" => Icon::Image,
         "doom" => Icon::Doom,
         "shot" => Icon::Camera,
+        "studio3d" => Icon::Cube,
         "desktop" => Icon::Logo,
         _ => Icon::App,
     }
@@ -268,18 +269,24 @@ fn draw_impl(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32, tint: Option
             c.line(gx(24), gy(14), gx(33), gy(23), glyph, t);
         }
         Icon::Refresh => {
-            // a 3/4 circle (open at the top right) with an arrow head
-            let old = c.clip();
-            let rr = u(12);
-            for (qx, qy) in [(-1, -1), (-1, 1), (1, 1)] {
-                let q = Rect::new(if qx < 0 { gx(24) - rr - 2 } else { gx(24) }, if qy < 0 { gy(24) - rr - 2 } else { gy(24) }, rr + 2, rr + 2);
-                c.set_clip(q.intersect(&old));
-                c.ring(gx(24), gy(24), rr, u(3).max(2), glyph);
-            }
-            c.set_clip(old);
+            // circular arrow: a 300° arc plus a head at its end
             let t = u(3).max(2);
-            c.line(gx(24), gy(12), gx(31), gy(7), glyph, t);
-            c.line(gx(24), gy(12), gx(31), gy(17), glyph, t);
+            let (cx, cy, rr) = (gx(24) as f32, gy(24) as f32, u(12) as f32);
+            let steps = 20;
+            let a0 = 0.35f32;
+            let a1 = 2.0 * crate::g3d::PI - 0.35;
+            let pt = |a: f32| {
+                let (s, co) = crate::g3d::sincos(a);
+                ((cx + rr * co) as i32, (cy - rr * s) as i32)
+            };
+            for i in 0..steps {
+                let p0 = pt(a0 + (a1 - a0) * i as f32 / steps as f32);
+                let p1 = pt(a0 + (a1 - a0) * (i + 1) as f32 / steps as f32);
+                c.line(p0.0, p0.1, p1.0, p1.1, glyph, t);
+            }
+            let (ex, ey) = pt(a0);
+            c.line(ex, ey, ex - u(7), ey - u(2), glyph, t);
+            c.line(ex, ey, ex + u(1), ey - u(8), glyph, t);
         }
         Icon::Plus => {
             let t = u(4).max(2);
@@ -410,6 +417,7 @@ pub fn app_name(app: &str, lang: u32) -> &str {
         "wavplay" => if th { "เพลง" } else { "Music" },
         "doom" => "DOOM",
         "shot" => if th { "จับภาพหน้าจอ" } else { "Screenshot" },
+        "studio3d" => if th { "สตูดิโอ 3 มิติ" } else { "3D Studio" },
         "launcher" => if th { "เริ่ม" } else { "Start" },
         other => other,
     }

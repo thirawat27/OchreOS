@@ -45,14 +45,20 @@ fn lh() -> i32 {
     (s.height as i32 - abi::win::TASKBAR_H - 16).min(560)
 }
 
+/// Programs that are not shown in the launcher.
+const HIDDEN: [&str; 3] = ["desktop", "selftest", "shot"];
+
 fn scan_apps() -> Vec<AppEntry> {
     let lang = ui::lang();
     let mut v = Vec::new();
-    for n in BUILTIN {
+    // Every program in /sys/apps: the curated order first, then the rest
+    // alphabetically (system helpers are hidden).
+    let mut names: Vec<String> = rt::fs::read_dir("/sys/apps").unwrap_or_default().iter().filter(|d| d.is_dir == 0).map(|d| d.name().to_string()).collect();
+    names.retain(|n| !HIDDEN.contains(&n.as_str()));
+    names.sort_by_key(|n| (BUILTIN.iter().position(|b| b == n).unwrap_or(usize::MAX), n.clone()));
+    for n in names {
         let p = alloc::format!("/sys/apps/{}", n);
-        if rt::fs::exists(&p) {
-            v.push(AppEntry { name: n.to_string(), path: p, title: icons::app_name(n, lang).to_string(), icon: icons::for_app(n) });
-        }
+        v.push(AppEntry { title: icons::app_name(&n, lang).to_string(), icon: icons::for_app(&n), path: p, name: n });
     }
     // Installed apps (SDK) in /home/apps
     for d in rt::fs::read_dir("/home/apps").unwrap_or_default() {
