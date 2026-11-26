@@ -1,0 +1,22 @@
+# M8 part 1, keyboard only (x86_64 has a relative mouse): open Notepad from
+# Start, write a line and save it as /home/Documents/m8.txt.
+# OCHRE_TEST_SCRIPT=tests/m8-notepad-save-kbd.txt cargo gom test --arch x86_64 --timeout 150
+# then tests/m8-after-reboot-kbd.txt (reads it back in the Terminal and on the host).
+screen 1280 800
+sleep 5000
+key meta_l
+sleep 1200
+type notepad
+key ret
+sleep 3500
+type Saved from Ochre Notepad - survives a reboot.
+sleep 1500
+key ctrl+s
+sleep 3000
+key ctrl+a
+type m8.txt
+key ret
+sleep 2500
+shot m8k_saved
+# give the flusher time to commit the ext4 journal transaction
+sleep 8000

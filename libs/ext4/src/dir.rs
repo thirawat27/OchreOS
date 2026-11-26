@@ -93,7 +93,9 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// Physical blocks of a directory, in logical order (holes skipped).
     fn dir_block_list(&mut self, dir: &Inode) -> Result<Vec<(u32, u64)>, Error> {
         let n = dir.size().div_ceil(self.bs as u64);
-        if n > u32::MAX as u64 {
+        // No sane directory has millions of blocks; refuse instead of
+        // building a huge block list from a corrupt size.
+        if n > 1 << 22 {
             return Err(Error::Corrupt);
         }
         let mut out = Vec::new();
