@@ -225,9 +225,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
             }
         },
     }
-    // input
+    // input (with OCHRE_USB_HUB the only keyboard and tablet are the USB
+    // ones behind the hub, so QEMU routes all scripted input to them)
+    let hub = std::env::var("OCHRE_USB_HUB").is_ok_and(|v| v != "0");
     match arch {
         Arch::X86_64 => {}
+        Arch::Aarch64 if hub => {}
         Arch::Aarch64 => {
             push("-device");
             push("virtio-keyboard-pci");
@@ -242,7 +245,6 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
     // OCHRE_USB_HUB=1 puts the USB devices behind hubs instead: a hub on root
     // port 1 with the keyboard (1.1) and tablet (1.2), and a second hub on
     // its port 3 with the flash drive (1.3.1).
-    let hub = std::env::var("OCHRE_USB_HUB").is_ok_and(|v| v != "0");
     if hub {
         for d in ["usb-hub,bus=xhci.0,port=1,id=hub1", "usb-kbd,bus=xhci.0,port=1.1,id=hubkbd", "usb-tablet,bus=xhci.0,port=1.2,id=hubtablet", "usb-hub,bus=xhci.0,port=1.3,id=hub2"] {
             push("-device");
@@ -295,6 +297,12 @@ pub fn qemu_args(arch: Arch, o: &Opts, headless: bool) -> (String, Vec<String>) 
     push("base=utc");
     if headless {
         push("-display");
+        push("none");
+        // No default "vc" monitor/parallel: QEMU 8.2 aborts in
+        // input-send-event with a "device" target when a text console exists.
+        push("-monitor");
+        push("none");
+        push("-parallel");
         push("none");
     }
     a.extend(o.extra.iter().cloned());
