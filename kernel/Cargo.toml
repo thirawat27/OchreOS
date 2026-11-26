@@ -22,3 +22,17 @@ text = { path = "../libs/text" }
 image = { path = "../libs/image" }
 fat = { path = "../libs/fat" }
 linked_list_allocator = { version = "0.10.6", default-features = false, features = ["const_mut_refs"] }
+# TCP/IP stack (Ethernet + IPv4, TCP/UDP/ICMP, DHCPv4 and DNS clients).
+smoltcp = { version = "0.14", default-features = false, features = [
+    "alloc",
+    "medium-ethernet",
+    "proto-ipv4",
+    "proto-dhcpv4",
+    "proto-dns",
+    "socket-tcp",
+    "socket-udp",
+    "socket-icmp",
+    "socket-dhcpv4",
+    "socket-dns",
+    "auto-icmp-echo-reply",
+] }
