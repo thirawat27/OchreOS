@@ -255,9 +255,11 @@ fn draw_impl(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32, tint: Option
             let d = if icon == Icon::Back { -1 } else { 1 };
             let cx = gx(24);
             let t = u(4).max(2);
-            c.line(cx - d * u(10), gy(24), cx + d * u(10), gy(24), glyph, t);
-            c.line(cx - d * u(10), gy(24), cx - d * u(1), gy(15), glyph, t);
-            c.line(cx - d * u(10), gy(24), cx - d * u(1), gy(33), glyph, t);
+            // shaft, then the arrow head at the tip (left for Back)
+            let tip = cx + d * u(11);
+            c.line(cx - d * u(11), gy(24), tip, gy(24), glyph, t);
+            c.line(tip, gy(24), cx + d * u(1), gy(15), glyph, t);
+            c.line(tip, gy(24), cx + d * u(1), gy(33), glyph, t);
         }
         Icon::Up => {
             let t = u(4).max(2);
@@ -266,10 +268,18 @@ fn draw_impl(c: &mut Canvas, icon: Icon, x: i32, y: i32, size: i32, tint: Option
             c.line(gx(24), gy(14), gx(33), gy(23), glyph, t);
         }
         Icon::Refresh => {
-            c.ring(gx(24), gy(24), u(11), u(3).max(2), glyph);
-            c.fill_rect(Rect::new(gx(26), gy(10), u(10), u(10)), crate::color::TRANSPARENT);
-            c.line(gx(30), gy(12), gx(36), gy(14), glyph, u(3).max(2));
-            c.line(gx(36), gy(14), gx(34), gy(21), glyph, u(3).max(2));
+            // a 3/4 circle (open at the top right) with an arrow head
+            let old = c.clip();
+            let rr = u(12);
+            for (qx, qy) in [(-1, -1), (-1, 1), (1, 1)] {
+                let q = Rect::new(if qx < 0 { gx(24) - rr - 2 } else { gx(24) }, if qy < 0 { gy(24) - rr - 2 } else { gy(24) }, rr + 2, rr + 2);
+                c.set_clip(q.intersect(&old));
+                c.ring(gx(24), gy(24), rr, u(3).max(2), glyph);
+            }
+            c.set_clip(old);
+            let t = u(3).max(2);
+            c.line(gx(24), gy(12), gx(31), gy(7), glyph, t);
+            c.line(gx(24), gy(12), gx(31), gy(17), glyph, t);
         }
         Icon::Plus => {
             let t = u(4).max(2);

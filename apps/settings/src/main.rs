@@ -132,8 +132,8 @@ impl App {
         let mut thumbs = Vec::new();
         for k in 0..gfx::wallpaper::NAMES.len() as i64 {
             let i = k as i32;
-            let r = Rect::new(c.x + 16 + (i % 3) * 176, c.y + 192 + (i / 3) * 128, 160, 100);
-            thumbs.push(Thumb { rect: r, px: gfx::wallpaper::render(k, 160, 100), kind: k });
+            let r = Rect::new(c.x + 16 + (i % 4) * 152, c.y + 184 + (i / 4) * 116, 140, 88);
+            thumbs.push(Thumb { rect: r, px: gfx::wallpaper::render(k, 140, 88), kind: k });
         }
         let mut res_list = ListView::new(Rect::new(c.x + 16, c.y + 96, c.w - 32, 8 * 38));
         res_list.row_h = 38;
@@ -150,7 +150,7 @@ impl App {
             mode: Segmented::new(Rect::new(c.right() - 16 - 220, c.y + 20, 220, 34), &[&tr("Light"), &tr("Dark")], (theme_v & 1) as usize),
             accent_rects: (0..gfx::ACCENTS.len() as i32).map(|i| Rect::new(c.right() - 16 - (gfx::ACCENTS.len() as i32 - i) * 40, c.y + 84, 30, 30)).collect(),
             thumbs,
-            browse: Button::new(c.x + 16, 0, 160, 34, &tr("Browse photos…")).with_icon(Icon::Folder),
+            browse: Button::new(c.right() - 16 - 170, c.y + 140, 170, 32, &tr("Browse photos…")).with_icon(Icon::Folder),
             effects: Toggle::new(c.right() - 16 - 52, 0, "", rt::config_get(config::EFFECTS) != 0),
             res_list,
             res_msg: String::new(),
@@ -162,9 +162,8 @@ impl App {
             hover_accent: None,
             hover_thumb: None,
         };
-        let rows = (app.thumbs.len() as i32 + 2) / 3;
-        app.browse.rect.y = c.y + 192 + rows * 128 + 4;
-        app.effects.rect.y = app.browse.rect.y + 70;
+        let rows = (app.thumbs.len() as i32 + 3) / 4;
+        app.effects.rect.y = c.y + 132 + 52 + rows * 116 + 14 + 16;
         app.fill_resolutions();
         app
     }
@@ -352,16 +351,15 @@ impl App {
                     }
                     c.circle(r.x + r.w / 2, r.y + r.h / 2, r.w / 2 - 1, col);
                 }
-                let rows = (self.thumbs.len() as i32 + 2) / 3;
-                let r3 = Rect::new(cr.x, cr.y + 132, cr.w, 54 + rows * 128 + 44);
+                let rows = (self.thumbs.len() as i32 + 3) / 4;
+                let r3 = Rect::new(cr.x, cr.y + 132, cr.w, 52 + rows * 116 + 8);
                 ui::card(&mut c, &t, r3, Some(&tr("Background")));
                 let cur_wp = rt::config_get(config::WALLPAPER);
                 for (i, th) in self.thumbs.iter().enumerate() {
                     let r = th.rect;
                     c.shadow(r, 8, 8, 2, color::alpha(color::BLACK, 60));
                     // Rounded thumbnail: draw then mask corners with the card colour.
-                    c.blit(&th.px, r.w, r.h, r.w, r.x, r.y);
-                    mask_corners(&mut c, r, 8, t.surface);
+                    c.blit_rounded(&th.px, r.w, r.h, r.x, r.y, 8);
                     if th.kind == cur_wp {
                         c.round_rect_outline(r.offset(-3, -3).grow(6, 6), 10, t.accent);
                         c.round_rect_outline(r.offset(-2, -2).grow(4, 4), 9, t.accent);
@@ -372,7 +370,8 @@ impl App {
                 }
                 self.browse.draw(&mut c, &t);
                 if cur_wp >= 100 {
-                    ui::text(&mut c, self.browse.rect.right() + 14, self.browse.rect.y + 9, &tr("Using your picture"), t.accent);
+                    let s = tr("Using your picture");
+                    ui::text(&mut c, self.browse.rect.x - ui::measure(&s) - 14, self.browse.rect.y + 8, &s, t.accent);
                 }
                 let r4 = Rect::new(cr.x, self.effects.rect.y - 16, cr.w, 66);
                 if r4.bottom() < H {
@@ -525,23 +524,6 @@ impl App {
 fn row_label(c: &mut gfx::Canvas, t: &gfx::Theme, r: Rect, title: &str, sub: &str) {
     ui::text(c, r.x + 16, r.y + 14, title, t.text);
     ui::text(c, r.x + 16, r.y + 36, sub, t.text2);
-}
-
-/// Paint the outside of rounded corners with `bg` (for blitted images).
-fn mask_corners(c: &mut gfx::Canvas, r: Rect, rad: i32, bg: gfx::Px) {
-    for dy in 0..rad {
-        for dx in 0..rad {
-            let cov = gfx::Canvas::corner_cov(rad - 1 - dx, rad - 1 - dy, rad);
-            if cov >= 65535 {
-                continue;
-            }
-            let a = (65535 - cov) as u16;
-            let col = color::alpha16(bg, a);
-            for (x, y) in [(r.x + dx, r.y + dy), (r.right() - 1 - dx, r.y + dy), (r.x + dx, r.bottom() - 1 - dy), (r.right() - 1 - dx, r.bottom() - 1 - dy)] {
-                c.put(x, y, col);
-            }
-        }
-    }
 }
 
 fn wrap_simple(s: &str, w: i32) -> Vec<String> {

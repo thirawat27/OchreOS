@@ -542,6 +542,32 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Copy an opaque image with anti-aliased rounded corners (thumbnails,
+    /// album art, photos in cards).
+    pub fn blit_rounded(&mut self, src: &[Px], sw: i32, sh: i32, dx: i32, dy: i32, rad: i32) {
+        let r = Rect::new(dx, dy, sw, sh);
+        let rad = rad.min(sw / 2).min(sh / 2).max(0);
+        let vis = r.intersect(&self.clip);
+        for y in vis.y..vis.bottom() {
+            let ty = y - r.y;
+            let by = r.bottom() - 1 - y;
+            let cy = if ty < rad { Some(rad - ty - 1) } else if by < rad { Some(rad - by - 1) } else { None };
+            for x in vis.x..vis.right() {
+                let p = src[(ty * sw + (x - r.x)) as usize];
+                let tx = x - r.x;
+                let bx = r.right() - 1 - x;
+                let cx = if tx < rad { Some(rad - tx - 1) } else if bx < rad { Some(rad - bx - 1) } else { None };
+                match (cx, cy) {
+                    (Some(cx), Some(cy)) => {
+                        let cov = Self::corner_cov(cx, cy, rad);
+                        self.put_cov(x, y, p | OPAQUE, cov);
+                    }
+                    _ => self.buf[(y * self.stride + x) as usize] = p | OPAQUE,
+                }
+            }
+        }
+    }
+
     /// Anti-aliased rounded rectangle outline (1px).
     pub fn round_rect_outline(&mut self, r: Rect, rad: i32, c: Px) {
         let rad = rad.min(r.w / 2).min(r.h / 2).max(0);

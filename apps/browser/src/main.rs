@@ -699,10 +699,9 @@ fn main() -> i32 {
             let hovered = p.link.is_some() && p.link == br.hover_link;
             let col = if hovered { t.accent_hover } else { p.color };
             let pw = fonts().draw(&mut c, p.x, y, &p.text, p.size, p.style, col);
-            if p.underline && (hovered || true) {
+            if p.underline {
                 let lh = fonts().line_height(p.size);
-                let uw = fonts().measure(p.text.trim_end(), p.size, p.style);
-                c.hline(p.x, y + lh - 2, uw.min(pw.max(uw)), color::alpha(col, if hovered { 255 } else { 110 }));
+                c.hline(p.x, y + lh - 2, pw, color::alpha(col, if hovered { 255 } else { 110 }));
             }
         }
         c.set_clip(old);
