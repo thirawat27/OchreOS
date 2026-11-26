@@ -1,12 +1,15 @@
-//! USB: xHCI host controller driver plus HID and mass-storage class drivers.
+//! USB: xHCI host controller driver plus hub, HID and mass-storage class drivers.
 //!
 //! The host controller driver (`xhci`) enumerates devices on its root hub
-//! ports, parses their configuration descriptor and hands every interface a
-//! class driver claims to that driver (`hid`, `storage`). Class drivers talk
-//! to their device through [`xhci::Device`]: control transfers on EP0, bulk
-//! transfers and self-requeueing interrupt-IN pipes.
+//! ports and, through the hub class driver (`hub`), on the ports of external
+//! USB 2 / USB 3 hubs (nested up to the five tiers the xHCI route string
+//! allows). It parses each device's configuration descriptor and hands every
+//! interface a class driver claims to that driver (`hub`, `hid`, `storage`).
+//! Class drivers talk to their device through [`xhci::Device`]: control
+//! transfers on EP0, bulk transfers and interrupt-IN pipes.
 
 pub mod hid;
+pub mod hub;
 pub mod storage;
 pub mod xhci;
 
@@ -16,7 +19,9 @@ use alloc::vec::Vec;
 
 pub const REQ_GET_STATUS: u8 = 0x00;
 pub const REQ_CLEAR_FEATURE: u8 = 0x01;
+pub const REQ_SET_FEATURE: u8 = 0x03;
 pub const REQ_SET_CONFIGURATION: u8 = 0x09;
+pub const REQ_SET_INTERFACE: u8 = 0x0b;
 pub const REQ_GET_DESCRIPTOR: u8 = 0x06;
 
 pub const DESC_DEVICE: u8 = 1;
@@ -30,6 +35,7 @@ pub const DESC_REPORT: u8 = 0x22;
 pub const RT_DEV_IN: u8 = 0x80;
 pub const RT_DEV_OUT: u8 = 0x00;
 pub const RT_IFACE_IN: u8 = 0x81;
+pub const RT_IFACE_OUT: u8 = 0x01;
 pub const RT_EP_OUT: u8 = 0x02;
 pub const RT_CLASS_IFACE_IN: u8 = 0xa1;
 pub const RT_CLASS_IFACE_OUT: u8 = 0x21;
@@ -164,6 +170,9 @@ pub struct InterfaceDesc {
     pub endpoints: Vec<EndpointDesc>,
     /// Length of the HID report descriptor (from the HID class descriptor).
     pub hid_report_len: u16,
+    /// Hubs: the alternate setting that selects multiple transaction
+    /// translators (interface protocol 2), if the hub offers one.
+    pub mtt_alt: Option<u8>,
 }
 
 impl InterfaceDesc {
@@ -209,6 +218,7 @@ impl ConfigDesc {
                         protocol: d[7],
                         endpoints: Vec::new(),
                         hid_report_len: 0,
+                        mtt_alt: None,
                     });
                 }
                 DESC_ENDPOINT if len >= 7 => {
@@ -246,6 +256,15 @@ impl ConfigDesc {
         }
         if let Some(c) = cur.take() {
             cfg.interfaces.push(c);
+        }
+        // A high-speed hub with several transaction translators announces
+        // them as an alternate setting with protocol 2.
+        let mtt: Vec<(u8, u8)> =
+            cfg.interfaces.iter().filter(|f| f.alt != 0 && f.class == 0x09 && f.protocol == 2).map(|f| (f.number, f.alt)).collect();
+        for (number, alt) in mtt {
+            if let Some(f) = cfg.interfaces.iter_mut().find(|f| f.number == number && f.alt == 0) {
+                f.mtt_alt = Some(alt);
+            }
         }
         cfg.interfaces.retain(|f| f.alt == 0);
         Some(cfg)

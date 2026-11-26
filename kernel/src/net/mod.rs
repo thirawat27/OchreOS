@@ -12,6 +12,13 @@
 //! User memory is never touched while the stack lock is held: data is
 //! staged in kernel buffers first.
 //!
+//! The interface is dual-stack. IPv4 is configured by DHCP (with the QEMU
+//! user-network defaults as a fallback). IPv6 gets a link-local address
+//! derived from the MAC (EUI-64) at start-up, and smoltcp's SLAAC adds a
+//! global address and default route from router advertisements (it sends
+//! router solicitations itself). DNS goes to the DHCP server's resolver; a
+//! name with no A record may resolve to its AAAA record.
+//!
 //! Sockets are identified by a global id stored in the process's fd table
 //! (`FdObj::Socket`) and remember their owning pid. Closing a TCP socket
 //! starts a graceful shutdown that the network thread finishes (or aborts
@@ -30,14 +37,15 @@ use smoltcp::phy::{self, ChecksumCapabilities, DeviceCapabilities, Medium};
 use smoltcp::socket::{dhcpv4, dns, icmp, tcp, udp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{
-    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, IpEndpoint, Ipv4Address, Ipv4Cidr,
+    DnsQueryType, EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, Icmpv6Packet, Icmpv6Repr, IpAddress, IpCidr, IpEndpoint,
+    Ipv4Address, Ipv4Cidr, Ipv6Address, Ipv6Cidr,
 };
 
 use crate::mm::user;
 use crate::proc::{self, FdObj};
 use crate::sched::WaitQueue;
 use crate::sync::SpinLock;
-use abi::{NetInfo, err, sys};
+use abi::{NetInfo, NetInfo6, err, sys};
 use device::{MAX_FRAME, NET_WQ, NetDevice};
 
 const TCP_RX_BUF: usize = 64 * 1024;
@@ -54,6 +62,9 @@ const RESOLVE_TIMEOUT_MS: u64 = 5_000;
 const LINGER_MS: u64 = 5_000;
 /// Use the QEMU user-network defaults when DHCP has not answered by then.
 const DHCP_FALLBACK_MS: u64 = 5_000;
+/// How long a socket call waits for SLAAC to give the interface an address
+/// usable for a non-link-local IPv6 destination.
+const SLAAC_WAIT_MS: u64 = 6_000;
 /// Poll interval for cards without interrupts while traffic is flowing / idle.
 const POLL_BUSY_MS: u64 = 2;
 const POLL_IDLE_MS: u64 = 10;
@@ -96,6 +107,8 @@ struct Stack {
     started_ns: u64,
     /// Time (ns) of the last frame sent or received, for the polling interval.
     last_traffic: u64,
+    /// IPv6 addresses and router as last logged, to report SLAAC changes.
+    v6_seen: (Vec<Ipv6Cidr>, Option<Ipv6Address>),
 }
 
 static STACK: SpinLock<Option<Stack>> = SpinLock::named("netstack", None);
@@ -184,11 +197,23 @@ impl Stack {
             // smoltcp requires a unicast address.
             mac = [0x02, 0x00, 0x0c, 0x00, 0x00, 0x03];
         }
-        let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
+        let hw = HardwareAddress::Ethernet(EthernetAddress(mac));
+        let mut config = Config::new(hw);
         let m = u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0]);
         config.random_seed = now_ns().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ m;
+        config.slaac = true;
         let (mut rx, mut tx) = (0, 0);
-        let iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx }, now());
+        let mut iface = Interface::new(config, &mut Phy { dev: &mut *dev, rx: &mut rx, tx: &mut tx }, now());
+        // The link-local address (fe80::/64 + EUI-64 of the MAC). SLAAC's
+        // router solicitations are sent from it, so it must exist before
+        // the first poll.
+        let fe80 = Ipv6Cidr::new(Ipv6Address::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 64);
+        if let Some(ll) = Ipv6Cidr::from_link_prefix(&fe80, hw) {
+            iface.update_ip_addrs(|a| {
+                let _ = a.push(IpCidr::Ipv6(ll));
+            });
+            klog!("net: IPv6 link-local {}/{}", ll.address(), ll.prefix_len());
+        }
         let mut sockets = SocketSet::new(Vec::new());
         let dhcp = sockets.add(dhcpv4::Socket::new());
         let queries: Vec<Option<dns::DnsQuery>> = (0..4).map(|_| None).collect();
@@ -208,7 +233,52 @@ impl Stack {
             next_port: 49152 + (t % 16000) as u16,
             started_ns: t,
             last_traffic: t,
+            v6_seen: (Vec::new(), None),
         }
+    }
+
+    /// The interface's IPv6 addresses (link-local first, as configured).
+    fn v6_addrs(&self) -> Vec<Ipv6Cidr> {
+        self.iface
+            .ip_addrs()
+            .iter()
+            .filter_map(|a| match a {
+                IpCidr::Ipv6(c) => Some(*c),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn v6_router(&self) -> Option<Ipv6Address> {
+        match self.iface.routes().get_default_ipv6_route()?.via_router {
+            IpAddress::Ipv6(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// Whether IPv6 traffic to `dst` has a suitable source address: any
+    /// link-local one for link-local destinations, otherwise one from SLAAC.
+    fn v6_ready(&self, dst: Ipv6Address) -> bool {
+        let link = dst.is_unicast_link_local() || dst.is_multicast();
+        self.v6_addrs().iter().any(|c| link || !c.address().is_unicast_link_local())
+    }
+
+    /// Log IPv6 address and router changes made by SLAAC.
+    fn log_v6_changes(&mut self) -> bool {
+        let now = (self.v6_addrs(), self.v6_router());
+        if now == self.v6_seen {
+            return false;
+        }
+        for c in now.0.iter().filter(|c| !self.v6_seen.0.contains(c)) {
+            if !c.address().is_unicast_link_local() {
+                klog!("net: IPv6 SLAAC address {}/{} router {}", c.address(), c.prefix_len(), now.1.unwrap_or(Ipv6Address::UNSPECIFIED));
+            }
+        }
+        for c in self.v6_seen.0.iter().filter(|c| !now.0.contains(c)) {
+            klog!("net: IPv6 address {}/{} expired", c.address(), c.prefix_len());
+        }
+        self.v6_seen = now;
+        true
     }
 
     fn alloc_port(&mut self) -> u16 {
@@ -230,6 +300,7 @@ impl Stack {
         if changed {
             self.last_traffic = now_ns();
         }
+        changed |= self.log_v6_changes();
 
         // DHCP.
         let ev = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
@@ -286,7 +357,8 @@ impl Stack {
 
     fn apply(&mut self, cfg: Option<IpConfig>, how: &str) {
         self.iface.update_ip_addrs(|a| {
-            a.clear();
+            // IPv6 addresses are managed separately (link-local and SLAAC).
+            a.retain(|c| !matches!(c, IpCidr::Ipv4(_)));
             if let Some(c) = &cfg {
                 let _ = a.push(IpCidr::Ipv4(c.addr));
             }
@@ -410,6 +482,18 @@ fn wait_configured(until: u64) -> Result<(), isize> {
     wait_for(until, |s| s.cfg.is_some().then_some(Ok(()))).map_err(|e| if e == -err::ETIMEDOUT { -err::ENETDOWN } else { e })
 }
 
+/// Wait until traffic to `dst` can be sent: DHCP (or its fallback) for
+/// IPv4, a suitable source address for IPv6 (SLAAC may still be running).
+fn wait_route(dst: IpAddress, until: u64) -> Result<(), isize> {
+    match dst {
+        IpAddress::Ipv4(_) => wait_configured(until),
+        IpAddress::Ipv6(v6) => {
+            let until = until.min(deadline(SLAAC_WAIT_MS));
+            wait_for(until, |s| s.v6_ready(v6).then_some(Ok(()))).map_err(|e| if e == -err::ETIMEDOUT { -err::EHOSTUNREACH } else { e })
+        }
+    }
+}
+
 // ---- kernel-level socket API (used by the syscalls and NTP) ----------------------------
 
 fn open(kind: usize, pid: u32) -> Result<u32, isize> {
@@ -437,10 +521,10 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
     })
 }
 
-fn connect(id: u32, pid: u32, ip: Ipv4Address, port: u16) -> Result<(), isize> {
+fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
     let until = deadline(CONNECT_TIMEOUT_MS);
-    wait_configured(until)?;
-    let remote = IpEndpoint::new(IpAddress::Ipv4(ip), port);
+    wait_route(ip, until)?;
+    let remote = IpEndpoint::new(ip, port);
     let kind = with_stack(|s| -> Result<Kind, isize> {
         let sk = s.sock(id, pid)?;
         let (kind, handle) = (sk.kind, sk.handle);
@@ -592,29 +676,44 @@ fn release(id: u32) {
     device::notify();
 }
 
-/// Resolve a host name (or dotted quad) to an IPv4 address.
-fn resolve(name: &str, timeout_ms: u64) -> Result<Ipv4Address, isize> {
+/// Resolve a host name or address literal. Asks for the A record first;
+/// with `any`, a name without one resolves to its AAAA record (and IPv6
+/// literals are accepted).
+fn resolve(name: &str, timeout_ms: u64, any: bool) -> Result<IpAddress, isize> {
     if let Ok(ip) = name.parse::<Ipv4Address>() {
-        return Ok(ip);
+        return Ok(IpAddress::Ipv4(ip));
+    }
+    let bare = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')).unwrap_or(name);
+    if let Ok(ip) = bare.parse::<Ipv6Address>() {
+        return if any { Ok(IpAddress::Ipv6(ip)) } else { Err(-err::EINVAL) };
     }
     if name.eq_ignore_ascii_case("localhost") {
-        return Ok(Ipv4Address::LOCALHOST);
+        return Ok(IpAddress::Ipv4(Ipv4Address::LOCALHOST));
     }
     let until = deadline(timeout_ms);
     wait_configured(until)?;
+    let r = query(name, DnsQueryType::A, until);
+    if any && r == Err(-err::EHOSTUNREACH) {
+        return query(name, DnsQueryType::Aaaa, until);
+    }
+    r
+}
+
+/// One DNS query; the first address of the record type asked for.
+fn query(name: &str, qtype: DnsQueryType, until: u64) -> Result<IpAddress, isize> {
     let q = with_stack(|s| {
         let cx = s.iface.context();
-        s.sockets.get_mut::<dns::Socket>(s.dns).start_query(cx, name, DnsQueryType::A).map_err(|_| -err::EINVAL)
+        s.sockets.get_mut::<dns::Socket>(s.dns).start_query(cx, name, qtype).map_err(|_| -err::EINVAL)
     })??;
     device::notify();
     let r = wait_for(until, |s| match s.sockets.get_mut::<dns::Socket>(s.dns).get_query_result(q) {
         Ok(addrs) => Some(
             addrs
                 .iter()
-                .find_map(|a| match a {
-                    IpAddress::Ipv4(v4) => Some(*v4),
-                    #[allow(unreachable_patterns)]
-                    _ => None,
+                .copied()
+                .find(|a| match qtype {
+                    DnsQueryType::Aaaa => matches!(a, IpAddress::Ipv6(_)),
+                    _ => matches!(a, IpAddress::Ipv4(_)),
                 })
                 .ok_or(-err::EHOSTUNREACH),
         ),
@@ -627,22 +726,34 @@ fn resolve(name: &str, timeout_ms: u64) -> Result<Ipv4Address, isize> {
     r
 }
 
-/// Send an ICMP echo request and wait for the reply; returns the RTT in µs.
-fn ping(ip: Ipv4Address, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
+/// Send an ICMP (IPv4) or ICMPv6 echo request and wait for the reply;
+/// returns the RTT in µs.
+fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
     let until = deadline(timeout_ms);
-    wait_configured(until)?;
+    wait_route(ip, until)?;
     let ident = NEXT_IDENT.fetch_add(1, Ordering::Relaxed);
     let caps = ChecksumCapabilities::default();
+    let payload = *b"Ochre ping payload 0123456789abc";
     let handle = with_stack(|s| -> Result<SocketHandle, isize> {
         let rx = icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 4], vec![0u8; 1024]);
         let tx = icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 4], vec![0u8; 1024]);
         let h = s.sockets.add(icmp::Socket::new(rx, tx));
         let sock = s.sockets.get_mut::<icmp::Socket>(h);
-        let payload = *b"Ochre ping payload 0123456789abc";
-        let repr = Icmpv4Repr::EchoRequest { ident, seq_no: seq, data: &payload };
         let r = sock.bind(icmp::Endpoint::Ident(ident)).map_err(|_| -err::EINVAL).and_then(|_| {
-            let buf = sock.send(repr.buffer_len(), IpAddress::Ipv4(ip)).map_err(|_| -err::EHOSTUNREACH)?;
-            repr.emit(&mut Icmpv4Packet::new_unchecked(buf), &caps);
+            match ip {
+                IpAddress::Ipv4(_) => {
+                    let repr = Icmpv4Repr::EchoRequest { ident, seq_no: seq, data: &payload };
+                    let buf = sock.send(repr.buffer_len(), ip).map_err(|_| -err::EHOSTUNREACH)?;
+                    repr.emit(&mut Icmpv4Packet::new_unchecked(buf), &caps);
+                }
+                IpAddress::Ipv6(dst) => {
+                    // The socket recomputes the checksum with the real
+                    // source address when it sends the packet.
+                    let repr = Icmpv6Repr::EchoRequest { ident, seq_no: seq, data: &payload };
+                    let buf = sock.send(repr.buffer_len(), ip).map_err(|_| -err::EHOSTUNREACH)?;
+                    repr.emit(&Ipv6Address::UNSPECIFIED, &dst, &mut Icmpv6Packet::new_unchecked(buf), &ChecksumCapabilities::ignored());
+                }
+            }
             Ok(())
         });
         if let Err(e) = r {
@@ -656,12 +767,25 @@ fn ping(ip: Ipv4Address, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
     let r = wait_for(until, |s| {
         let sock = s.sockets.get_mut::<icmp::Socket>(handle);
         while let Ok((data, from)) = sock.recv() {
-            let Ok(pkt) = Icmpv4Packet::new_checked(data) else { continue };
-            if let Ok(Icmpv4Repr::EchoReply { ident: i, seq_no, .. }) = Icmpv4Repr::parse(&pkt, &caps)
-                && i == ident
-                && seq_no == seq
-                && from == IpAddress::Ipv4(ip)
-            {
+            if from != ip {
+                continue;
+            }
+            // The interface already verified the checksum on receipt.
+            let reply = match ip {
+                IpAddress::Ipv4(_) => Icmpv4Packet::new_checked(data)
+                    .ok()
+                    .and_then(|p| match Icmpv4Repr::parse(&p, &caps) {
+                        Ok(Icmpv4Repr::EchoReply { ident, seq_no, .. }) => Some((ident, seq_no)),
+                        _ => None,
+                    }),
+                IpAddress::Ipv6(src) => Icmpv6Packet::new_checked(data).ok().and_then(|p| {
+                    match Icmpv6Repr::parse(&src, &Ipv6Address::UNSPECIFIED, &p, &ChecksumCapabilities::ignored()) {
+                        Ok(Icmpv6Repr::EchoReply { ident, seq_no, .. }) => Some((ident, seq_no)),
+                        _ => None,
+                    }
+                }),
+            };
+            if reply == Some((ident, seq)) {
                 return Some(Ok((now_ns() - t0) / 1000));
             }
         }
@@ -689,7 +813,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
         }
         sys::CONNECT => {
             let id = socket_fd(a[0])?;
-            let ip = Ipv4Address::from(a[1] as u32);
+            let ip = match a[3] {
+                0 | abi::sock::AF_INET => IpAddress::Ipv4(Ipv4Address::from(a[1] as u32)),
+                abi::sock::AF_INET6 => IpAddress::Ipv6(Ipv6Address::from(user::read_val::<[u8; 16]>(a[1])?)),
+                _ => return Err(-err::EINVAL),
+            };
             connect(id, pid, ip, a[2] as u16).map(|_| 0)
         }
         sys::SEND => send(socket_fd(a[0])?, a[1], a[2]),
@@ -699,18 +827,41 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
                 return Err(-err::EINVAL);
             }
             let name = user::read_str(a[0], a[1])?;
-            let ip = resolve(name.trim(), RESOLVE_TIMEOUT_MS)?;
-            user::write_val(a[2], &ip.octets())?;
-            Ok(0)
+            let any = a[3] & abi::sock::RESOLVE_ANY != 0;
+            match resolve(name.trim(), RESOLVE_TIMEOUT_MS, any)? {
+                IpAddress::Ipv4(ip) if any => {
+                    let mut out = [0u8; 16];
+                    out[..4].copy_from_slice(&ip.octets());
+                    user::write_val(a[2], &out)?;
+                    Ok(4)
+                }
+                IpAddress::Ipv4(ip) => {
+                    user::write_val(a[2], &ip.octets())?;
+                    Ok(0)
+                }
+                IpAddress::Ipv6(ip) => {
+                    user::write_val(a[2], &ip.octets())?;
+                    Ok(6)
+                }
+            }
         }
         sys::NET_INFO => {
             user::write_val(a[0], &info())?;
             Ok(0)
         }
         sys::PING => {
-            let ip = Ipv4Address::from(a[0] as u32);
+            let ip = IpAddress::Ipv4(Ipv4Address::from(a[0] as u32));
             let us = ping(ip, a[1] as u16, (a[2] as u64).clamp(1, 60_000))?;
             Ok(us as isize)
+        }
+        sys::PING6 => {
+            let ip = IpAddress::Ipv6(Ipv6Address::from(user::read_val::<[u8; 16]>(a[0])?));
+            let us = ping(ip, a[1] as u16, (a[2] as u64).clamp(1, 60_000))?;
+            Ok(us as isize)
+        }
+        sys::NET_INFO6 => {
+            user::write_val(a[0], &info6())?;
+            Ok(0)
         }
         _ => Err(-err::ENOSYS),
     }
@@ -739,6 +890,25 @@ fn info() -> NetInfo {
             i.prefix = c.addr.prefix_len() as u32;
             i.gateway = c.gateway.map(|g| g.octets()).unwrap_or_default();
             i.dns = c.dns.first().map(|d| d.octets()).unwrap_or_default();
+        }
+    });
+    i
+}
+
+fn info6() -> NetInfo6 {
+    let mut i = NetInfo6::default();
+    let _ = with_stack(|s| {
+        for (n, c) in s.v6_addrs().iter().take(i.addrs.len()).enumerate() {
+            i.addrs[n] = c.address().octets();
+            i.prefix[n] = c.prefix_len();
+            i.count += 1;
+            if !c.address().is_unicast_link_local() {
+                i.flags |= abi::NET6_SLAAC;
+            }
+        }
+        if let Some(r) = s.v6_router() {
+            i.router = r.octets();
+            i.flags |= abi::NET6_ROUTER;
         }
     });
     i
@@ -774,7 +944,7 @@ const NTP_UNIX_OFFSET: u64 = 2_208_988_800;
 fn sntp(ip: Ipv4Address) -> Result<u64, isize> {
     let id = open(abi::sock::UDP, 0)?;
     let r = (|| {
-        connect(id, 0, ip, 123)?;
+        connect(id, 0, IpAddress::Ipv4(ip), 123)?;
         let mut req = [0u8; 48];
         req[0] = 0x1b; // LI 0, version 3, mode 3 (client)
         send_buf(id, 0, &req)?;
@@ -793,7 +963,10 @@ fn sntp(ip: Ipv4Address) -> Result<u64, isize> {
 
 fn ntp_main() {
     for attempt in 0..3u64 {
-        let ip = resolve(NTP_SERVER, RESOLVE_TIMEOUT_MS).unwrap_or(NTP_FALLBACK);
+        let ip = match resolve(NTP_SERVER, RESOLVE_TIMEOUT_MS, false) {
+            Ok(IpAddress::Ipv4(ip)) => ip,
+            _ => NTP_FALLBACK,
+        };
         match sntp(ip) {
             Ok(secs) => {
                 crate::time::set_unix(secs as i64);

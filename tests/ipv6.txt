@@ -1,0 +1,25 @@
+# IPv6 on QEMU user networking (ipv6=on: prefix fec0::/64, the host is
+# fec0::2). SLAAC must have configured a fec0:: address; the Terminal shows
+# it with `ip` and pings the virtual host with `ping6`. Run with
+#   OCHRE_TEST_SCRIPT=tests/ipv6.txt \
+#   OCHRE_TEST_MARKERS="selftest: PASS,net: IPv6 SLAAC address fec0::" cargo gom test --arch x86_64
+# (QEMU's slirp answers ICMPv6 echo for its own addresses itself; for TCP
+# over IPv6 see tests/ipv6-peer.txt.)
+screen 1280 800
+sleep 3000
+key meta_l
+sleep 1500
+type terminal
+sleep 800
+key ret
+sleep 3000
+type ip
+key ret
+sleep 800
+type ping6 fec0::2
+key ret
+sleep 3000
+type ping6 fe80::2 2
+key ret
+sleep 3000
+shot ipv6_terminal

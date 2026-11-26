@@ -10,13 +10,17 @@
 //!   image   [--arch A] [--board rpi4]       only (re)build the boot image; `--board rpi4`
 //!                                           makes a Raspberry Pi 4 SD-card image (build/ochre-rpi4.img)
 //!   disk    [--arch A] [--force]            create the ext4 /home data disk
+//!   put     [--arch A] FILE... DEST         copy host files into /home on the data disk
+//!                                           (DEST is a path in /home, e.g. /certs/ca.pem)
+//!   cat     [--arch A] PATH                 print a file from /home on the data disk
 //!   new-app NAME                            scaffold an application crate
 //!   clean
 //!
 //! Environment: OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU=<model> (aarch64 QEMU machine),
 //! OCHRE_USB_HID=1, OCHRE_AUDIO=<backend>, OCHRE_AUDIO_DEV=hda|virtio|none,
 //! OCHRE_AUDIO_WAV=<file>, OCHRE_TEST_MARKERS=a,b, OCHRE_TEST_SCRIPT=<file>,
-//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>.
+//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>,
+//! OCHRE_BOOT_ENTRY=normal|verbose|safe|recovery (default Limine menu entry of the boot image).
 
 mod image;
 mod qemu;
@@ -168,7 +172,7 @@ fn parse_opts(args: &[String]) -> Opts {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo gom <build|run|debug|test|image|disk|new-app|clean> [options]");
+        println!("usage: cargo gom <build|run|debug|test|image|disk|put|cat|new-app|clean> [options]");
         println!("see gom/src/main.rs for options");
         exit(0)
     };
@@ -194,6 +198,26 @@ fn main() {
         "disk" => {
             for a in arches(&opts) {
                 image::make_data_disk(a, opts.force);
+            }
+        }
+        "put" => {
+            let Some((dst, srcs)) = opts.positional.split_last().filter(|(_, s)| !s.is_empty()) else {
+                eprintln!("usage: cargo gom put [--arch A] FILE... DEST");
+                exit(2)
+            };
+            let srcs: Vec<PathBuf> = srcs.iter().map(PathBuf::from).collect();
+            for a in arches(&opts) {
+                image::make_data_disk(a, false);
+                image::put_files(a, &srcs, dst);
+            }
+        }
+        "cat" => {
+            let Some(p) = opts.positional.first() else {
+                eprintln!("usage: cargo gom cat [--arch A] PATH");
+                exit(2)
+            };
+            if !image::cat_file(opts.arch, p) {
+                exit(1);
             }
         }
         "run" if opts.board == "rpi4" => {

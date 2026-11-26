@@ -32,8 +32,11 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Real drivers**: virtio (blk, gpu, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
   mouse, tablet, mass storage, hot-plug), e1000, Intel HDA, PS/2, PCI/ECAM + MSI/MSI-X.
 - **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
-- **FAT32** persistent home (`/home`), USB sticks on `/usb`, read-only initrd on `/sys`,
-  RAM-backed `/tmp`.
+- **ext4** persistent home (`/home`: extents, metadata checksums, jbd2 journal replayed after a
+  crash), FAT32 USB sticks on `/usb`, read-only initrd on `/sys`, RAM-backed `/tmp`.
+- **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
+  personality: type their name in the Terminal; output is live and typed lines go to stdin.
+  Try `tests/linux/build.sh` to put test programs on the data disk.
 - **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
 - **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
 - **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
@@ -44,8 +47,8 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 |---|---|
 | **Files** | Folders, sidebar, breadcrumbs, search, copy / cut / paste, rename, delete, USB drives |
 | **Notepad** | Menus, undo / redo, find, zoom, word wrap (Thai-aware), status bar |
-| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` |
-| **Browser** | Text-mode HTML browser over HTTP, links, history |
+| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` (`http get` speaks HTTPS) |
+| **Browser** | Text-mode HTML browser over HTTP and HTTPS (TLS 1.3 / 1.2, verified certificates, lock in the address bar), links, history |
 | **Photos** | PNG / BMP viewer with zoom, pan, next / previous |
 | **Paint** | Pencil, brush, shapes, fill, picker, 16 colours, undo, PNG save |
 | **Music** | WAV player (8/16/24/32-bit, any rate) with level meter |
@@ -66,7 +69,7 @@ Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / En
 ```sh
 # Debian / Ubuntu
 sudo apt-get install qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 \
-                     xorriso mtools dosfstools clang lld
+                     xorriso mtools dosfstools e2fsprogs clang lld
 ```
 
 Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 plus the
@@ -81,7 +84,9 @@ cargo gom run    --arch x86_64 --smp 4 --mem 1G
 cargo gom test   --arch all         # headless smoke tests (serial markers + screenshot)
 cargo gom debug  --arch x86_64      # QEMU with a GDB stub on :1234, CPU halted
 cargo gom image  --arch x86_64      # only rebuild the boot image
-cargo gom disk   --arch x86_64 --force   # recreate the FAT32 /home data disk
+cargo gom disk   --arch x86_64 --force   # recreate the ext4 /home data disk (mkfs.ext4)
+cargo gom put    --arch x86_64 a.txt /Documents/   # copy host files into /home (debugfs)
+cargo gom cat    --arch x86_64 /Documents/a.txt    # print a file from /home
 cargo gom new-app hello             # scaffold a new app (see SDK below)
 ```
 
@@ -184,6 +189,7 @@ libs/gfx       64-bit canvas, blending, glass, icons, 3D (g3d), wallpapers
 libs/text      Font rendering, Thai shaping and word break
 libs/image     PNG (8/16-bit) and BMP codecs
 libs/fat       FAT12/16/32 with long file names
+libs/ext4      ext4 (extents, metadata_csum, htree, jbd2 journal), host-tested against e2fsprogs
 apps/          The applications
 assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
 art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
@@ -205,7 +211,7 @@ Results on QEMU (AArch64 unless noted):
 |---|---|---|
 | M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
 | M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
-| M8 | Notepad → Save → reboot → `cat` shows the file, and Linux `mtype` reads it from the disk image | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` |
+| M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` |
 | M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |
 | M10 | USB keyboard, tablet and flash drive on `qemu-xhci`, hot-plug | ✓ both archs (`OCHRE_USB_HID=1`) |
 | M11 | `cargo gom new-app hello`, ELF on a USB stick → `cp` to `/home/apps` → appears in Start, runs | ✓ `m11-install-from-usb.txt` |
@@ -213,12 +219,13 @@ Results on QEMU (AArch64 unless noted):
 | M13 | DHCP, `ping`, `http get` | ✓ against QEMU's host (10.0.2.2); the internet is not reachable from the test sandbox |
 | M14 | WAV / game sound (440 Hz capture), virtio-gpu 1280×800, shutdown / restart, settings survive reboot | ✓ (no KVM here, so frame rates were not measured) |
 | M15 | Browser opens a page and follows a link | ✓ `m15-browser-link.txt` with a local `python3 -m http.server` |
+| HTTPS | Terminal `http get https://…` and Browser against local TLS 1.2-only and 1.3-only servers; untrusted, expired and wrong-name certificates are refused | ✓ `tls-terminal.txt`, `tls-browser.txt` with `tests/tls/` (both archs) |
 | M16 | DOOM shareware: title, demo, new game, firing, automap, sound effects | ✓ both archs |
 
 ## Status and limitations
 
-Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, FAT32
-persistence (settings survive a reboot), USB HID and storage with hot-plug, networking
+Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, ext4
+persistence (settings survive a reboot, `e2fsck -fn` clean afterwards), USB HID and storage with hot-plug, networking
 (DHCP, ping, HTTP against a local server), audio (clean 440 Hz capture), virtio-gpu with
 hardware cursor and run-time resolution change, all apps, DOOM (shareware WAD).
 
@@ -227,18 +234,23 @@ Not done or not verified yet:
 - Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
 - Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
 - DOOM has sound effects but no music (no MIDI / OPL synth).
-- HTTPS (the browser is HTTP only), IPv6, USB hubs, Wi-Fi, Bluetooth.
+- IPv6, USB hubs, Wi-Fi, Bluetooth.
+- HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
+  revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
 - Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
+- Linux programs: static console programs only — no dynamic linking, `fork`/`exec`, signal
+  handlers, sockets or GUI (see docs/ARCHITECTURE.md, "Linux compatibility").
 
 ## Licence
 
 Ochre OS is released under the **MIT licence** (see [LICENSE](LICENSE)). Third-party
 components keep their own licences: Limine (BSD-2-Clause, `third_party/limine`),
 Noto fonts (SIL OFL, `assets/fonts`), the Thai word list derived from hunspell-th (LGPL,
-`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser and
-miniz_oxide under their respective permissive licences. DOOM (when included) is GPL-2.0
+`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser,
+miniz_oxide, rustls and the RustCrypto crates under their respective permissive licences
+(Mozilla's root certificate list comes from `webpki-roots`, CDLA-Permissive-2.0). DOOM (when included) is GPL-2.0
 and ships as a separate program.
 
 ---
@@ -259,7 +271,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
   พิมพ์ไทยด้วยแป้นเกษมณีใน Notepad, บันทึกไฟล์แล้วรีบูตไฟล์ยังอยู่, ติดตั้งแอปจาก USB,
   เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
 - **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
-  เบราว์เซอร์ยังไม่รองรับ HTTPS
+  HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น
 - **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)

@@ -1,0 +1,8 @@
+[package]
+name = "sha256"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Small no_std SHA-256 (FIPS 180-4) for the system file manifest"
+
+[dependencies]

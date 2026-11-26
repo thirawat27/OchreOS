@@ -1,0 +1,32 @@
+# USB hubs: keyboard (1.1) and tablet (1.2) behind a hub on root port 1, a
+# flash drive behind a second hub on its port 3 (1.3.1). Run with
+#   OCHRE_USB_HUB=1 OCHRE_TEST_SCRIPT=tests/usb-hub.txt \
+#   OCHRE_TEST_MARKERS="selftest: PASS,usb-storage: usb0" \
+#   OCHRE_TEST_MARKERS_AFTER="usb-storage: usb0 removed" cargo gom test --arch aarch64
+# Needs build/usb-<arch>.img with /hello.txt (see README). All input goes
+# through the USB devices behind the hub (gom adds no other keyboard or
+# pointer in this mode).
+screen 1280 800
+sleep 4000
+# Open the Terminal from the Start menu with the USB keyboard.
+key meta_l
+sleep 1500
+type terminal
+sleep 800
+key ret
+sleep 3000
+type cat /usb/hello.txt
+key ret
+sleep 1500
+shot usbhub_terminal
+# Click the Files icon in the dock with the USB tablet.
+move 531 758
+sleep 300
+click
+sleep 3000
+shot usbhub_files
+# Unplug the second hub (and the flash drive behind it).
+qmp {"execute":"device_del","arguments":{"id":"hub2"}}
+wait usb-storage: usb0 removed
+sleep 1500
+shot usbhub_unplugged

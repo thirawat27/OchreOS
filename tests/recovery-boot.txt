@@ -1,0 +1,12 @@
+# Recovery boot entry (aarch64): Repair & Recovery starts instead of the
+# desktop; "Continue to desktop" then starts the desktop.
+# OCHRE_BOOT_ENTRY=recovery OCHRE_TEST_SCRIPT=tests/recovery-boot.txt OCHRE_TEST_MARKERS="selftest: PASS,init: recovery mode" OCHRE_TEST_MARKERS_AFTER="desktop: ready" cargo gom test --arch aarch64
+screen 1280 800
+wait recovery: ready
+sleep 2500
+shot rec-boot
+move 763 213
+click
+wait desktop: ready
+sleep 2500
+shot rec-boot-desktop

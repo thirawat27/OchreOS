@@ -110,13 +110,18 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
     tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
+    // Integrity manifest of everything above (checked by the Repair & Recovery app).
+    let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
+    tar.add_file("manifest.txt", manifest.as_bytes());
     let out = build_dir().join(format!("initrd-{}.tar", arch.name()));
     fs::write(&out, tar.finish()).unwrap();
     out
 }
 
 // Quiet boot: no bootloader output; pressing a key within 2 s shows the
-// menu (verbose / safe mode / recovery) over the splash image.
+// menu (verbose / safe mode / recovery) over the splash image. The recovery
+// entry passes `recovery`: init then starts the Repair & Recovery app
+// instead of the desktop.
 const LIMINE_CONF: &str = "timeout: 2
 quiet: yes
 wallpaper: boot():/boot/limine/menu.png
@@ -146,7 +151,41 @@ interface_branding_colour: 3
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1280x800x32
+
+/Ochre OS (recovery: repair disks and system files)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: recovery
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1280x800x32
 ";
+
+/// Menu entries of [`LIMINE_CONF`] by name, in order (Limine numbers them from 1).
+const BOOT_ENTRIES: [&str; 4] = ["normal", "verbose", "safe", "recovery"];
+
+/// The Limine configuration for the boot image. `OCHRE_BOOT_ENTRY=<name>`
+/// (one of [`BOOT_ENTRIES`]) makes that entry the default, e.g. to test the
+/// recovery boot headlessly.
+fn limine_conf() -> String {
+    let mut conf = String::from(LIMINE_CONF);
+    if let Ok(want) = std::env::var("OCHRE_BOOT_ENTRY") {
+        if want.is_empty() || want == "normal" {
+            return conf;
+        }
+        match BOOT_ENTRIES.iter().position(|e| *e == want) {
+            Some(i) => {
+                conf.insert_str(0, &format!("default_entry: {}\n", i + 1));
+                println!("boot entry: {} (default_entry {})", want, i + 1);
+            }
+            None => {
+                eprintln!("OCHRE_BOOT_ENTRY={} is not one of {}", want, BOOT_ENTRIES.join(", "));
+                std::process::exit(2);
+            }
+        }
+    }
+    conf
+}
 
 fn limine_dir() -> PathBuf {
     root().join("third_party/limine")
@@ -172,7 +211,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
-            fs::write(iso_root.join("boot/limine/limine.conf"), LIMINE_CONF).unwrap();
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf()).unwrap();
             fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
@@ -208,7 +247,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             mcopy(&spec, &kernel, "::/boot/kernel");
             mcopy(&spec, &initrd, "::/boot/initrd.tar");
             let conf = b.join("limine.conf");
-            fs::write(&conf, LIMINE_CONF).unwrap();
+            fs::write(&conf, limine_conf()).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
             mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
@@ -598,6 +637,78 @@ fn install_doom_wad(disk: &Path) {
     debugfs(&["-w", "-R", "mkdir /Games"]);
     debugfs(&["-w", "-R", &format!("write {} {dst}", wad.display())]);
     println!("copied {} to /home/Games on {}", wad.display(), disk.display());
+}
+
+/// `cargo gom put`: copy host files into the ext4 /home data disk with
+/// debugfs. `dst` is a path in /home (e.g. `/certs/testca.pem`); with several
+/// sources, or a `dst` ending in `/`, it is a directory. Missing parent
+/// directories are created and existing files replaced.
+pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
+    let disk = data_disk_path(arch);
+    let as_dir = srcs.len() > 1 || dst.ends_with('/');
+    let mut cmds = String::new();
+    let spec = ext4_spec(&disk);
+    let exists = |path: &str| {
+        Command::new("debugfs")
+            .arg("-R")
+            .arg(format!("stat \"{path}\""))
+            .arg(&spec)
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:"))
+    };
+    // debugfs's mkdir of an existing name leaks an inode: only create
+    // directories that are missing.
+    let mut made: Vec<String> = Vec::new();
+    let mut mkdirs = |dir: &str, cmds: &mut String| {
+        let mut cur = String::new();
+        for c in dir.split('/').filter(|c| !c.is_empty()) {
+            cur.push('/');
+            cur.push_str(c);
+            if !made.contains(&cur) && !exists(&cur) {
+                cmds.push_str(&format!("mkdir \"{cur}\"\n"));
+            }
+            made.push(cur.clone());
+        }
+    };
+    for src in srcs {
+        if !src.is_file() {
+            eprintln!("{} is not a file", src.display());
+            std::process::exit(2);
+        }
+        let target = if as_dir {
+            format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy())
+        } else {
+            dst.to_string()
+        };
+        let target = if target.starts_with('/') { target } else { format!("/{target}") };
+        let parent = &target[..target.rfind('/').unwrap_or(0)];
+        mkdirs(parent, &mut cmds);
+        if exists(&target) {
+            cmds.push_str(&format!("rm \"{target}\"\n"));
+        }
+        cmds.push_str(&format!("write \"{}\" \"{target}\"\n", src.display()));
+    }
+    let script = build_dir().join(format!("put-{}.debugfs", arch.name()));
+    fs::write(&script, cmds).unwrap();
+    let out = Command::new("debugfs").arg("-w").arg("-f").arg(&script).arg(&spec).output().expect("debugfs (e2fsprogs) is required");
+    let _ = fs::remove_file(&script);
+    if !out.status.success() {
+        eprintln!("debugfs failed: {}", String::from_utf8_lossy(&out.stderr));
+        std::process::exit(1);
+    }
+    for src in srcs {
+        println!("copied {} to /home{}{}", src.display(), if dst.starts_with('/') { "" } else { "/" }, if as_dir { format!("{}/{}", dst.trim_end_matches('/'), src.file_name().unwrap().to_string_lossy()) } else { dst.to_string() });
+    }
+}
+
+/// `cargo gom cat`: print a file of the ext4 /home data disk (debugfs).
+pub fn cat_file(arch: Arch, path: &str) -> bool {
+    let disk = data_disk_path(arch);
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    let out = Command::new("debugfs").arg("-R").arg(format!("cat \"{path}\"")).arg(ext4_spec(&disk)).output().expect("debugfs (e2fsprogs) is required");
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(&out.stdout);
+    out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("not found")
 }
 
 pub fn new_app(name: &str) {

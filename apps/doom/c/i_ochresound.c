@@ -1,7 +1,8 @@
 /*
  * DOOM sound module for Ochre: finds sound effect lumps and hands the raw
  * 8-bit samples to the mixer in apps/doom/src/sound.rs, which mixes them
- * into an Ochre audio stream. Music is not played (no OPL/MIDI synth).
+ * into an Ochre audio stream, and passes the MUS songs and the GENMIDI
+ * instrument patches to the FM music synthesizer in apps/doom/src/music.rs.
  *
  * Part of the DOOM port; GPL-2.0 like doomgeneric.
  */
@@ -138,22 +139,47 @@ sound_module_t DG_sound_module = {
     CacheSounds,
 };
 
-/* ---- music: not supported, every call is a no-op ---------------------- */
+/* ---- music: MUS songs played by the FM synth in music.rs ----------------- */
+
+extern int ochre_mus_init(const unsigned char *genmidi, int len);
+extern void ochre_mus_volume(int volume);
+extern void ochre_mus_pause(int paused);
+extern unsigned int ochre_mus_register(const void *data, int len);
+extern void ochre_mus_unregister(unsigned int handle);
+extern void ochre_mus_play(unsigned int handle, int looping);
+extern void ochre_mus_stop(void);
+extern int ochre_mus_playing(void);
 
 static snddevice_t music_devices[] = {
     SNDDEVICE_PAS, SNDDEVICE_GUS, SNDDEVICE_WAVEBLASTER, SNDDEVICE_SOUNDCANVAS, SNDDEVICE_GENMIDI, SNDDEVICE_AWE32, SNDDEVICE_SB,
 };
 
-static boolean MusInit(void) { return false; }
-static void MusShutdown(void) {}
-static void MusSetVolume(int v) { (void)v; }
-static void MusPause(void) {}
-static void MusResume(void) {}
-static void *MusRegister(void *data, int len) { (void)data; (void)len; return NULL; }
-static void MusUnregister(void *h) { (void)h; }
-static void MusPlay(void *h, boolean loop) { (void)h; (void)loop; }
-static void MusStop(void) {}
-static boolean MusPlaying(void) { return false; }
+static boolean MusInit(void)
+{
+    /* The OPL instrument patches come with the IWAD. */
+    int lump = W_CheckNumForName("GENMIDI");
+    if (lump < 0)
+        return false;
+    const unsigned char *genmidi = W_CacheLumpNum(lump, PU_STATIC);
+    return ochre_mus_init(genmidi, W_LumpLength(lump)) ? true : false;
+}
+
+static void MusShutdown(void) { ochre_mus_stop(); }
+static void MusSetVolume(int v) { ochre_mus_volume(v); }
+static void MusPause(void) { ochre_mus_pause(1); }
+static void MusResume(void) { ochre_mus_pause(0); }
+
+/* The song is copied, so the lump may be purged afterwards. The handle is
+ * a small non-zero number (NULL means "cannot play this"). */
+static void *MusRegister(void *data, int len)
+{
+    return (void *)(unsigned long)ochre_mus_register(data, len);
+}
+
+static void MusUnregister(void *h) { ochre_mus_unregister((unsigned int)(unsigned long)h); }
+static void MusPlay(void *h, boolean loop) { ochre_mus_play((unsigned int)(unsigned long)h, loop); }
+static void MusStop(void) { ochre_mus_stop(); }
+static boolean MusPlaying(void) { return ochre_mus_playing() ? true : false; }
 
 music_module_t DG_music_module = {
     music_devices,

@@ -10,6 +10,7 @@
 extern crate alloc;
 
 mod libc;
+mod music;
 mod sound;
 
 use alloc::collections::VecDeque;
