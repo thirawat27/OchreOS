@@ -373,6 +373,8 @@ impl<D: BlockDev> Ext4Fs<D> {
             kind: ind.kind(),
             is_dir: ind.is_dir(),
             mode: ind.mode(),
+            uid: ind.uid(),
+            gid: ind.gid(),
             links: ind.links() as u32,
             mtime: ind.mtime(),
             ctime: ind.ctime(),
@@ -687,8 +689,38 @@ impl<D: BlockDev> Ext4Fs<D> {
 
     // ---- namespace -------------------------------------------------------------------
 
-    /// Create a file or directory `name` in `dir`.
+    /// Create a file or directory `name` in `dir`, owned like `dir`, with
+    /// permissions 0644 (files) or 0755 (directories).
     pub fn create(&mut self, dir: Node, name: &str, is_dir: bool) -> Result<Node, Error> {
+        self.create_as(dir, name, is_dir, None)
+    }
+
+    /// Change permission bits (`perm`, at most `0o7777`; the file type is
+    /// kept) and/or owner and group of a node.
+    pub fn set_attr(&mut self, n: Node, perm: Option<u16>, owner: Option<(u32, u32)>) -> Result<(), Error> {
+        self.check_writable()?;
+        let mut ind = self.inode_of(n)?;
+        if let Some(p) = perm {
+            if p & !0o7777 != 0 {
+                return Err(Error::InvalidName);
+            }
+            ind.set_mode((ind.mode() & crate::inode::S_IFMT) | p);
+        }
+        if let Some((u, g)) = owner {
+            ind.set_uid(u);
+            ind.set_gid(g);
+        }
+        ind.set_ctime(self.now());
+        self.write_inode(&mut ind)?;
+        self.maybe_commit()
+    }
+
+    /// Create a file or directory `name` in `dir` with the given owner and
+    /// permissions (`None`: owned like `dir`, 0644 / 0755).
+    pub fn create_as(&mut self, dir: Node, name: &str, is_dir: bool, owner: Option<crate::Owner>) -> Result<Node, Error> {
+        if owner.is_some_and(|o| o.perm & !0o7777 != 0) {
+            return Err(Error::InvalidName);
+        }
         self.check_writable()?;
         let nb = Self::check_name(name)?;
         let mut d = self.inode_of(dir)?;
@@ -704,8 +736,11 @@ impl<D: BlockDev> Ext4Fs<D> {
         let pref = (d.ino - 1) / self.sb.inodes_per_group();
         let ino = self.alloc_inode(pref, is_dir)?;
         let now = self.now();
-        let mode = if is_dir { S_IFDIR | 0o755 } else { S_IFREG | 0o644 };
+        let o = owner.unwrap_or(crate::Owner { uid: d.uid(), gid: d.gid(), perm: if is_dir { 0o755 } else { 0o644 } });
+        let mode = if is_dir { S_IFDIR } else { S_IFREG } | o.perm;
         let mut ind = self.new_inode_record(ino, mode, now);
+        ind.set_uid(o.uid);
+        ind.set_gid(o.gid);
         if self.sb.has_incompat(INCOMPAT_EXTENTS) {
             ind.set_flags(FL_EXTENTS);
             init_root(&mut ind);
@@ -753,6 +788,11 @@ impl<D: BlockDev> Ext4Fs<D> {
     /// one data block. Targets must be non-empty, without NUL bytes and shorter
     /// than a block.
     pub fn symlink(&mut self, dir: Node, name: &str, target: &str) -> Result<Node, Error> {
+        self.symlink_as(dir, name, target, None)
+    }
+
+    /// [`symlink`](Self::symlink) owned by `owner` (uid, gid; `None`: like `dir`).
+    pub fn symlink_as(&mut self, dir: Node, name: &str, target: &str, owner: Option<(u32, u32)>) -> Result<Node, Error> {
         self.check_writable()?;
         let nb = Self::check_name(name)?;
         let t = target.as_bytes();
@@ -773,6 +813,9 @@ impl<D: BlockDev> Ext4Fs<D> {
         let ino = self.alloc_inode(pref, false)?;
         let now = self.now();
         let mut ind = self.new_inode_record(ino, S_IFLNK | 0o777, now);
+        let (u, g) = owner.unwrap_or((d.uid(), d.gid()));
+        ind.set_uid(u);
+        ind.set_gid(g);
         ind.set_links(1);
         let fast = t.len() < 60;
         if fast {

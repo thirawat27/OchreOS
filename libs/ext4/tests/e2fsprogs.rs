@@ -399,3 +399,50 @@ fn symlinks_interoperate() {
     fsck_clean(&img);
     assert!(String::from_utf8_lossy(&debugfs(&img, "ls /")).find("short").is_none());
 }
+
+#[test]
+fn owners_and_modes_interoperate() {
+    if !have_e2fsprogs() {
+        return;
+    }
+    let t = TempDir::new("owners");
+    let img = t.path("img");
+    mkfs(&img, 16, &["-E", "root_owner=1000:1000"], None);
+    let mut fs = mount(&img);
+    let root = fs.root();
+    let rm = fs.meta(root).unwrap();
+    assert_eq!((rm.uid, rm.gid), (1000, 1000));
+    // Inherited from the directory, default permissions.
+    let plain = fs.create(root, "plain", false).unwrap();
+    let m = fs.meta(plain).unwrap();
+    assert_eq!((m.uid, m.gid, m.mode & 0o7777), (1000, 1000, 0o644));
+    // Explicit owner above 65535 (both halves of the id are stored).
+    let big = ext4::Owner { uid: 70_000, gid: 70_001, perm: 0o600 };
+    let secret = fs.create_as(root, "secret", false, Some(big)).unwrap();
+    let dir = fs.create_as(root, "shared", true, Some(ext4::Owner { uid: 0, gid: 0, perm: 0o1777 })).unwrap();
+    let link = fs.symlink_as(root, "ln", "plain", Some((1234, 5678))).unwrap();
+    // chmod / chown.
+    fs.set_attr(plain, Some(0o750), None).unwrap();
+    fs.set_attr(plain, None, Some((2000, 3000))).unwrap();
+    // Refused: bits outside 0o7777, a deleted node.
+    assert_eq!(fs.set_attr(plain, Some(0o170644), None), Err(Error::InvalidName));
+    assert_eq!(fs.create_as(root, "bad", false, Some(ext4::Owner { uid: 0, gid: 0, perm: 0o10000 })), Err(Error::InvalidName));
+    let gone = fs.create(root, "gone", false).unwrap();
+    fs.remove(root, "gone").unwrap();
+    assert!(fs.set_attr(gone, Some(0o644), None).is_err());
+    let m = fs.meta(plain).unwrap();
+    assert_eq!((m.uid, m.gid, m.mode & 0o7777, m.kind), (2000, 3000, 0o750, ext4::FileKind::File));
+    let _ = (secret, dir, link);
+    unmount(fs, &img);
+    fsck_clean(&img);
+    // e2fsprogs sees the same owners and modes.
+    let stat = |p: &str| String::from_utf8_lossy(&debugfs(&img, &format!("stat {p}"))).into_owned();
+    let s = stat("/secret");
+    assert!(s.contains("User: 70000") && s.contains("Group: 70001") && s.contains("Mode:  0600"), "{s}");
+    let s = stat("/shared");
+    assert!(s.contains("User:     0") && s.contains("Mode:  01777"), "{s}");
+    let s = stat("/plain");
+    assert!(s.contains("User:  2000") && s.contains("Group:  3000") && s.contains("Mode:  0750"), "{s}");
+    let s = stat("/ln");
+    assert!(s.contains("User:  1234") && s.contains("Group:  5678"), "{s}");
+}

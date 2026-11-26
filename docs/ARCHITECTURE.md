@@ -128,6 +128,13 @@ User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
   handles it; otherwise, or when it faults again inside that handler, the process
   ends with a crash report. `SLEEP` and `WAIT` end early with `EINTR`. Stop
   signals are not supported (`ENOSYS`). Ctrl+C in the Terminal sends `SIGINT`.
+- `kernel/src/acpi_ns.rs` with `libs/aml`: the ACPI namespace. At start the DSDT and
+  SSDTs are loaded by the AML interpreter (bounded: a step budget, a nesting limit and size
+  limits, so a broken table gives an error). It supplies `\_S5` and runs `\_PTS` for
+  power-off, finds power buttons, batteries, AC adapters, lids and Generic Event Devices,
+  and answers `POWER_INFO`. Power-button interrupts (the SCI fixed event on x86, the GED
+  interrupt on hardware-reduced ARM) only set a flag; a kernel thread runs `_EVT` and
+  shuts down cleanly. A level-triggered GED interrupt stays masked until `_EVT` served it.
 - `kernel/src/shm.rs`: shared memory objects (`SHM_CREATE`, a set of zeroed frames held
   by descriptors and mappings, freed when the last goes) and `MMAP_FD` (an object is
   mapped shared; a file is copied into a private area).
@@ -155,6 +162,8 @@ subsystems.
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
 | files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43, `POLL` 44, `DUP` 45, `FCNTL` 46, `FTRUNCATE` 47, `FSTAT` 48, `CHDIR` 49, and `GETCWD` 105, `SYMLINK` 106, `READLINK` 107, `LSTAT` 108, `SHM_CREATE` 109, `MMAP_FD` 110 |
 | local sockets, terminals | `LOCAL_LISTEN` 111, `LOCAL_CONNECT` 112, `LOCAL_ACCEPT` 113, `SOCKETPAIR` 114, `LOCAL_PEER` 115, `PTY_OPEN` 116, `PTY_CTL` 117 |
+| users | `GETUID` 118, `GETGID` 119, `SETUID` 120, `SETGID` 121, `CHMOD` 122, `CHOWN` 123, `ELEVATE` 124, `PASSWD` 125, `USER_NAME` 126 |
+| power | `POWER_INFO` 130 |
 | windows | `WIN_CREATE` 50 … `TIMER_SET` 63 |
 | network | `SOCKET` 70 … `NET_INFO6` 78 |
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
@@ -163,9 +172,18 @@ subsystems.
 Structures copied to user space have no hidden padding (every byte is a named field;
 `libs/abi` tests check the sizes), so no kernel memory leaks through them.
 
-Ochre is a single-user desktop: any process may kill another, change settings, shut
-down or capture the screen. There is no permission model between processes beyond
-address-space isolation.
+Users and permissions (`kernel/src/users.rs`): every process has a uid and gid,
+inherited by its children; the kernel starts the desktop as `user` (uid 1000) and the boot
+self-test and boot-menu recovery as root. File permission checks happen at the system-call
+layer (`fs::*_as`): directories on a path must be searchable, opening needs read/write
+permission, creating, removing and renaming need write permission on the directory, and in a
+sticky directory (`/tmp`, `/home`) only an entry's owner may remove or rename it. Running a
+program needs an execute bit (root too). Root passes every other check. Signals and kills
+go only to one's own processes unless root. `CHOWN` is root-only, `CHMOD` owner-only.
+Passwords (PBKDF2-HMAC-SHA256, root-only `/home/.ochre/passwd`) are needed only to become
+root (`ELEVATE`, used by `sudo`); a wrong one costs a second. The kernel's own file calls are
+unchecked; what it creates in `/home` belongs to the desktop's account. Shutting down,
+settings and screen capture remain open to every process.
 
 ## File systems
 

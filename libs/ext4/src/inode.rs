@@ -39,6 +39,22 @@ impl Inode {
     pub fn set_mode(&mut self, m: u16) {
         set_le16(&mut self.raw, 0x0, m)
     }
+    /// Owner: low 16 bits at 0x02, high 16 bits in `osd2` at 0x78.
+    pub fn uid(&self) -> u32 {
+        le16(&self.raw, 0x2) as u32 | (le16(&self.raw, 0x78) as u32) << 16
+    }
+    pub fn set_uid(&mut self, u: u32) {
+        set_le16(&mut self.raw, 0x2, u as u16);
+        set_le16(&mut self.raw, 0x78, (u >> 16) as u16);
+    }
+    /// Group: low 16 bits at 0x18, high 16 bits in `osd2` at 0x7A.
+    pub fn gid(&self) -> u32 {
+        le16(&self.raw, 0x18) as u32 | (le16(&self.raw, 0x7A) as u32) << 16
+    }
+    pub fn set_gid(&mut self, g: u32) {
+        set_le16(&mut self.raw, 0x18, g as u16);
+        set_le16(&mut self.raw, 0x7A, (g >> 16) as u16);
+    }
     pub fn kind(&self) -> FileKind {
         match self.mode() & S_IFMT {
             S_IFREG => FileKind::File,

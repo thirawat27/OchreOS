@@ -38,6 +38,9 @@ pub struct SpawnOpts {
     pub stdio: [Option<FdObj>; 3],
     /// Initial working directory (default: `/home` for programs in /home, else `/`).
     pub cwd: Option<String>,
+    /// Who it runs as (default: the parent's credentials, or the desktop's
+    /// account for programs the kernel starts).
+    pub cred: Option<crate::users::Cred>,
 }
 
 pub const MAX_FDS: usize = 64;
@@ -62,9 +65,18 @@ pub struct Process {
     pub event_wq: WaitQueue,
     /// Signal handlers and pending signals.
     pub sig: crate::signal::ProcSignals,
+    /// User and group (`users::Cred`, packed).
+    cred: AtomicU64,
 }
 
 impl Process {
+    pub fn cred(&self) -> crate::users::Cred {
+        crate::users::Cred::unpack(self.cred.load(Ordering::Acquire))
+    }
+    pub fn set_cred(&self, c: crate::users::Cred) {
+        self.cred.store(c.pack(), Ordering::Release);
+    }
+
     pub fn push_event(&self, e: Event) {
         {
             let mut q = self.events.lock();
@@ -205,6 +217,7 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
     let stdio = opts.stdio;
     let fds: Vec<Option<FdObj>> = if stdio.iter().any(|s| s.is_some()) { stdio.into_iter().collect() } else { Vec::new() };
 
+    let cred = opts.cred.or_else(|| get(ppid).map(|pp| pp.cred())).unwrap_or(crate::users::Cred::USER);
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
     let name = String::from(path.rsplit('/').next().unwrap_or(path));
     let p = Arc::new(Process {
@@ -225,6 +238,7 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         events: SpinLock::new(VecDeque::new()),
         event_wq: WaitQueue::new(),
         sig: crate::signal::ProcSignals::new(),
+        cred: AtomicU64::new(cred.pack()),
     });
     let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
@@ -341,6 +355,15 @@ pub fn exit_current(code: i32) -> ! {
         p.event_wq.wake_all();
     }
     sched::exit_thread()
+}
+
+/// Whether the calling process may signal (or kill) `pid`: root may signal
+/// anyone, others only processes of their own user. `ESRCH` if it does not
+/// exist, `EPERM` if it belongs to someone else.
+pub fn may_signal(pid: u32) -> Result<(), isize> {
+    let me = current_process().map(|p| p.cred()).unwrap_or(crate::users::Cred::ROOT);
+    let target = get(pid).ok_or(-err::ESRCH)?;
+    if me.is_root() || me.uid == target.cred().uid { Ok(()) } else { Err(-err::EPERM) }
 }
 
 pub fn kill(pid: u32) -> Result<(), isize> {

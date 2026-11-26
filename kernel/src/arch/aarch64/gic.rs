@@ -178,6 +178,16 @@ pub fn enable_spi(id: u32, level: bool) {
     }
 }
 
+/// Mask (`true`) or unmask an SPI (e.g. a level interrupt whose source is
+/// served later by a thread).
+pub fn set_spi_masked(id: u32, masked: bool) {
+    if id < 32 {
+        return;
+    }
+    let reg = if masked { 0x180 } else { 0x100 };
+    unsafe { d32(reg + (id as usize / 32) * 4).write_volatile(1 << (id % 32)) };
+}
+
 /// Send SGI `id` to the CPU with affinity `mpidr`, or to all others.
 pub fn send_sgi(id: u32, mpidr: Option<u64>) {
     unsafe {

@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 
-use super::{FileSystem, FsResult, Inode, dirent};
+use super::{FileSystem, FsResult, Inode, Owner, dirent};
 use crate::sync::SpinLock;
 use abi::{DirEntry, Stat, err};
 
@@ -20,13 +20,23 @@ enum Content {
 pub struct RamInode {
     content: SpinLock<Content>,
     mtime: SpinLock<u64>,
+    /// Owner, group, permission bits.
+    attr: SpinLock<(u32, u32, u16)>,
 }
 
 impl RamInode {
-    fn new(dir: bool) -> Arc<RamInode> {
+    fn new(dir: bool, o: Owner) -> Arc<RamInode> {
         Arc::new(RamInode {
             content: SpinLock::new(if dir { Content::Dir(BTreeMap::new()) } else { Content::File(Vec::new()) }),
             mtime: SpinLock::new(crate::time::unix_time()),
+            attr: SpinLock::new((o.uid, o.gid, o.perm)),
+        })
+    }
+    /// A new child's owner: as given, or like this directory.
+    fn child_owner(&self, dir: bool, owner: Option<Owner>) -> Owner {
+        owner.unwrap_or_else(|| {
+            let (uid, gid, _) = *self.attr.lock();
+            Owner { uid, gid, perm: if dir { 0o755 } else { 0o644 } }
         })
     }
     fn touch(&self) {
@@ -57,11 +67,24 @@ fn grow(d: &mut Vec<u8>, len: u64) -> FsResult<()> {
 impl Inode for RamInode {
     fn stat(&self) -> Stat {
         let m = *self.mtime.lock();
+        let (uid, gid, mode) = *self.attr.lock();
+        let base = Stat { mtime: m, uid, gid, mode, ..Default::default() };
         match &*self.content.lock() {
-            Content::File(d) => Stat { size: d.len() as u64, mtime: m, ..Default::default() },
-            Content::Dir(_) => Stat { is_dir: 1, mtime: m, ..Default::default() },
-            Content::Link(t) => Stat { size: t.len() as u64, is_link: 1, mtime: m, ..Default::default() },
+            Content::File(d) => Stat { size: d.len() as u64, ..base },
+            Content::Dir(_) => Stat { is_dir: 1, ..base },
+            Content::Link(t) => Stat { size: t.len() as u64, is_link: 1, ..base },
         }
+    }
+    fn set_attr(&self, perm: Option<u16>, owner: Option<(u32, u32)>) -> FsResult<()> {
+        let mut a = self.attr.lock();
+        if let Some(p) = perm {
+            a.2 = p;
+        }
+        if let Some((u, g)) = owner {
+            a.0 = u;
+            a.1 = g;
+        }
+        Ok(())
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {
         match &*self.content.lock() {
@@ -130,13 +153,14 @@ impl Inode for RamInode {
             })
             .collect())
     }
-    fn create(&self, name: &str, dir: bool) -> FsResult<Arc<dyn Inode>> {
+    fn create(&self, name: &str, dir: bool, owner: Option<Owner>) -> FsResult<Arc<dyn Inode>> {
+        let o = self.child_owner(dir, owner);
         let r = match &mut *self.content.lock() {
             Content::Dir(c) => {
                 if c.contains_key(name) {
                     return Err(-err::EEXIST);
                 }
-                let n = RamInode::new(dir);
+                let n = RamInode::new(dir, o);
                 c.insert(String::from(name), n.clone());
                 Ok(n as Arc<dyn Inode>)
             }
@@ -190,13 +214,18 @@ impl Inode for RamInode {
             _ => Err(-err::EINVAL),
         }
     }
-    fn symlink(&self, name: &str, target: &str) -> FsResult<Arc<dyn Inode>> {
+    fn symlink(&self, name: &str, target: &str, owner: Option<(u32, u32)>) -> FsResult<Arc<dyn Inode>> {
+        let o = self.child_owner(false, owner.map(|(uid, gid)| Owner { uid, gid, perm: 0o777 }));
         let r = match &mut *self.content.lock() {
             Content::Dir(c) => {
                 if c.contains_key(name) {
                     return Err(-err::EEXIST);
                 }
-                let n = Arc::new(RamInode { content: SpinLock::new(Content::Link(String::from(target))), mtime: SpinLock::new(crate::time::unix_time()) });
+                let n = Arc::new(RamInode {
+                    content: SpinLock::new(Content::Link(String::from(target))),
+                    mtime: SpinLock::new(crate::time::unix_time()),
+                    attr: SpinLock::new((o.uid, o.gid, 0o777)),
+                });
                 c.insert(String::from(name), n.clone());
                 Ok(n as Arc<dyn Inode>)
             }
@@ -215,8 +244,10 @@ pub struct RamFs {
 }
 
 impl RamFs {
+    /// An empty file system whose root is shared by everyone like `/tmp`:
+    /// root-owned, writable by all, sticky (only owners remove their entries).
     pub fn new() -> RamFs {
-        RamFs { root: RamInode::new(true) }
+        RamFs { root: RamInode::new(true, Owner { uid: 0, gid: 0, perm: 0o1777 }) }
     }
 }
 

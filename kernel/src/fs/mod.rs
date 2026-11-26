@@ -19,6 +19,23 @@ use abi::{DirEntry, Stat, err};
 
 pub type FsResult<T> = Result<T, isize>;
 
+use crate::users::{self, Cred, R, W, X};
+
+/// Owner and permission bits of a new file or directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub uid: u32,
+    pub gid: u32,
+    pub perm: u16,
+}
+
+impl Owner {
+    /// What a process creates: owned by it, 0644 for files, 0755 for directories.
+    pub fn of(c: Cred, dir: bool) -> Owner {
+        Owner { uid: c.uid, gid: c.gid, perm: if dir { 0o755 } else { 0o644 } }
+    }
+}
+
 pub trait Inode: Send + Sync {
     fn stat(&self) -> Stat;
     fn read_at(&self, _off: u64, _buf: &mut [u8]) -> FsResult<usize> {
@@ -36,8 +53,15 @@ pub trait Inode: Send + Sync {
     fn readdir(&self) -> FsResult<Vec<DirEntry>> {
         Err(-err::ENOTDIR)
     }
-    fn create(&self, _name: &str, _dir: bool) -> FsResult<Arc<dyn Inode>> {
+    /// Create `name`; `owner` `None` means "like this directory" (file
+    /// systems without owners ignore it).
+    fn create(&self, _name: &str, _dir: bool, _owner: Option<Owner>) -> FsResult<Arc<dyn Inode>> {
         Err(-err::EROFS)
+    }
+    /// Change permission bits and/or owner (`EPERM` where the file system
+    /// has no owners, such as FAT).
+    fn set_attr(&self, _perm: Option<u16>, _owner: Option<(u32, u32)>) -> FsResult<()> {
+        Err(-err::EPERM)
     }
     fn unlink(&self, _name: &str) -> FsResult<()> {
         Err(-err::EROFS)
@@ -55,7 +79,7 @@ pub trait Inode: Send + Sync {
     }
     /// Create symbolic link `name` -> `target` in this directory
     /// (`EPERM` on file systems without links, such as FAT).
-    fn symlink(&self, _name: &str, _target: &str) -> FsResult<Arc<dyn Inode>> {
+    fn symlink(&self, _name: &str, _target: &str, _owner: Option<(u32, u32)>) -> FsResult<Arc<dyn Inode>> {
         Err(-err::EPERM)
     }
     fn as_any(&self) -> &dyn Any;
@@ -156,7 +180,7 @@ struct RootDir;
 
 impl Inode for RootDir {
     fn stat(&self) -> Stat {
-        Stat { is_dir: 1, read_only: 1, ..Default::default() }
+        Stat { is_dir: 1, read_only: 1, mode: 0o755, ..Default::default() }
     }
     fn lookup(&self, name: &str) -> FsResult<Arc<dyn Inode>> {
         let want = alloc::format!("/{}", name);
@@ -193,13 +217,13 @@ pub fn dirent(name: &str, size: u64, dir: bool, mtime: u64) -> DirEntry {
 /// flusher spun on it with interrupts off, and the disk interrupt the repair
 /// waited for never came.
 pub fn lookup(path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, true)
+    resolve(path, true, None)
 }
 
 /// Like [`lookup`], but a symbolic link as the last component is returned
 /// itself (for `READLINK` and `lstat`-like uses).
 pub fn lookup_nofollow(path: &str) -> FsResult<Arc<dyn Inode>> {
-    resolve(path, false)
+    resolve(path, false, None)
 }
 
 /// Most symbolic links followed while resolving one path (then `ELOOP`).
@@ -210,7 +234,10 @@ const MAX_LINK_HOPS: usize = 40;
 /// against the directory holding the link (or `/` if absolute), then the walk
 /// restarts with the rest of the path; paths stay lexical (`..` is resolved
 /// textually, as everywhere in the VFS).
-fn resolve(path: &str, follow_last: bool) -> FsResult<Arc<dyn Inode>> {
+///
+/// With credentials, every directory walked through must be searchable
+/// (`X`) by them, else `EACCES`.
+fn resolve(path: &str, follow_last: bool, cred: Option<Cred>) -> FsResult<Arc<dyn Inode>> {
     let mut path = String::from(path);
     let mut hops = 0;
     'restart: loop {
@@ -218,6 +245,11 @@ fn resolve(path: &str, follow_last: bool) -> FsResult<Arc<dyn Inode>> {
         let comps: Vec<String> = path[start..].split('/').filter(|c| !c.is_empty()).map(String::from).collect();
         let mut walked = String::from(&path[..start]);
         for (i, comp) in comps.iter().enumerate() {
+            if let Some(c) = cred
+                && !users::may(c, &cur.stat(), X)
+            {
+                return Err(-err::EACCES);
+            }
             let next = cur.lookup(comp)?;
             let last = i + 1 == comps.len();
             if (!last || follow_last) && next.stat().is_link != 0 {
@@ -254,25 +286,6 @@ fn mount_root(path: &str) -> (Arc<dyn Inode>, usize) {
         Some((fs, n)) => (fs.root(), n),
         None => (Arc::new(RootDir) as Arc<dyn Inode>, 0),
     }
-}
-
-/// Create symbolic link `link` (an absolute path) pointing at `target`.
-pub fn symlink(target: &str, link: &str) -> FsResult<()> {
-    if target.is_empty() || target.contains('\0') {
-        return Err(-err::EINVAL);
-    }
-    let _g = FS_LOCK.lock();
-    let (p, n) = split_parent(link)?;
-    let dir = lookup(p)?;
-    if dir.lookup(n).is_ok() {
-        return Err(-err::EEXIST);
-    }
-    dir.symlink(n, target).map(|_| ())
-}
-
-/// The target of the symbolic link at `path`.
-pub fn readlink(path: &str) -> FsResult<String> {
-    lookup_nofollow(path)?.readlink()
 }
 
 fn split_parent(path: &str) -> FsResult<(&str, &str)> {
@@ -324,7 +337,7 @@ pub fn mkdir(path: &str) -> FsResult<()> {
     if dir.lookup(n).is_ok() {
         return Err(-err::EEXIST);
     }
-    dir.create(n, true)?;
+    dir.create(n, true, kernel_owner(path, true))?;
     Ok(())
 }
 
@@ -415,9 +428,35 @@ impl OpenFile {
 }
 
 pub fn open(path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
+    open_inner(path, flags, None)
+}
+
+/// What the kernel creates in `/home` (settings, crash reports, the standard
+/// folders) belongs to the desktop's account; elsewhere, and for the private
+/// `/home/.ochre`, it is owned like its directory.
+fn kernel_owner(path: &str, dir: bool) -> Option<Owner> {
+    let home = path.starts_with("/home/") && !path.starts_with("/home/.ochre");
+    home.then(|| Owner::of(Cred::USER, dir))
+}
+
+fn open_inner(path: &str, flags: usize, cred: Option<Cred>) -> FsResult<Arc<OpenFile>> {
     use abi::open::*;
-    let ino = match lookup(path) {
+    let owner = cred.map(|c| Owner::of(c, false));
+    let ino = match resolve(path, true, cred) {
         Ok(i) => {
+            if let Some(c) = cred {
+                // Without READ or WRITE a file is opened for reading.
+                let mut want = 0;
+                if flags & READ != 0 || flags & (READ | WRITE) == 0 {
+                    want |= R;
+                }
+                if flags & WRITE != 0 {
+                    want |= W;
+                }
+                if !users::may(c, &i.stat(), want) {
+                    return Err(-err::EACCES);
+                }
+            }
             if flags & CREATE != 0 && flags & DIRECTORY == 0 && i.stat().is_dir != 0 && flags & WRITE != 0 {
                 return Err(-err::EISDIR);
             }
@@ -426,10 +465,15 @@ pub fn open(path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
         Err(e) if e == -err::ENOENT && flags & CREATE != 0 => {
             let _g = FS_LOCK.lock();
             let (p, n) = split_parent(path)?;
-            let dir = lookup(p)?;
+            let dir = resolve(p, true, cred)?;
+            if let Some(c) = cred
+                && !users::may(c, &dir.stat(), W | X)
+            {
+                return Err(-err::EACCES);
+            }
             match dir.lookup(n) {
                 Ok(i) => i,
-                Err(_) => dir.create(n, false)?,
+                Err(_) => dir.create(n, false, owner.or(kernel_owner(path, false)))?,
             }
         }
         Err(e) => return Err(e),
@@ -453,4 +497,122 @@ pub fn open(path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
 
 pub fn stat(path: &str) -> FsResult<Stat> {
     Ok(lookup(path)?.stat())
+}
+
+// ---- checked operations (system calls) ------------------------------------------------
+//
+// The functions above are the kernel's own and check nothing. These act for a
+// process: directories on the way must be searchable, and the usual Unix rules
+// apply (write and search permission on the directory to create, remove or
+// rename an entry; in a sticky directory only the entry's owner, the
+// directory's owner or root may remove or rename it).
+
+/// Directory `p` for changing its entries: searchable and writable by `c`.
+fn writable_dir(c: Cred, p: &str) -> FsResult<Arc<dyn Inode>> {
+    let dir = resolve(p, true, Some(c))?;
+    let st = dir.stat();
+    if st.is_dir == 0 {
+        return Err(-err::ENOTDIR);
+    }
+    if !users::may(c, &st, W | X) {
+        return Err(-err::EACCES);
+    }
+    Ok(dir)
+}
+
+/// The sticky-directory rule for removing or replacing entry `n` of `dir`.
+fn sticky_ok(c: Cred, dir: &Arc<dyn Inode>, n: &str) -> FsResult<()> {
+    let ds = dir.stat();
+    if c.is_root() || ds.mode & abi::user::S_ISVTX == 0 || ds.uid == c.uid {
+        return Ok(());
+    }
+    match dir.lookup(n) {
+        Ok(e) if e.stat().uid != c.uid => Err(-err::EPERM),
+        _ => Ok(()),
+    }
+}
+
+pub fn lookup_as(c: Cred, path: &str) -> FsResult<Arc<dyn Inode>> {
+    resolve(path, true, Some(c))
+}
+
+pub fn lookup_nofollow_as(c: Cred, path: &str) -> FsResult<Arc<dyn Inode>> {
+    resolve(path, false, Some(c))
+}
+
+pub fn open_as(c: Cred, path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
+    open_inner(path, flags, Some(c))
+}
+
+pub fn mkdir_as(c: Cred, path: &str) -> FsResult<()> {
+    let _g = FS_LOCK.lock();
+    let (p, n) = split_parent(path)?;
+    let dir = writable_dir(c, p)?;
+    if dir.lookup(n).is_ok() {
+        return Err(-err::EEXIST);
+    }
+    dir.create(n, true, Some(Owner::of(c, true)))?;
+    Ok(())
+}
+
+pub fn unlink_as(c: Cred, path: &str) -> FsResult<()> {
+    let _g = FS_LOCK.lock();
+    let (p, n) = split_parent(path)?;
+    let dir = writable_dir(c, p)?;
+    sticky_ok(c, &dir, n)?;
+    dir.unlink(n)
+}
+
+pub fn rename_as(c: Cred, old: &str, new: &str) -> FsResult<()> {
+    let _g = FS_LOCK.lock();
+    let (op, on) = split_parent(old)?;
+    let (np, nn) = split_parent(new)?;
+    let odir = writable_dir(c, op)?;
+    let ndir = writable_dir(c, np)?;
+    sticky_ok(c, &odir, on)?;
+    sticky_ok(c, &ndir, nn)?;
+    if mount_of(old) != mount_of(new) {
+        return Err(-err::EXDEV);
+    }
+    odir.rename(on, &ndir, nn)
+}
+
+pub fn symlink_as(c: Cred, target: &str, link: &str) -> FsResult<()> {
+    if target.is_empty() || target.contains('\0') {
+        return Err(-err::EINVAL);
+    }
+    let _g = FS_LOCK.lock();
+    let (p, n) = split_parent(link)?;
+    let dir = writable_dir(c, p)?;
+    if dir.lookup(n).is_ok() {
+        return Err(-err::EEXIST);
+    }
+    dir.symlink(n, target, Some((c.uid, c.gid))).map(|_| ())
+}
+
+/// `CHMOD`: the owner or root; only permission bits.
+pub fn chmod_as(c: Cred, path: &str, mode: usize) -> FsResult<()> {
+    if mode & !0o7777 != 0 {
+        return Err(-err::EINVAL);
+    }
+    let i = resolve(path, true, Some(c))?;
+    if !c.is_root() && i.stat().uid != c.uid {
+        return Err(-err::EPERM);
+    }
+    let _g = FS_LOCK.lock();
+    i.set_attr(Some(mode as u16), None)
+}
+
+/// `CHOWN`: root only (giving files away would let users plant files in
+/// each other's names). `KEEP` leaves an id unchanged.
+pub fn chown_as(c: Cred, path: &str, uid: u32, gid: u32) -> FsResult<()> {
+    if !c.is_root() {
+        return Err(-err::EPERM);
+    }
+    let i = resolve(path, true, Some(c))?;
+    let st = i.stat();
+    let uid = if uid == abi::user::KEEP { st.uid } else { uid };
+    let gid = if gid == abi::user::KEEP { st.gid } else { gid };
+    let _g = FS_LOCK.lock();
+    i.set_attr(None, Some((uid, gid)))
 }

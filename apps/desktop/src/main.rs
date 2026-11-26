@@ -51,8 +51,9 @@ fn lh() -> i32 {
 const SEARCH: Rect = Rect::new(24, 24, LW - 48, 44);
 const FOOTER_H: i32 = 72;
 
-/// Programs that are not shown in the launcher.
-const HIDDEN: [&str; 3] = ["desktop", "selftest", "shot"];
+/// Programs that are not shown in the launcher (system helpers and
+/// command-line tools).
+const HIDDEN: [&str; 9] = ["desktop", "selftest", "shot", "sudo", "chmod", "chown", "id", "whoami", "passwd"];
 
 fn scan_apps() -> Vec<AppEntry> {
     let lang = ui::lang();

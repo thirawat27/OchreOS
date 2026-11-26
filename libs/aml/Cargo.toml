@@ -1,0 +1,8 @@
+[package]
+name = "aml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ACPI Machine Language: namespace loading and a bounded method interpreter"
+
+[dependencies]

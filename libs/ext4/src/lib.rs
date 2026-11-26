@@ -197,6 +197,17 @@ impl Node {
     }
 }
 
+/// Owner, group and permission bits (`0o7777` at most) for a new inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner {
+    /// Owner id.
+    pub uid: u32,
+    /// Group id.
+    pub gid: u32,
+    /// Permission bits (`0o7777` at most).
+    pub perm: u16,
+}
+
 /// Kind of an inode (from the mode bits).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -223,6 +234,10 @@ pub struct Meta {
     pub is_dir: bool,
     /// Permission and type bits (`st_mode`).
     pub mode: u16,
+    /// Owner id.
+    pub uid: u32,
+    /// Group id.
+    pub gid: u32,
     /// Hard link count.
     pub links: u32,
     /// Last modification time, unix seconds.

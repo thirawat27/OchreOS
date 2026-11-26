@@ -63,7 +63,26 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     c.env("RUSTFLAGS", flags);
     run_cmd(&mut c);
     let out = target_dir().join(target).join(profile(release));
-    names.into_iter().map(|n| (n.clone(), out.join(&n))).collect()
+    names.into_iter().flat_map(|n| bin_names(&r.join("apps").join(&n), &n)).map(|b| (b.clone(), out.join(&b))).collect()
+}
+
+/// Programs a crate in `apps/` builds: its `[[bin]]` targets, or one named
+/// after the crate. (One crate can hold several small command-line tools.)
+fn bin_names(dir: &Path, krate: &str) -> Vec<String> {
+    let toml = fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+    let mut bins = Vec::new();
+    let mut in_bin = false;
+    for line in toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_bin = line == "[[bin]]";
+        } else if in_bin && let Some(v) = line.strip_prefix("name").map(str::trim).and_then(|v| v.strip_prefix('=')).map(|v| v.trim().trim_matches('"')) {
+            bins.push(v.to_string());
+        }
+    }
+    if bins.is_empty() {
+        bins.push(krate.to_string());
+    }
+    bins
 }
 
 fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {
@@ -739,4 +758,25 @@ fn main() -> i32 {{
     println!("  * `cargo gom build --arch <arch>` builds it and packs it into /sys/apps (it shows up in the Start menu).");
     println!("  * To install it on a running system instead, copy target/<arch-target>/release/{name}");
     println!("    (x86_64-unknown-linux-musl or aarch64-unknown-none) into /home/apps on the data disk or a USB stick.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bin_names_lists_bin_targets_or_the_crate() {
+        let d = std::env::temp_dir().join(format!("gom-bins-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let toml =
+            "[package]\nname = \"tools\"\n\n[[bin]]\nname = \"sudo\"\npath = \"src/sudo.rs\"\n\n[[bin]]\nname=\"id\"\n\n[dependencies]\nname = \"not-a-bin\"\n";
+        fs::write(d.join("Cargo.toml"), toml).unwrap();
+        assert_eq!(bin_names(&d, "tools"), ["sudo", "id"]);
+        fs::write(d.join("Cargo.toml"), "[package]\nname = \"calc\"\n").unwrap();
+        assert_eq!(bin_names(&d, "calc"), ["calc"]);
+        // No Cargo.toml at all: the crate name.
+        fs::remove_file(d.join("Cargo.toml")).unwrap();
+        assert_eq!(bin_names(&d, "x"), ["x"]);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

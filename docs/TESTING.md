@@ -77,6 +77,8 @@ the whole suite.
 | `poll-net` | core | `POLL` on a TCP socket: writable after connecting, readable when the reply arrives, `IN`+`HUP` when the server closes |
 | `signals` | core | Ctrl+C sends SIGINT to the Terminal's foreground program; `kill` with a missing pid, pid 0, a stop signal or an unknown signal gives an error |
 | `display-mode` | core | the resolution changes on QEMU's standard VGA; 1366×768, 9000×9000, 0×0, −5×−5 and text are refused |
+| `power-button` | core | QEMU's power button (`system_powerdown`) shuts the system down cleanly: the ACPI fixed event on x86, the Generic Event Device on ARM |
+| `users` | core | `sudo` refused without a password; `passwd` sets one; a wrong password refused, the right one runs `id` as root; `passwd` removes it; passwords never shown |
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
@@ -123,7 +125,15 @@ character), Ctrl+U, nothing readable before Enter, an end of file between two li
 between them, raw mode (keys unechoed, Ctrl+C as a byte), CR LF output, Ctrl+C and a resize
 reaching a child as `SIGINT`/`SIGWINCH`, closing the master ending the child with `SIGHUP`;
 and the negative cases: an over-long line is cut at 4096 bytes, a flood of keys never blocks
-the typist, `ENOTTY` on a pipe, bad sizes, modes, commands and pids.
+the typist, `ENOTTY` on a pipe, bad sizes, modes, commands and pids;
+users and permissions (`apps/selftest/src/perms.rs`, run as root, with children that switch
+to an ordinary user): account names, root's `chmod`/`chown`, and what another user is refused:
+reading a private file, writing a public one, creating, removing, renaming or linking in a
+directory not theirs, searching or listing a private folder, changing others' files, running
+a file without execute permission (root too), removing or renaming root's file in sticky
+`/tmp`; signals and kills to root's processes; `ELEVATE` with a wrong password (after a
+wait) and over-long input, `PASSWD` refusals, the account file unreadable; `/home` owners.
+It never sets a password: the `users` boot case does that on the test disk.
 
 And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -214,6 +224,15 @@ Tips:
 - `libs/image`: round trips, every truncation of valid files, and mutated inputs must
   not panic.
 - `libs/abi`: structure sizes (no hidden padding), saturating rectangle arithmetic.
+- `libs/aml`: AML encoded by hand from the specification's grammar: sleep packages,
+  methods with loops and arithmetic, name resolution (scopes, `^`, `\`), I/O and index
+  fields, `Notify` from `_EVT`, devices by `_HID`, buffers and buffer fields, `_OSI`; and
+  hostile tables: endless loops and recursion, 2000-deep nesting, huge buffers and
+  packages, fields outside their region, every truncation and single-byte change of a
+  table, 3000 random tables, looping aliases. None may panic.
+- `libs/sha256`: FIPS 180-4 vectors, HMAC (RFC 4231) and PBKDF2 (RFC 7914) vectors.
+- `libs/ext4` also checks owners and modes against `debugfs` (ids above 65535, sticky
+  bits, `chmod`/`chown` refusals).
 - `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
 

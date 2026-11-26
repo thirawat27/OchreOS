@@ -745,6 +745,10 @@ impl<T> Mutex<T> {
         }
         MutexGuard { m: self }
     }
+    /// The lock if it is free now, without waiting.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        if self.locked.swap(true, Ordering::Acquire) { None } else { Some(MutexGuard { m: self }) }
+    }
 }
 
 /// Set once the first "sleeping lock with interrupts off" was logged.

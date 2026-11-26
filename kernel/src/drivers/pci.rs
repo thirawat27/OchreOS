@@ -225,6 +225,38 @@ fn cfg_addr(e: &Ecam, bus: u8, dev: u8, func: u8) -> usize {
     kvm::map_mmio(e.phys + off, 4096)
 }
 
+/// Configuration space of `bus:dev.func` at `off` (`width` bytes), for the
+/// ACPI interpreter. All ones when no host bridge covers the bus.
+pub fn cfg_read(bus: u8, dev: u8, func: u8, off: u16, width: u8) -> u64 {
+    let Some(e) = ECAMS.lock().iter().find(|e| (e.bus_start..=e.bus_end).contains(&bus)).copied() else { return u64::MAX };
+    if dev > 31 || func > 7 || off as usize + width as usize > 4096 {
+        return u64::MAX;
+    }
+    let p = cfg_addr(&e, bus, dev, func) + off as usize;
+    unsafe {
+        match width {
+            1 => (p as *const u8).read_volatile() as u64,
+            2 => (p as *const u16).read_volatile() as u64,
+            _ => (p as *const u32).read_volatile() as u64,
+        }
+    }
+}
+
+pub fn cfg_write(bus: u8, dev: u8, func: u8, off: u16, width: u8, v: u64) {
+    let Some(e) = ECAMS.lock().iter().find(|e| (e.bus_start..=e.bus_end).contains(&bus)).copied() else { return };
+    if dev > 31 || func > 7 || off as usize + width as usize > 4096 {
+        return;
+    }
+    let p = cfg_addr(&e, bus, dev, func) + off as usize;
+    unsafe {
+        match width {
+            1 => (p as *mut u8).write_volatile(v as u8),
+            2 => (p as *mut u16).write_volatile(v as u16),
+            _ => (p as *mut u32).write_volatile(v as u32),
+        }
+    }
+}
+
 fn scan() {
     let ecams: Vec<Ecam> = ECAMS.lock().clone();
     let mut found = Vec::new();

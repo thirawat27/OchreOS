@@ -168,6 +168,54 @@ pub mod sys {
     /// Pseudo-terminal control on either end: `(fd, pty::cmd, arg)`. `ENOTTY`
     /// on anything else, which is also how a program learns it is not on a terminal.
     pub const PTY_CTL: usize = 117;
+    /// `()` -> the caller's user id.
+    pub const GETUID: usize = 118;
+    /// `()` -> the caller's group id.
+    pub const GETGID: usize = 119;
+    /// `(uid)`: only root may change it (to anything); others only to itself.
+    /// Children spawned afterwards inherit it.
+    pub const SETUID: usize = 120;
+    /// `(gid)`: as `SETUID`.
+    pub const SETGID: usize = 121;
+    /// `(path, path_len, mode)`: permission bits (`0o7777` at most); owner or root.
+    pub const CHMOD: usize = 122;
+    /// `(path, path_len, uid, gid)`: root only; [`user::KEEP`](crate::user::KEEP)
+    /// leaves one unchanged.
+    pub const CHOWN: usize = 123;
+    /// `(password, len)`: become root, for programs like `sudo`. The password
+    /// is the caller's own, and its account must be an administrator.
+    /// `EACCES` when wrong or when no password is set; every failure waits a
+    /// moment so passwords cannot be tried quickly.
+    pub const ELEVATE: usize = 124;
+    /// `(old, old_len, new, new_len)`: change the caller's own password
+    /// (`old` empty when none is set yet; `new` empty removes it).
+    pub const PASSWD: usize = 125;
+    /// `(uid, *mut u8, len)` -> length of the account name of `uid`
+    /// (`ENOENT` for an unknown id).
+    pub const USER_NAME: usize = 126;
+    /// `(*mut PowerInfo)`: power button, batteries, AC adapter and lid as
+    /// ACPI reports them.
+    pub const POWER_INFO: usize = 130;
+}
+
+/// Users and permissions.
+pub mod user {
+    /// The administrator account.
+    pub const ROOT: u32 = 0;
+    /// The account the desktop runs as (`user`, an administrator).
+    pub const DEFAULT_UID: u32 = 1000;
+    pub const DEFAULT_GID: u32 = 1000;
+    /// `CHOWN`: leave this id unchanged.
+    pub const KEEP: u32 = u32::MAX;
+    /// Longest password accepted.
+    pub const MAX_PASSWORD: usize = 256;
+    /// Permission bits: read, write, execute (search for directories) for
+    /// the owner, the group and others, then set-id and sticky bits.
+    pub const S_IRUSR: u16 = 0o400;
+    pub const S_IWUSR: u16 = 0o200;
+    pub const S_IXUSR: u16 = 0o100;
+    /// In a directory: only a file's owner (or root) may remove or rename it.
+    pub const S_ISVTX: u16 = 0o1000;
 }
 
 /// Pseudo-terminals (`PTY_OPEN`, `PTY_CTL`).
@@ -868,11 +916,37 @@ pub struct Stat {
     pub size: u64,
     /// Unix time in seconds
     pub mtime: u64,
+    /// Owner and group.
+    pub uid: u32,
+    pub gid: u32,
+    /// Permission bits (`0o7777` at most; see [`user`](crate::user)).
+    pub mode: u16,
     pub is_dir: u8,
     pub read_only: u8,
     /// A symbolic link (only seen by calls that do not follow links).
     pub is_link: u8,
-    pub _pad: [u8; 5],
+    pub _pad: [u8; 3],
+}
+
+/// What ACPI reports about power (`POWER_INFO`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerInfo {
+    /// Named objects in the ACPI namespace (0: no ACPI, e.g. a device-tree boot).
+    pub objects: u32,
+    /// 1 if presses of a power button are handled (they shut down cleanly).
+    pub power_button: u8,
+    /// Batteries present.
+    pub batteries: u8,
+    /// Charge of the first battery in percent (255: unknown or no battery).
+    pub percent: u8,
+    /// 1 charging, 2 discharging, 0 neither or unknown.
+    pub battery_state: u8,
+    /// AC adapter: 0 none found, 1 plugged in, 2 unplugged.
+    pub ac: u8,
+    /// Lid: 0 none, 1 open, 2 closed.
+    pub lid: u8,
+    pub _pad: [u8; 2],
 }
 
 #[repr(C)]
@@ -1045,7 +1119,8 @@ mod tests {
         assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);
         assert_eq!(core::mem::size_of::<SysInfo>(), 4 * 8 + 4 * 4 + 32);
         assert_eq!(core::mem::size_of::<CpuStat>(), 8 + 8 + 4 + 4);
-        assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 1 + 1 + 6);
+        assert_eq!(core::mem::size_of::<PowerInfo>(), 4 + 6 + 2);
+        assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
         assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64);
         assert_eq!(core::mem::size_of::<NetInfo>(), 4 + 4 + 4 + 4 + 4 + 4 + 6 + 2 + 8 + 8 + 16);

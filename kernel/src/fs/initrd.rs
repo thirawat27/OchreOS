@@ -40,8 +40,16 @@ mod spin_free {
 impl Inode for InitrdInode {
     fn stat(&self) -> Stat {
         match self.node.get() {
-            Node::File { data, mtime } => Stat { size: data.len() as u64, mtime: *mtime, is_dir: 0, read_only: 1, ..Default::default() },
-            Node::Dir { .. } => Stat { is_dir: 1, read_only: 1, ..Default::default() },
+            // The system image belongs to root; programs (ELF files) are executable.
+            Node::File { data, mtime } => Stat {
+                size: data.len() as u64,
+                mtime: *mtime,
+                is_dir: 0,
+                read_only: 1,
+                mode: if data.starts_with(b"\x7fELF") { 0o755 } else { 0o644 },
+                ..Default::default()
+            },
+            Node::Dir { .. } => Stat { is_dir: 1, read_only: 1, mode: 0o755, ..Default::default() },
         }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> FsResult<usize> {

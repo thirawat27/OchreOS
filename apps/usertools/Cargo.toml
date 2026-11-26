@@ -1,0 +1,46 @@
+[package]
+name = "usertools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line tools for users and permissions: sudo, chmod, chown, id, whoami, passwd"
+
+[[bin]]
+name = "sudo"
+path = "src/sudo.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "chmod"
+path = "src/chmod.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "chown"
+path = "src/chown.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "id"
+path = "src/id.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "whoami"
+path = "src/whoami.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "passwd"
+path = "src/passwd.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }

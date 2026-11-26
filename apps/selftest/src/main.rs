@@ -8,6 +8,7 @@ extern crate alloc;
 mod edge;
 mod files;
 mod locals;
+mod perms;
 mod polls;
 mod ptys;
 mod shm;
@@ -79,6 +80,9 @@ fn main() -> i32 {
         Some(n) if n.starts_with("poll-") => return polls::child(n),
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
         Some(n) if n.starts_with("pty-") => return ptys::child(n),
+        Some("perm-user") => return perms::user_child(),
+        Some("perm-signal") => return perms::signal_child(args.get(1).and_then(|p| p.parse().ok())),
+        Some("perm-elevate") => return perms::elevate_child(args.get(1).map(|s| s.as_str())),
         Some("expect") => return expect_file(args.get(1).map(|s| s.as_str()).unwrap_or(""), &args[2.min(args.len())..].join(" ")),
         _ => return orchestrate(),
     }
@@ -464,6 +468,10 @@ fn orchestrate() -> i32 {
     for (name, ok) in ptys::checks() {
         check(name, ok);
     }
+    for (name, ok) in perms::checks() {
+        check(name, ok);
+    }
+    check("ACPI power info consistent", power_info_consistent());
     if rt::audio::info().present != 0 {
         check("audio stream plays", audio_tone());
     }
@@ -474,4 +482,20 @@ fn orchestrate() -> i32 {
         println!("selftest: FAIL ({} checks)", fails);
         1
     }
+}
+
+/// `POWER_INFO` is consistent: no ACPI means nothing found; a battery count
+/// of zero means no charge; every field in its range.
+fn power_info_consistent() -> bool {
+    let p = rt::power_info();
+    let ranges = p.percent <= 100 || p.percent == 255;
+    let ranges = ranges && p.battery_state <= 2 && p.ac <= 2 && p.lid <= 2 && p.power_button <= 1 && p._pad == [0, 0];
+    let no_acpi = p.objects != 0 || (p.power_button == 0 && p.batteries == 0 && p.ac == 0 && p.lid == 0);
+    let no_battery = p.batteries != 0 || (p.percent == 255 && p.battery_state == 0);
+    // QEMU has no battery or lid.
+    let qemu = p.batteries == 0 && p.lid == 0;
+    if !(ranges && no_acpi && no_battery && qemu) {
+        println!("selftest: power info {:?}", p);
+    }
+    ranges && no_acpi && no_battery && qemu
 }

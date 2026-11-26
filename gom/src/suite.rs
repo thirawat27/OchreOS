@@ -14,7 +14,7 @@
 //! about: Notepad saves a file that is still there after a reboot
 //! arch: all                       (all | x86_64 | aarch64)
 //! fixture: fresh-home, http       (see fixtures::setup)
-//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme net=virtio gpu=std smp=1 boot=recovery)
+//! machine: usb-hid, wav           (usb-hid usb-hub wav gic2 acpi-off disk=nvme|ide audio=ac97 net=virtio gpu=std smp=1 boot=recovery)
 //! markers: selftest: PASS | net: IPv6 link-local
 //! after: edge: PASS               (must appear after the script)
 //! forbidden: killed               (must never appear)
@@ -233,7 +233,7 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 10] = ["abi", "gfx", "text", "image", "fat", "ext4", "sha256", "tls", "hostcmd", "gom"];
+const HOST_CRATES: [&str; 11] = ["abi", "gfx", "text", "image", "fat", "ext4", "sha256", "aml", "tls", "hostcmd", "gom"];
 
 fn host_tests() -> CaseResult {
     let t0 = Instant::now();

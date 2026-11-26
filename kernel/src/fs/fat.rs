@@ -97,7 +97,23 @@ impl Inode for FatInode {
     fn stat(&self) -> Stat {
         let m = self.vol.fs.lock().meta(self.node());
         match m {
-            Ok(m) => Stat { size: m.size, mtime: m.mtime, is_dir: m.is_dir as u8, read_only: m.read_only as u8, ..Default::default() },
+            // FAT has no owners: everything belongs to the desktop's account, as
+            // Unix systems mount such disks for the user who plugged them in.
+            Ok(m) => Stat {
+                size: m.size,
+                mtime: m.mtime,
+                is_dir: m.is_dir as u8,
+                read_only: m.read_only as u8,
+                uid: abi::user::DEFAULT_UID,
+                gid: abi::user::DEFAULT_GID,
+                mode: match (m.is_dir, m.read_only) {
+                    (true, false) => 0o755,
+                    (true, true) => 0o555,
+                    (false, false) => 0o644,
+                    (false, true) => 0o444,
+                },
+                ..Default::default()
+            },
             Err(_) => Stat::default(),
         }
     }
@@ -120,7 +136,7 @@ impl Inode for FatInode {
         let v = self.vol.fs.lock().readdir(self.node()).map_err(map_err)?;
         Ok(v.iter().map(|e| dirent(&e.name, e.meta.size, e.meta.is_dir, e.meta.mtime)).collect())
     }
-    fn create(&self, name: &str, dir: bool) -> FsResult<Arc<dyn Inode>> {
+    fn create(&self, name: &str, dir: bool, _owner: Option<super::Owner>) -> FsResult<Arc<dyn Inode>> {
         let node = self.node();
         let n = self.vol.modify(|fs| fs.create(node, name, dir))?;
         Ok(self.child(n))

@@ -103,6 +103,9 @@ impl Inode for Ext4Inode {
                 is_dir: m.is_dir as u8,
                 read_only: m.read_only as u8,
                 is_link: (m.kind == ext4::FileKind::Symlink) as u8,
+                uid: m.uid,
+                gid: m.gid,
+                mode: m.mode & 0o7777,
                 ..Default::default()
             },
             Err(_) => Stat::default(),
@@ -140,17 +143,25 @@ impl Inode for Ext4Inode {
             .map_err(map_err)?;
         Ok(v.iter().map(|e| dirent(&e.name, if e.meta.is_dir { 0 } else { e.meta.size }, e.meta.is_dir, e.meta.mtime.max(0) as u64)).collect())
     }
-    fn create(&self, name: &str, dir: bool) -> FsResult<Arc<dyn Inode>> {
+    fn create(&self, name: &str, dir: bool, owner: Option<super::Owner>) -> FsResult<Arc<dyn Inode>> {
         self.dirty();
-        let n = self.vol.op(|fs| fs.create(self.node, name, dir)).map_err(map_err)?;
+        let o = owner.map(|o| ext4::Owner { uid: o.uid, gid: o.gid, perm: o.perm });
+        let n = self.vol.op(|fs| fs.create_as(self.node, name, dir, o)).map_err(map_err)?;
         Ok(self.child(n))
+    }
+    fn set_attr(&self, perm: Option<u16>, owner: Option<(u32, u32)>) -> FsResult<()> {
+        if perm.is_some_and(|p| p & !0o7777 != 0) {
+            return Err(-err::EINVAL);
+        }
+        self.dirty();
+        self.vol.op(|fs| fs.set_attr(self.node, perm, owner)).map_err(map_err)
     }
     fn readlink(&self) -> FsResult<String> {
         self.vol.op(|fs| fs.read_link(self.node)).map_err(map_err)
     }
-    fn symlink(&self, name: &str, target: &str) -> FsResult<Arc<dyn Inode>> {
+    fn symlink(&self, name: &str, target: &str, owner: Option<(u32, u32)>) -> FsResult<Arc<dyn Inode>> {
         self.dirty();
-        let n = self.vol.op(|fs| fs.symlink(self.node, name, target)).map_err(map_err)?;
+        let n = self.vol.op(|fs| fs.symlink_as(self.node, name, target, owner)).map_err(map_err)?;
         Ok(self.child(n))
     }
     fn unlink(&self, name: &str) -> FsResult<()> {
@@ -396,6 +407,10 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
             v.retain(|x| x.0 != t);
             v.push((String::from(t), vol.clone()));
         }
+        if t == "/home" {
+            // Before anything can use it.
+            prepare_home(&vol);
+        }
         super::mount(t, Arc::new(Ext4Mount(vol)), &src);
         if t == "/home" {
             for dir in ["/home/Documents", "/home/Pictures", "/home/Music", "/home/apps"] {
@@ -408,4 +423,45 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
         }
     }
     true
+}
+
+/// Set up the owners of a `/home` made before Ochre had users: the folder
+/// itself becomes root's, writable by everyone and sticky (like `/tmp`, so
+/// the private `/home/.ochre` cannot be moved away by others), and what in it
+/// root owned (files Ochre wrote) goes to the desktop's account. Runs once:
+/// afterwards the folder is already root's and sticky.
+fn prepare_home(vol: &Ext4Volume) {
+    let r = vol.op(|fs| {
+        let root = fs.root();
+        let m = fs.meta(root)?;
+        if (m.uid == 0 && m.mode & 0o7777 == 0o1777) || fs.read_only() {
+            return Ok(None);
+        }
+        let mut changed = 0;
+        let mut stack = alloc::vec![root];
+        while let Some(d) = stack.pop() {
+            for e in fs.readdir(d)? {
+                if d.is_root() && (e.name == "lost+found" || e.name == ".ochre") {
+                    continue;
+                }
+                if e.meta.kind == ext4::FileKind::Dir {
+                    stack.push(e.node);
+                }
+                if e.meta.uid == 0 {
+                    fs.set_attr(e.node, None, Some((abi::user::DEFAULT_UID, abi::user::DEFAULT_GID)))?;
+                    changed += 1;
+                }
+            }
+        }
+        fs.set_attr(root, Some(0o1777), Some((0, 0)))?;
+        Ok(Some(changed))
+    });
+    match r {
+        Ok(Some(n)) => {
+            vol.dirty.store(true, Ordering::Release);
+            klog!("ext4: /home: set up for users ({} entries given to uid {})", n, abi::user::DEFAULT_UID);
+        }
+        Ok(None) => {}
+        Err(e) => klog!("ext4: /home: cannot set up owners: {:?}", e),
+    }
 }

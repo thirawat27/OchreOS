@@ -53,14 +53,24 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::LOCAL_PEER => crate::local::sys_peer(a[0]),
         sys::PTY_OPEN => crate::pty::sys_open(a[0], a[1]),
         sys::PTY_CTL => crate::pty::sys_ctl(a[0], a[1], a[2]),
-        sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow(&p)).and_then(|i| {
+        sys::GETUID => Ok(cred().uid as isize),
+        sys::GETGID => Ok(cred().gid as isize),
+        sys::SETUID => crate::users::sys_setid(a[0], false),
+        sys::SETGID => crate::users::sys_setid(a[0], true),
+        sys::CHMOD => path_arg(a[0], a[1]).and_then(|p| fs::chmod_as(cred(), &p, a[2])).map(|_| 0),
+        sys::CHOWN => path_arg(a[0], a[1]).and_then(|p| fs::chown_as(cred(), &p, a[2] as u32, a[3] as u32)).map(|_| 0),
+        sys::ELEVATE => crate::users::sys_elevate(a[0], a[1]),
+        sys::PASSWD => crate::users::sys_passwd(a[0], a[1], a[2], a[3]),
+        sys::USER_NAME => crate::users::sys_user_name(a[0], a[1], a[2]),
+        sys::POWER_INFO => user::write_val(a[0], &crate::acpi_ns::power_info()).map(|_| 0).map_err(|f| f.into()),
+        sys::LSTAT => path_arg(a[0], a[1]).and_then(|p| fs::lookup_nofollow_as(cred(), &p)).and_then(|i| {
             user::write_val(a[2], &i.stat())?;
             Ok(0)
         }),
-        sys::KILL => proc::kill(a[0] as u32).map(|_| 0),
+        sys::KILL => proc::may_signal(a[0] as u32).and_then(|_| proc::kill(a[0] as u32)).map(|_| 0),
         sys::SIG_ACTION => crate::signal::action(a[0] as u32, a[1], a[2]).map(|h| h as isize),
         sys::SIG_MASK => crate::signal::mask(a[0], a[1] as u64).map(|m| m as isize),
-        sys::SIG_SEND => crate::signal::send(a[0] as u32, a[1] as u32).map(|_| 0),
+        sys::SIG_SEND => proc::may_signal(a[0] as u32).and_then(|_| crate::signal::send(a[0] as u32, a[1] as u32)).map(|_| 0),
         sys::SIG_RETURN => match crate::signal::sigreturn(f) {
             Ok(v) => Ok(v as isize),
             Err(code) => proc::exit_current(code),
@@ -103,8 +113,8 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::CLOSE => sys_close(a[0]),
         sys::SEEK => sys_seek(a[0], a[1] as i64, a[2]),
         sys::READDIR => sys_readdir(a[0], a[1], a[2]),
-        sys::MKDIR => path_arg(a[0], a[1]).and_then(|p| fs::mkdir(&p).map(|_| 0)),
-        sys::UNLINK => path_arg(a[0], a[1]).and_then(|p| fs::unlink(&p).map(|_| 0)),
+        sys::MKDIR => path_arg(a[0], a[1]).and_then(|p| fs::mkdir_as(cred(), &p).map(|_| 0)),
+        sys::UNLINK => path_arg(a[0], a[1]).and_then(|p| fs::unlink_as(cred(), &p).map(|_| 0)),
         sys::RENAME => sys_rename(a[0], a[1], a[2], a[3]),
         sys::STAT => sys_stat(a[0], a[1], a[2]),
         sys::FSYNC => sys_fsync(a[0]),
@@ -161,6 +171,11 @@ fn cur() -> alloc::sync::Arc<proc::Process> {
     proc::current_process().expect("syscall without process")
 }
 
+/// The caller's credentials.
+fn cred() -> crate::users::Cred {
+    cur().cred()
+}
+
 /// Read a path argument and make it absolute relative to the cwd.
 pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
     if len > 1024 {
@@ -190,6 +205,12 @@ fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(Str
         let name = p.rsplit('/').next().unwrap_or("");
         ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{}{}", d, name)).find(|c| fs::stat(c).is_ok_and(|s| s.is_dir == 0)).ok_or(-err::ENOENT)?
     };
+    // The program must be reachable and executable for the caller.
+    let c = cred();
+    let st = fs::lookup_as(c, &resolved)?.stat();
+    if st.is_dir != 0 || !crate::users::may(c, &st, crate::users::X) {
+        return Err(-err::EACCES);
+    }
     Ok((resolved, argv))
 }
 
@@ -316,7 +337,7 @@ fn sys_munmap(addr: usize, len: usize) -> SysResult {
 
 fn sys_open(path: usize, len: usize, flags: usize) -> SysResult {
     let p = path_arg(path, len)?;
-    let f = fs::open(&p, flags)?;
+    let f = fs::open_as(cred(), &p, flags)?;
     cur().alloc_fd(FdObj::File(f)).map(|fd| fd as isize)
 }
 
@@ -399,12 +420,12 @@ fn sys_readdir(fd: usize, buf: usize, max: usize) -> SysResult {
 fn sys_rename(a: usize, al: usize, b: usize, bl: usize) -> SysResult {
     let pa = path_arg(a, al)?;
     let pb = path_arg(b, bl)?;
-    fs::rename(&pa, &pb).map(|_| 0)
+    fs::rename_as(cred(), &pa, &pb).map(|_| 0)
 }
 
 fn sys_stat(path: usize, len: usize, out: usize) -> SysResult {
     let p = path_arg(path, len)?;
-    let st = fs::stat(&p)?;
+    let st = fs::lookup_as(cred(), &p)?.stat();
     user::write_val(out, &st)?;
     Ok(0)
 }
@@ -450,8 +471,13 @@ fn sys_fstat(fd: usize, out: usize) -> SysResult {
 
 fn sys_chdir(path: usize, len: usize) -> SysResult {
     let p = path_arg(path, len)?;
-    if fs::stat(&p)?.is_dir == 0 {
+    let c = cred();
+    let st = fs::lookup_as(c, &p)?.stat();
+    if st.is_dir == 0 {
         return Err(-err::ENOTDIR);
+    }
+    if !crate::users::may(c, &st, crate::users::X) {
+        return Err(-err::EACCES);
     }
     *cur().cwd.lock() = p;
     Ok(0)
@@ -473,12 +499,12 @@ fn sys_symlink(target: usize, tlen: usize, link: usize, llen: usize) -> SysResul
     }
     let t = user::read_str(target, tlen)?;
     let l = path_arg(link, llen)?;
-    fs::symlink(&t, &l).map(|_| 0)
+    fs::symlink_as(cred(), &t, &l).map(|_| 0)
 }
 
 fn sys_readlink(path: usize, plen: usize, buf: usize, len: usize) -> SysResult {
     let p = path_arg(path, plen)?;
-    let t = fs::readlink(&p)?;
+    let t = fs::lookup_nofollow_as(cred(), &p)?.readlink()?;
     if len < t.len() {
         return Err(-err::ERANGE);
     }

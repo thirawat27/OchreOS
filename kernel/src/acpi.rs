@@ -1,5 +1,6 @@
-//! ACPI static table parsing (no AML interpreter; `_S5` is found by a
-//! byte-pattern scan of the DSDT, which works on QEMU and most firmware).
+//! ACPI static table parsing. The AML in the DSDT and SSDTs is interpreted
+//! by `crate::aml`; `_S5` is also found here by a byte-pattern scan of the
+//! DSDT, the fallback when the interpreter cannot load the namespace.
 
 use alloc::vec::Vec;
 
@@ -45,6 +46,16 @@ pub struct Info {
     // FADT
     pub pm1a_cnt: u32,
     pub pm1b_cnt: u32,
+    /// Fixed-feature event registers (status, then enable) and their length.
+    pub pm1a_evt: u32,
+    pub pm1_evt_len: u8,
+    /// SCI interrupt (ISA IRQ on PCs), SMI command port and the value that
+    /// switches the chipset into ACPI mode.
+    pub sci_int: u16,
+    pub smi_cmd: u32,
+    pub acpi_enable: u8,
+    /// FADT flags (bit 4: power button is a device, bit 20: hardware-reduced).
+    pub fadt_flags: u32,
     pub reset_reg: Option<GenericAddress>,
     pub reset_value: u8,
     pub dsdt: u64,
@@ -70,6 +81,11 @@ static INFO: Once<Info> = Once::new();
 
 pub fn info() -> Option<&'static Info> {
     INFO.get()
+}
+
+/// The bytes of the table at physical address `pa` (header included).
+pub fn table(pa: usize) -> &'static [u8] {
+    map_table(pa)
 }
 
 fn map_table(pa: usize) -> &'static [u8] {
@@ -199,6 +215,20 @@ fn parse_fadt(info: &mut Info, t: &[u8]) {
     }
     info.pm1a_cnt = rd32(t, 64);
     info.pm1b_cnt = rd32(t, 68);
+    info.sci_int = rd16(t, 46);
+    info.smi_cmd = rd32(t, 48);
+    info.acpi_enable = t[52];
+    info.pm1a_evt = rd32(t, 56);
+    if len > 88 {
+        info.pm1_evt_len = t[88];
+    }
+    if len >= 116 {
+        info.fadt_flags = rd32(t, 112);
+    }
+    // Prefer the X_PM1a_EVT_BLK GAS if the legacy field is empty.
+    if info.pm1a_evt == 0 && len >= 160 {
+        info.pm1a_evt = rd64(t, 148 + 4) as u32;
+    }
     if len > 108 {
         info.century = t[108];
     }

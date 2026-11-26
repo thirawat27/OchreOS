@@ -123,6 +123,75 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
     s.finish()
 }
 
+/// HMAC-SHA-256 (RFC 2104) with the key already absorbed, so each message
+/// costs two compressions plus the message.
+#[derive(Clone)]
+pub struct Hmac {
+    inner: Sha256,
+    outer: Sha256,
+}
+
+impl Hmac {
+    /// Prepare for `key` (a key longer than a block is hashed first).
+    pub fn new(key: &[u8]) -> Hmac {
+        let mut k = [0u8; 64];
+        if key.len() > 64 {
+            k[..32].copy_from_slice(&digest(key));
+        } else {
+            k[..key.len()].copy_from_slice(key);
+        }
+        let (mut ipad, mut opad) = ([0x36u8; 64], [0x5cu8; 64]);
+        for i in 0..64 {
+            ipad[i] ^= k[i];
+            opad[i] ^= k[i];
+        }
+        let (mut inner, mut outer) = (Sha256::new(), Sha256::new());
+        inner.update(&ipad);
+        outer.update(&opad);
+        Hmac { inner, outer }
+    }
+
+    /// The MAC of `msg` (the key state is reused, not consumed).
+    pub fn mac(&self, msg: &[u8]) -> [u8; 32] {
+        let mut i = self.inner.clone();
+        i.update(msg);
+        let mut o = self.outer.clone();
+        o.update(&i.finish());
+        o.finish()
+    }
+}
+
+/// PBKDF2 with HMAC-SHA-256 (RFC 8018 section 5.2): fill `out` from
+/// `password` and `salt` with `rounds` iterations (at least 1).
+pub fn pbkdf2(password: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) {
+    let h = Hmac::new(password);
+    for (block, chunk) in out.chunks_mut(32).enumerate() {
+        // U1 = HMAC(P, S || INT(i)); written out to reuse the prepared state.
+        let mut i = h.inner.clone();
+        i.update(salt);
+        i.update(&(block as u32 + 1).to_be_bytes());
+        let mut o = h.outer.clone();
+        o.update(&i.finish());
+        let mut u = o.finish();
+        let mut t = u;
+        for _ in 1..rounds.max(1) {
+            u = h.mac(&u);
+            for (a, b) in t.iter_mut().zip(u.iter()) {
+                *a ^= b;
+            }
+        }
+        chunk.copy_from_slice(&t[..chunk.len()]);
+    }
+}
+
+/// Compare two byte strings in time independent of where they differ.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 /// Lower-case hex of a digest (64 characters), without allocating.
 pub fn hex(d: &[u8; 32]) -> HexDigest {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -177,6 +246,49 @@ mod tests {
         );
         let million = vec![b'a'; 1_000_000];
         assert_eq!(hex(&digest(&million)), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn hmac_rfc4231() {
+        // Test cases 1, 2 and 6 (a key longer than a block).
+        assert_eq!(Hmac::new(&[0x0b; 20]).mac(b"Hi There").to_vec(), unhex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+        assert_eq!(Hmac::new(b"Jefe").mac(b"what do ya want for nothing?").to_vec(), unhex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+        assert_eq!(
+            Hmac::new(&[0xaa; 131]).mac(b"Test Using Larger Than Block-Size Key - Hash Key First").to_vec(),
+            unhex("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+        );
+    }
+
+    #[test]
+    fn pbkdf2_rfc7914() {
+        // RFC 7914 section 11, PBKDF2-HMAC-SHA256 vectors.
+        let mut out = [0u8; 64];
+        pbkdf2(b"passwd", b"salt", 1, &mut out);
+        assert_eq!(
+            out.to_vec(),
+            unhex("55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783")
+        );
+        pbkdf2(b"Password", b"NaCl", 80000, &mut out);
+        assert_eq!(
+            out.to_vec(),
+            unhex("4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56a1d425a1225833549adb841b51c9b3176a272bdebba1d078478f62b397f33c8d")
+        );
+        // Output shorter than a block; zero rounds count as one.
+        let mut short = [0u8; 20];
+        pbkdf2(b"passwd", b"salt", 0, &mut short);
+        assert_eq!(short.to_vec(), unhex("55ac046e56e3089fec1691c22544b605f9418521"));
+    }
+
+    #[test]
+    fn constant_time_compare() {
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+        assert!(ct_eq(b"", b""));
     }
 
     #[test]

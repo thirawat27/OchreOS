@@ -8,6 +8,7 @@ extern crate alloc;
 mod log;
 
 mod acpi;
+mod acpi_ns;
 mod arch;
 mod audio;
 mod boot;
@@ -42,6 +43,7 @@ mod splash;
 mod sync;
 mod syscall;
 mod time;
+mod users;
 mod wm;
 
 use alloc::sync::Arc;
@@ -108,8 +110,10 @@ extern "C" fn kmain() -> ! {
 
 fn init_main() {
     klog!("init: scheduler running on {} CPUs", percpu::online_count());
+    acpi_ns::init();
     if fs::stat("/sys/apps/selftest").is_ok()
-        && let Ok(pid) = proc::spawn("/sys/apps/selftest", &[], 0)
+        // The boot self-test runs as root, so it can also check what a normal user is refused.
+        && let Ok(pid) = proc::spawn_ex("/sys/apps/selftest", &[], 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() })
     {
         let _ = proc::wait(pid, Some(60_000));
     }
@@ -120,7 +124,8 @@ fn init_main() {
     if recovery::active() {
         klog!("init: recovery mode, starting Repair & Recovery");
         let args = [alloc::string::String::from("--boot")];
-        while let Ok(pid) = proc::spawn("/sys/apps/recovery", &args, 0) {
+        // Repairing disks needs root; this only runs from the boot menu.
+        while let Ok(pid) = proc::spawn_ex("/sys/apps/recovery", &args, 0, proc::SpawnOpts { cred: Some(users::Cred::ROOT), ..Default::default() }) {
             let code = proc::wait(pid, None);
             klog!("init: recovery exited ({:?})", code);
             if code == Ok(0) {

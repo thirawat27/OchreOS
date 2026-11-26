@@ -4,6 +4,8 @@ use crate::hal::{Arch, Platform};
 
 pub fn shutdown() -> ! {
     klog!("power: shutting down");
+    // The firmware's "prepare to sleep" for soft off.
+    crate::acpi_ns::prepare_sleep(5);
     <Arch as Platform>::shutdown()
 }
 

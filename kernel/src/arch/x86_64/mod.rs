@@ -553,7 +553,7 @@ pub fn frame_fp(f: &TrapFrame) -> usize {
 pub fn shutdown() -> ! {
     hal::irq_disable();
     if let Some(i) = crate::acpi::info()
-        && let (Some((a, _)), true) = (i.s5, i.pm1a_cnt != 0)
+        && let (Some((a, _)), true) = (crate::acpi_ns::s5().or(i.s5), i.pm1a_cnt != 0)
     {
         unsafe {
             outw(i.pm1a_cnt as u16, ((a as u16) << 10) | (1 << 13));

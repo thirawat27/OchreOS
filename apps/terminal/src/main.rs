@@ -343,9 +343,9 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
     }
 }
 
-const COMMANDS: [&str; 36] = [
+const COMMANDS: [&str; 37] = [
     "help", "ps", "kill", "run", "ls", "cat", "mem", "uptime", "echo", "clear", "dmesg", "cd", "pwd", "mkdir", "rm", "mv", "cp", "touch", "write", "date",
-    "df", "ping", "http", "ip", "uname", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res", "ln", "readlink",
+    "df", "ping", "http", "ip", "uname", "power", "history", "shutdown", "reboot", "lang", "theme", "open", "exit", "tz", "res", "ln", "readlink",
 ];
 
 fn complete(t: &mut Term) {
@@ -396,19 +396,22 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             t.print("Commands:", 1);
             for (c, d) in [
                 ("help", "show this help"),
-                ("ls [dir]", "list files"),
+                ("ls [-l] [dir]", "list files (-l: permissions and owners)"),
                 ("cd <dir> / pwd", "change / show directory"),
                 ("cat <file>", "print a file"),
                 ("write <file> <text>", "write text to a file"),
                 ("mkdir, rm [-r], mv, cp, touch", "manage files"),
                 ("ln -s <target> <link>, readlink", "symbolic links"),
+                ("chmod <mode> <file>, chown <user> <file>", "permissions and owners"),
+                ("whoami, id, passwd", "your account; set your password"),
+                ("sudo <program> [args]", "run a program as root (asks your password)"),
                 ("ps", "list processes"),
                 ("kill [-SIG] <pid>", "send a signal (default TERM; -9 ends at once)"),
                 ("run <app> [args]", "start an app in the background (e.g. run notepad)"),
                 ("<program> [args]", "run a program here and show its output"),
                 ("  Ctrl+C / Ctrl+D", "stop the program / end its input"),
                 ("open <file>", "open a file with its app"),
-                ("mem, df, uptime, uname", "system information"),
+                ("mem, df, uptime, uname, power", "system information"),
                 ("dmesg", "kernel log"),
                 ("date, tz <+7>", "date and time zone"),
                 ("ip, ping|ping6 <host>, http get <http(s)://url>", "networking"),
@@ -442,12 +445,39 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             }
         }
         "ls" => {
-            let p = t.abs(args.get(1).copied().unwrap_or("."));
+            // `ls -l` adds permissions and owners.
+            let long = args.get(1) == Some(&"-l");
+            let p = t.abs(args.get(if long { 2 } else { 1 }).copied().unwrap_or("."));
             match rt::fs::read_dir(&p) {
                 Ok(mut v) => {
                     v.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name().cmp(b.name())));
+                    let mut names: Vec<(u32, String)> = Vec::new();
+                    let mut owner = |uid: u32| -> String {
+                        if let Some((_, n)) = names.iter().find(|(u, _)| *u == uid) {
+                            return n.clone();
+                        }
+                        let n = rt::user::name_of(uid).unwrap_or_else(|_| alloc::format!("{}", uid));
+                        names.push((uid, n.clone()));
+                        n
+                    };
                     for d in v {
                         let full = rt::fs::join(&p, d.name());
+                        if long {
+                            let Ok(s) = rt::fs::lstat(&full) else { continue };
+                            let kind = if s.is_link != 0 {
+                                String::from("l") + &rt::user::mode_string(s.mode, false)[1..]
+                            } else {
+                                rt::user::mode_string(s.mode, s.is_dir != 0)
+                            };
+                            let size = if s.is_dir != 0 { String::from("-") } else { ui::dialog::human_size(s.size) };
+                            let name = if s.is_link != 0 {
+                                alloc::format!("{} -> {}", d.name(), rt::fs::read_link(&full).unwrap_or_default())
+                            } else {
+                                String::from(d.name())
+                            };
+                            t.out(&alloc::format!("  {} {:<8} {:<8} {:>10}  {}", kind, owner(s.uid), owner(s.gid), size, name));
+                            continue;
+                        }
                         if rt::fs::lstat(&full).is_ok_and(|s| s.is_link != 0) {
                             let target = rt::fs::read_link(&full).unwrap_or_default();
                             t.print(&alloc::format!("  {} -> {}", d.name(), target), 3);
@@ -637,6 +667,23 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             let i = rt::sysinfo();
             let v = core::str::from_utf8(&i.version).unwrap_or("").trim_end_matches('\0').to_string();
             t.out(&alloc::format!("{} {} ({} CPUs)", v, if i.arch == 1 { "x86_64" } else { "aarch64" }, i.ncpu));
+        }
+        "power" => {
+            let p = rt::power_info();
+            if p.objects == 0 {
+                t.out("power: no ACPI tables (power button, battery and lid unknown)");
+                return;
+            }
+            let battery = match (p.batteries, p.percent, p.battery_state) {
+                (0, _, _) => String::from("no battery"),
+                (_, 255, _) => String::from("battery (charge unknown)"),
+                (_, pct, s) => alloc::format!("battery {}%{}", pct, ["", ", charging", ", discharging"][s.min(2) as usize]),
+            };
+            let ac = ["", ", AC adapter plugged in", ", AC adapter unplugged"][p.ac.min(2) as usize];
+            let lid = ["", ", lid open", ", lid closed"][p.lid.min(2) as usize];
+            let button = if p.power_button != 0 { "power button shuts down" } else { "no power button" };
+            t.out(&alloc::format!("power: {}{}{}; {} ({} ACPI objects)", battery, ac, lid, button, p.objects));
+            rt::println!("terminal: power: {} objects, button {}, batteries {}", p.objects, p.power_button, p.batteries);
         }
         "date" => {
             let (y, mo, d, h, mi, s) = rt::time::civil(rt::time::local_secs());
@@ -889,8 +936,9 @@ fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
         return Err(-abi::err::EBUSY);
     }
     let (m, s) = rt::pty::open(rt::pty::MASTER_NONBLOCK)?;
-    // This window draws the line being typed itself, so the terminal does not echo.
-    let _ = rt::pty::set_mode(m, rt::pty::DEFAULT_MODE & !rt::pty::ECHO);
+    // A terminal as programs expect it: lines typed here come back through
+    // the terminal's echo; a program that turns echo off (a password prompt)
+    // gets input that is masked here and never shown.
     let _ = rt::pty::set_size(m, t.grid.0, t.grid.1);
     let keys = match rt::fs::dup(m) {
         Ok(k) => k,
@@ -918,6 +966,11 @@ fn launch(t: &mut Term, path: &str, args: &[&str]) -> Result<(), isize> {
             Err(e)
         }
     }
+}
+
+/// Whether the running program reads a line with echo off (a password).
+fn secret_input(t: &Term) -> bool {
+    t.job.as_ref().and_then(|j| j.stdin).is_some_and(|fd| rt::pty::mode(fd).is_ok_and(|m| m & rt::pty::ECHO == 0 && m & rt::pty::ICANON != 0))
 }
 
 /// Bytes a key sends to a program that reads raw keys (`ICANON` off).
@@ -976,12 +1029,19 @@ fn job_key(t: &mut Term, e: &Event) -> bool {
     }
     if ctrl && e.code == key::letter(b'c') {
         // Through the terminal: SIGINT to the program, which may catch it.
-        if let Some(fd) = j.stdin {
+        let keys = j.stdin;
+        let echo = keys.is_some_and(|fd| rt::pty::mode(fd).is_ok_and(|m| m & rt::pty::ECHO != 0));
+        if echo {
+            // The terminal echoes "^C" and a newline after what was typed.
+            j.pending.push_str(&t.input.text);
+        } else {
+            let line = alloc::format!("{}^C", j.pending);
+            j.pending.clear();
+            t.print(&line, 3);
+        }
+        if let Some(fd) = keys {
             let _ = rt::fs::write_fd(fd, b"\x03");
         }
-        let line = alloc::format!("{}{}^C", j.pending, t.input.text);
-        j.pending.clear();
-        t.print(&line, 3);
         t.input.set("");
         return true;
     }
@@ -998,15 +1058,13 @@ fn job_key(t: &mut Term, e: &Event) -> bool {
     if e.code == key::ENTER || e.code == key::KP_ENTER {
         let text = core::mem::take(&mut t.input.text);
         t.input.cursor = 0;
-        let line = alloc::format!("{}{}", j.pending, text);
-        j.pending.clear();
         let mut data = text.into_bytes();
         data.push(b'\n');
+        // The line appears through the terminal's echo (none for a password).
         let sent = match j.stdin {
             Some(fd) => rt::fs::write_fd(fd, &data).map(|n| n == data.len()).unwrap_or(false),
             None => false,
         };
-        t.print(&line, 1);
         if !sent {
             t.err("(input not delivered: the program's input is closed or full)");
         }
@@ -1155,8 +1213,12 @@ fn draw(win: &mut Window, t: &mut Term) {
                 let xb = fonts().x_of(&inp.text, SIZE, Style::Mono, b);
                 c.fill_rect(Rect::new(ta.x + pw + xa, y, xb - xa, ch), color::alpha(th.accent, 120));
             }
-            fonts().draw(&mut c, ta.x + pw, y, &inp.text, SIZE, Style::Mono, palette(0, &th));
-            let cx = fonts().x_of(&inp.text, SIZE, Style::Mono, inp.cursor);
+            // A program reading a password (echo off): show dots, never the text.
+            let secret = secret_input(t);
+            let shown = if secret { "\u{2022}".repeat(inp.text.chars().count()) } else { inp.text.clone() };
+            let cur = if secret { shown.len() } else { inp.cursor };
+            fonts().draw(&mut c, ta.x + pw, y, &shown, SIZE, Style::Mono, palette(0, &th));
+            let cx = fonts().x_of(&shown, SIZE, Style::Mono, cur);
             c.fill_rect(Rect::new(ta.x + pw + cx, y + 2, 8, ch - 3), color::alpha(th.accent_hover, 180));
         }
     }

@@ -27,6 +27,7 @@ pub mod sync;
 pub mod sys;
 pub mod thread;
 pub mod time;
+pub mod user;
 pub mod win;
 
 pub use abi;
@@ -149,6 +150,13 @@ pub fn sysinfo() -> abi::SysInfo {
     let mut i = abi::SysInfo::default();
     sys::call1(sys::SYSINFO, &mut i as *mut _ as usize);
     i
+}
+
+/// Power button, batteries, AC adapter and lid, as ACPI reports them.
+pub fn power_info() -> abi::PowerInfo {
+    let mut p = abi::PowerInfo::default();
+    sys::call1(sys::POWER_INFO, &mut p as *mut _ as usize);
+    p
 }
 
 pub fn cpu_stats() -> Vec<abi::CpuStat> {

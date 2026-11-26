@@ -1,0 +1,9 @@
+about: The power button (QEMU's system_powerdown) shuts down cleanly: on x86 through the ACPI fixed event and the SCI, on ARM through the Generic Event Device's _EVT notifying the power button
+markers: selftest: PASS | acpi: namespace:
+after: acpi: power button pressed | power: shutting down
+forbidden: panic | BUG:
+script:
+wait desktop: ready
+sleep 2000
+qmp {"execute":"system_powerdown"}
+sleep 8000
