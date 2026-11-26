@@ -7,6 +7,7 @@
 //! cursor — and converts them to the screen format with dithering, at up to
 //! 60 frames per second.
 
+mod anim;
 pub mod display;
 mod draw;
 mod wallpaper;
@@ -39,6 +40,9 @@ const FRAME_NS: u64 = 16_666_666;
 const DOUBLE_CLICK_NS: u64 = 400_000_000;
 /// Margin around windows reserved for the drop shadow.
 const SHADOW: i32 = 24;
+
+/// Space above the dock used by magnified icons and tooltips.
+const DOCK_EXTRA: i32 = 84;
 
 /// Applications pinned to the dock.
 const PINNED: [&str; 6] = ["files", "terminal", "notepad", "browser", "calc", "settings"];
@@ -144,6 +148,17 @@ pub enum Hover {
     MsgButton(u32),
 }
 
+/// A window drawn as a 3D card during an animation.
+struct Card {
+    px: Vec<Px>,
+    w: i32,
+    h: i32,
+    quad: [(f32, f32); 4],
+    opacity: u32,
+    high: bool,
+    rad: i32,
+}
+
 pub struct DockItem {
     pub app: String,
     pub pinned: bool,
@@ -183,6 +198,14 @@ pub struct Wm {
     mouse_speed: i32,
     wallpaper_kind: i64,
     dark: bool,
+    /// Animations and transparency effects enabled (config EFFECTS).
+    effects: bool,
+    anims: Vec<anim::Anim>,
+    /// Dock magnification amount 0..1 (eases towards `dock_mag_target`).
+    dock_mag: f32,
+    dock_mag_target: f32,
+    /// Apps launched from the dock that have no window yet (bounce).
+    launching: Vec<(String, u64)>,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -374,6 +397,11 @@ fn wm_main(display: Box<dyn Display>) {
         mouse_speed: 5,
         wallpaper_kind: -1,
         dark: false,
+        effects: true,
+        anims: Vec::new(),
+        dock_mag: 0.0,
+        dock_mag_target: 0.0,
+        launching: Vec::new(),
     };
     wm.apply_settings();
     wm.setup_cursor();
@@ -398,11 +426,13 @@ fn wm_main(display: Box<dyn Display>) {
             let now = crate::hal::now_ns();
             wm.run_timers(now);
             wm.update_clock();
-            if !wm.damage.is_empty() && now >= wm.last_frame + FRAME_NS {
+            let animating = wm.is_animating();
+            if (!wm.damage.is_empty() || animating) && now >= wm.last_frame + FRAME_NS {
+                wm.tick_anims(now);
                 wm.compose();
                 wm.last_frame = now;
             }
-            let next_frame = if wm.damage.is_empty() { u64::MAX } else { wm.last_frame + FRAME_NS };
+            let next_frame = if wm.damage.is_empty() && !wm.is_animating() { u64::MAX } else { wm.last_frame + FRAME_NS };
             let next_timer = wm.timers.iter().map(|t| t.next).min().unwrap_or(u64::MAX);
             deadline = next_frame.min(next_timer).min(now + 1_000_000_000);
         }
@@ -617,7 +647,7 @@ impl Wm {
     }
 
     fn damage_dock(&mut self) {
-        self.add_damage(Rect::new(0, self.h - TASKBAR_H - 40, self.w, TASKBAR_H + 40));
+        self.add_damage(Rect::new(0, self.h - TASKBAR_H - DOCK_EXTRA, self.w, TASKBAR_H + DOCK_EXTRA));
     }
 
     fn apply_settings(&mut self) {
@@ -626,6 +656,7 @@ impl Wm {
         self.dark = tv & 1 != 0;
         self.lang = crate::config::get(abi::config::LANGUAGE) as u32;
         self.mouse_speed = crate::config::get(abi::config::MOUSE_SPEED).clamp(1, 10) as i32;
+        self.effects = crate::config::get(abi::config::EFFECTS) != 0;
         let wk = crate::config::get(abi::config::WALLPAPER);
         if wk != self.wallpaper_kind || self.wallpaper.len() != (self.w * self.h) as usize {
             self.wallpaper_kind = wk;
@@ -761,6 +792,12 @@ impl Wm {
         let cap = w.frames.len() * PAGE_SIZE;
         let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
         w.pixels_mut().fill(fill);
+        if self.effects && flags & win::DESKTOP == 0 && (framed || flags & win::GLASS != 0) {
+            let popup = flags & win::POPUP != 0 || !framed;
+            let r = w.rect;
+            self.start_anim(id, anim::Kind::Open, anim::open_from(r, popup), anim::Xf::rest(r), anim::OPEN_NS, None, r.w, r.h);
+        }
+        self.launching.retain(|(a, _)| a != app);
         self.windows.push(w);
         self.sort_layers();
         self.damage_window(id);
@@ -777,6 +814,23 @@ impl Wm {
 
     fn destroy(&mut self, id: u32) {
         let Some(i) = self.windows.iter().position(|w| w.id == id) else { return };
+        let visible = !self.windows[i].minimized && self.windows[i].flags & win::DESKTOP == 0;
+        if self.effects && visible && (self.windows[i].framed() || self.windows[i].flags & win::GLASS != 0) {
+            let r = self.windows[i].rect;
+            let popup = self.windows[i].flags & win::POPUP != 0 || !self.windows[i].framed();
+            let high = self.windows[i].layer() == 2;
+            let rad = self.windows[i].radius();
+            // Replace a running open animation; keep its current state as the start.
+            let now = crate::hal::now_ns();
+            let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
+            self.anims.retain(|a| a.win != id);
+            if let Some((px, gw, gh)) = self.snapshot(id) {
+                let ghost = anim::Ghost { px, w: gw, h: gh, rad, high };
+                self.start_anim(id, anim::Kind::Close, from, anim::close_to(r, popup), anim::CLOSE_NS, Some(ghost), r.w, r.h);
+            }
+        } else {
+            self.anims.retain(|a| a.win != id);
+        }
         let w = self.windows.remove(i);
         if w.user_va != 0 {
             if let Some(p) = proc::get(w.pid) {
@@ -847,7 +901,16 @@ impl Wm {
         if let Some(w) = self.get_mut(id) {
             if w.minimized {
                 w.minimized = false;
+                let r = w.rect;
+                let app = w.app.clone();
                 self.send(id, Event { kind: ev::MINIMIZE, x: 0, ..Default::default() });
+                if self.effects {
+                    let target = self.dock_items().iter().find(|i| i.app == app).map(|i| i.rect).unwrap_or(Rect::new(r.x + r.w / 2, self.h - 40, 40, 40));
+                    let now = crate::hal::now_ns();
+                    let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::dock_xf(r, target));
+                    self.anims.retain(|a| a.win != id);
+                    self.start_anim(id, anim::Kind::Restore, from, anim::Xf::rest(r), anim::RESTORE_NS, None, r.w, r.h);
+                }
             }
         } else {
             return;
@@ -859,6 +922,14 @@ impl Wm {
     fn minimize(&mut self, id: u32) {
         if let Some(w) = self.get_mut(id) {
             w.minimized = true;
+            let (r, app) = (w.rect, w.app.clone());
+            if self.effects {
+                let target = self.dock_items().iter().find(|i| i.app == app).map(|i| i.rect).unwrap_or(Rect::new(r.x + r.w / 2, self.h - 40, 40, 40));
+                let now = crate::hal::now_ns();
+                let from = self.anims.iter().find(|a| a.win == id).map(|a| a.current(now)).unwrap_or(anim::Xf::rest(r));
+                self.anims.retain(|a| a.win != id);
+                self.start_anim(id, anim::Kind::Minimize, from, anim::dock_xf(r, target), anim::MINIMIZE_NS, None, r.w, r.h);
+            }
         } else {
             return;
         }
@@ -932,6 +1003,16 @@ impl Wm {
             }
         }
         self.add_damage(old);
+        if self.effects {
+            if let Some(nr) = self.get(id).map(|w| w.rect) {
+                let mut from = anim::Xf::rest(cur);
+                from.sx = cur.w as f32 / nr.w.max(1) as f32;
+                from.sy = cur.h as f32 / nr.h.max(1) as f32;
+                from.opacity = 0.6;
+                self.anims.retain(|a| a.win != id);
+                self.start_anim(id, anim::Kind::Maximize, from, anim::Xf::rest(nr), anim::MAXIMIZE_NS, None, nr.w, nr.h);
+            }
+        }
     }
 
     /// Kernel-owned dialog (crash reports).
@@ -1016,8 +1097,14 @@ impl Wm {
         let mut wins: Vec<u32> = self.windows.iter().filter(|w| w.on_dock() && w.app == app).map(|w| w.id).collect();
         if wins.is_empty() {
             let path = alloc::format!("/sys/apps/{}", app);
-            if let Err(e) = proc::spawn(&path, &[], 0) {
-                klog!("dock: cannot start {}: {}", app, abi::err::name(e));
+            match proc::spawn(&path, &[], 0) {
+                Ok(_) => {
+                    if self.effects {
+                        self.launching.retain(|(a, _)| *a != app);
+                        self.launching.push((app, crate::hal::now_ns()));
+                    }
+                }
+                Err(e) => klog!("dock: cannot start {}: {}", app, abi::err::name(e)),
             }
             return;
         }
@@ -1082,7 +1169,7 @@ impl Wm {
         let over = self.window_at(x, y);
         let over_popup = over.and_then(|id| self.get(id)).is_some_and(|w| w.layer() == 2);
         if !over_popup {
-            let layout = draw::dock_layout(self.w, self.h, self.dock_items().len());
+            let layout = draw::dock_layout_fx(self.w, self.h, self.dock_items().len(), if self.effects { self.dock_mag } else { 0.0 }, x);
             if layout.launcher.contains(x, y) {
                 return Hover::Dock(0);
             }
@@ -1171,6 +1258,15 @@ impl Wm {
                 }
             }
             return;
+        }
+        let over_dock = self.effects && y >= self.h - TASKBAR_H - 6 && {
+            let l = draw::dock_layout(self.w, self.h, self.dock_items().len());
+            x >= l.bar.x - 30 && x < l.bar.right() + 30
+        };
+        let target = if over_dock { 1.0 } else { 0.0 };
+        if target != self.dock_mag_target || (over_dock && self.dock_mag > 0.0) {
+            self.dock_mag_target = target;
+            self.damage_dock();
         }
         let h = self.hover_at(x, y);
         if h != self.hover {
@@ -1446,10 +1542,139 @@ impl Wm {
 
     // ---- composition ------------------------------------------------------------------
 
-    fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect) {
+    // ---- animations --------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_anim(&mut self, id: u32, kind: anim::Kind, from: anim::Xf, to: anim::Xf, dur: u64, ghost: Option<anim::Ghost>, w: i32, h: i32) {
+        let start = crate::hal::now_ns();
+        let q = anim::corners(w, h, &from);
+        let last = anim::bbox(&q, SHADOW + 8);
+        self.add_damage(last);
+        self.anims.push(anim::Anim { win: id, kind, start, dur, from, to, ghost, w, h, last });
+        kick();
+    }
+
+    fn is_animating(&self) -> bool {
+        !self.anims.is_empty() || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 || !self.launching.is_empty()
+    }
+
+    /// Advance animations: repaint where cards were and where they are now,
+    /// and retire finished ones.
+    fn tick_anims(&mut self, now: u64) {
+        let mut dmg = Vec::new();
+        for a in self.anims.iter_mut() {
+            let (w, h) = match &a.ghost {
+                Some(g) => (g.w, g.h),
+                None => match self.windows.iter().find(|x| x.id == a.win) {
+                    Some(win) => (win.rect.w, win.rect.h),
+                    None => (a.w, a.h),
+                },
+            };
+            let q = anim::corners(w, h, &a.current(now));
+            let bb = anim::bbox(&q, SHADOW + 8);
+            dmg.push(a.last);
+            dmg.push(bb);
+            a.last = bb;
+        }
+        let mut finished = Vec::new();
+        self.anims.retain(|a| {
+            if a.done(now) {
+                finished.push((a.win, a.last, a.ghost.is_some()));
+                false
+            } else {
+                true
+            }
+        });
+        for r in dmg {
+            self.add_damage(r);
+        }
+        for (id, last, _) in finished {
+            self.add_damage(last);
+            self.damage_window(id);
+        }
+        // Dock magnification eases towards its target; launch bounces.
+        if gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001 {
+            let d = self.dock_mag_target - self.dock_mag;
+            self.dock_mag = if gfx::g3d::abs(d) < 0.02 { self.dock_mag_target } else { self.dock_mag + d * 0.3 };
+            self.damage_dock();
+        }
+        if !self.launching.is_empty() {
+            self.launching.retain(|(_, t0)| now - t0 < 2_400_000_000);
+            self.damage_dock();
+        }
+    }
+
+    /// Render window `id` (frame included, no shadow) into its own buffer.
+    fn snapshot(&mut self, id: u32) -> Option<(Vec<Px>, i32, i32)> {
+        let rect = self.get(id)?.rect;
+        let (w, h) = (rect.w, rect.h);
+        if w <= 0 || h <= 0 || (w as i64 * h as i64) > 16 << 20 {
+            return None;
+        }
+        let mut buf = alloc::vec![0u64; (w * h) as usize];
+        self.get_mut(id)?.rect = Rect::new(0, 0, w, h);
+        {
+            let mut c = gfx::Canvas::new(&mut buf, w, h, w);
+            self.draw_window(&mut c, id, &Rect::new(0, 0, w, h), true, false);
+        }
+        if let Some(win) = self.get_mut(id) {
+            win.rect = rect;
+        }
+        Some((buf, w, h))
+    }
+
+    /// Snapshots and screen quads of everything being animated this frame.
+    fn prepare_cards(&mut self) -> Vec<Card> {
+        let now = crate::hal::now_ns();
+        let mut out = Vec::new();
+        let list: Vec<(usize, u32, bool)> = self.anims.iter().enumerate().map(|(i, a)| (i, a.win, a.ghost.is_some())).collect();
+        for (i, id, is_ghost) in list {
+            let xf = self.anims[i].current(now);
+            let (px, w, h, rad, high) = if is_ghost {
+                let g = self.anims[i].ghost.as_ref().unwrap();
+                (g.px.clone(), g.w, g.h, g.rad, g.high)
+            } else {
+                let Some(win) = self.get(id) else { continue };
+                let (rad, high) = (win.radius(), win.layer() == 2);
+                let Some((px, w, h)) = self.snapshot(id) else { continue };
+                (px, w, h, rad, high)
+            };
+            let quad = anim::corners(w, h, &xf);
+            let opacity = (gfx::g3d::clamp01(xf.opacity) * 65535.0) as u32;
+            out.push(Card { px, w, h, quad, opacity, high, rad });
+        }
+        out
+    }
+
+    fn draw_card(c: &mut gfx::Canvas, k: &Card, dark: bool) {
+        if k.opacity == 0 {
+            return;
+        }
+        let bb = anim::bbox(&k.quad, 0);
+        let a = ((if dark { 150 } else { 64 }) * k.opacity / 65535) as u8;
+        if a > 0 {
+            c.shadow(bb, k.rad, SHADOW - 4, 8, color::alpha(color::BLACK, a));
+        }
+        gfx::g3d::textured_quad(c, &k.px, k.w, k.h, k.w, &k.quad, k.opacity);
+    }
+
+    /// Dock effects for this frame: magnification and launch bounces.
+    fn dock_fx(&self, items: &[DockItem]) -> draw::DockFx {
+        let now = crate::hal::now_ns();
+        let bounce = self
+            .launching
+            .iter()
+            .filter_map(|(app, t0)| items.iter().position(|it| it.app == *app).map(|i| (i + 1, anim::bounce((now - t0) as f32 / 1e9))))
+            .collect();
+        draw::DockFx { mag: if self.effects { self.dock_mag } else { 0.0 }, cursor_x: self.cx, bounce }
+    }
+
+    /// Draw window `id` clipped to `r`. `force` draws it even when
+    /// minimized (for animations); `shadow` enables the drop shadow.
+    fn draw_window(&mut self, c: &mut gfx::Canvas, id: u32, r: &Rect, force: bool, shadow: bool) {
         let theme = self.theme;
         let Some(win) = self.get(id) else { return };
-        if win.minimized || win.paint_rect().intersect(r).is_empty() {
+        if (win.minimized && !force) || win.paint_rect().intersect(r).is_empty() {
             return;
         }
         let focused = self.focus == Some(win.id);
@@ -1460,7 +1685,7 @@ impl Wm {
             c.blit_blend(win.pixels(), cl.w, cl.h, win.stride, cl.x, cl.y);
             return;
         }
-        if win.has_shadow() {
+        if shadow && win.has_shadow() {
             let (size, alpha) = if focused { (SHADOW, if theme.dark { 170 } else { 70 }) } else { (SHADOW - 8, if theme.dark { 120 } else { 40 }) };
             c.shadow(rect, rad, size, if focused { 8 } else { 4 }, color::alpha(color::BLACK, alpha));
         }
@@ -1553,10 +1778,13 @@ impl Wm {
     fn compose(&mut self) {
         let damage = core::mem::take(&mut self.damage);
         let (w, h) = (self.w, self.h);
-        let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2).map(|x| x.id).collect();
-        let ids_high: Vec<u32> = self.windows.iter().filter(|x| x.layer() == 2).map(|x| x.id).collect();
+        let animated: Vec<u32> = self.anims.iter().filter(|a| a.ghost.is_none()).map(|a| a.win).collect();
+        let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2 && !animated.contains(&x.id)).map(|x| x.id).collect();
+        let ids_high: Vec<u32> = self.windows.iter().filter(|x| x.layer() == 2 && !animated.contains(&x.id)).map(|x| x.id).collect();
         let items = self.dock_items();
         let theme = self.theme;
+        let cards = self.prepare_cards();
+        let dock_fx = self.dock_fx(&items);
         for r in &damage {
             let mut back = core::mem::take(&mut self.back);
             {
@@ -1564,16 +1792,22 @@ impl Wm {
                 c.set_clip(*r);
                 c.blit(&self.wallpaper, w, h, w, 0, 0);
                 for &id in &ids_low {
-                    self.draw_window(&mut c, id, r);
+                    self.draw_window(&mut c, id, r, false, true);
                 }
-                let dock_area = Rect::new(0, h - TASKBAR_H - 44, w, TASKBAR_H + 44);
+                for card in cards.iter().filter(|k| !k.high) {
+                    Self::draw_card(&mut c, card, theme.dark);
+                }
+                let dock_area = Rect::new(0, h - TASKBAR_H - DOCK_EXTRA, w, TASKBAR_H + DOCK_EXTRA);
                 if !dock_area.intersect(r).is_empty() {
                     let lang = input::LAYOUT.load(Ordering::Relaxed);
-                    draw::dock(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &items, self.hover, self.pressed, self.lang);
+                    draw::dock(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &items, self.hover, self.pressed, self.lang, &dock_fx);
                     draw::tray(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &self.clock, lang, self.hover);
                 }
                 for &id in &ids_high {
-                    self.draw_window(&mut c, id, r);
+                    self.draw_window(&mut c, id, r, false, true);
+                }
+                for card in cards.iter().filter(|k| k.high) {
+                    Self::draw_card(&mut c, card, theme.dark);
                 }
                 if !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
                     draw::cursor(&mut c, self.cx, self.cy);

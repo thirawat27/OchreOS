@@ -112,38 +112,82 @@ pub fn dock_layout(w: i32, h: i32, n: usize) -> DockLayout {
     DockLayout { bar: Rect::new(x, y, width, DOCK_H), launcher, items }
 }
 
+/// Per-frame dock effects (magnification under the pointer, launch bounce).
+pub struct DockFx {
+    pub mag: f32,
+    pub cursor_x: i32,
+    /// (item index, 0 = launcher, bounce height in pixels)
+    pub bounce: Vec<(usize, f32)>,
+}
+
+/// Dock layout with icons magnified around `cursor_x` by `mag` (0..1).
+/// Scales are computed from the resting positions, then icons are laid out
+/// again from the centre so the dock grows symmetrically, like a lens.
+pub fn dock_layout_fx(w: i32, h: i32, n: usize, mag: f32, cursor_x: i32) -> DockLayout {
+    let base = dock_layout(w, h, n);
+    if mag <= 0.001 {
+        return base;
+    }
+    let mut all = alloc::vec![base.launcher];
+    all.extend(base.items.iter().copied());
+    let scales: Vec<f32> = all.iter().map(|r| super::anim::magnify((r.x + r.w / 2 - cursor_x) as f32, CELL as f32, mag)).collect();
+    let sizes: Vec<i32> = scales.iter().map(|s| (CELL as f32 * s) as i32).collect();
+    let total: i32 = sizes.iter().sum::<i32>() + 14 + (n as i32 - 1).max(0) * GAP;
+    let centre = base.bar.x + base.bar.w / 2;
+    let mut x = centre - total / 2;
+    let bottom = base.launcher.bottom();
+    let mut rects = Vec::new();
+    for (i, sz) in sizes.iter().enumerate() {
+        rects.push(Rect::new(x, bottom - sz, *sz, *sz));
+        x += sz + if i == 0 { 14 } else { GAP };
+    }
+    let width = total + 16;
+    let bar = Rect::new(centre - width / 2, base.bar.y, width, base.bar.h);
+    let launcher = rects.remove(0);
+    DockLayout { bar, launcher, items: rects }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn dock(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, backdrop: &[Px], items: &[DockItem], hover: Hover, pressed: Hover, lang: u32) {
-    let l = dock_layout(w, h, items.len());
-    c.shadow(l.bar, 16, 18, 6, color::alpha(color::BLACK, if t.dark { 150 } else { 60 }));
-    c.glass_panel(l.bar, 16, backdrop, w, t);
+pub fn dock(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, backdrop: &[Px], items: &[DockItem], hover: Hover, pressed: Hover, lang: u32, fx: &DockFx) {
+    let l = dock_layout_fx(w, h, items.len(), fx.mag, fx.cursor_x);
+    c.shadow(l.bar, 18, 22, 8, color::alpha(color::BLACK, if t.dark { 160 } else { 70 }));
+    c.glass_panel(l.bar, 18, backdrop, w, t);
+    let lift = |idx: usize| fx.bounce.iter().find(|b| b.0 == idx).map(|b| b.1 as i32).unwrap_or(0);
     let cell = |c: &mut Canvas, r: Rect, idx: usize| {
         if hover == Hover::Dock(idx) || pressed == Hover::Dock(idx) {
             let a = if pressed == Hover::Dock(idx) { 60 } else { 40 };
-            c.round_rect(r, 10, if t.dark { color::alpha(color::WHITE, a / 2) } else { color::alpha(color::WHITE, a * 3) });
-            c.round_rect_outline(r, 10, t.glass_edge);
+            let r = r.offset(0, -lift(idx));
+            c.round_rect(r, r.w * 10 / 46, if t.dark { color::alpha(color::WHITE, a / 2) } else { color::alpha(color::WHITE, a * 3) });
+            c.round_rect_outline(r, r.w * 10 / 46, t.glass_edge);
         }
     };
-    cell(c, l.launcher, 0);
     let press_off = |idx| if pressed == Hover::Dock(idx) { 1 } else { 0 };
-    icons::logo(c, l.launcher.x + 7, l.launcher.y + 7 + press_off(0), 32);
+    // Icons are drawn at 34/46 of their cell, centred.
+    let icon_rect = |r: Rect| {
+        let s = r.w * 34 / 46;
+        Rect::new(r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, s, s)
+    };
+    cell(c, l.launcher, 0);
+    let lr = icon_rect(l.launcher);
+    icons::logo(c, lr.x, lr.y + press_off(0) - lift(0), lr.w);
     // separator
     let sx = l.launcher.right() + 7;
     c.vline(sx, l.bar.y + 14, DOCK_H - 28, t.border_strong);
     for (i, it) in items.iter().enumerate() {
-        let r = it.rect;
+        let Some(&r) = l.items.get(i) else { break };
         cell(c, r, i + 1);
-        icons::draw(c, icons::for_app(&it.app), r.x + 8, r.y + 6 + press_off(i + 1), 30);
-        if it.running {
+        let ir = icon_rect(r);
+        icons::draw(c, icons::for_app(&it.app), ir.x, ir.y + press_off(i + 1) - lift(i + 1), ir.w);
+        if it.running || fx.bounce.iter().any(|b| b.0 == i + 1) {
             let (pw, col) = if it.focused { (16, t.accent) } else { (6, t.text2) };
-            c.round_rect(Rect::new(r.x + (r.w - pw) / 2, r.bottom() - 4, pw, 3), 1, col);
+            c.round_rect(Rect::new(r.x + (r.w - pw) / 2, l.bar.bottom() - 6, pw, 3), 1, col);
         }
     }
     // tooltip
     if let Hover::Dock(i) = hover {
-        let (r, name) = if i == 0 { (l.launcher, icons::app_name("launcher", lang)) } else if let Some(it) = items.get(i - 1) { (it.rect, icons::app_name(&it.app, lang)) } else { return };
+        let (r, name) = if i == 0 { (l.launcher, icons::app_name("launcher", lang)) } else if let (Some(it), Some(r)) = (items.get(i - 1), l.items.get(i - 1)) { (*r, icons::app_name(&it.app, lang)) } else { return };
         let tw = fonts.measure(name, 12.0, Style::Regular) + 20;
-        let tr = Rect::new(r.x + r.w / 2 - tw / 2, l.bar.y - 36, tw, 28);
+        let tr = Rect::new(r.x + r.w / 2 - tw / 2, r.y.min(l.bar.y) - 36, tw, 28);
         c.shadow(tr, 8, 10, 3, color::alpha(color::BLACK, 60));
         c.glass_panel(tr, 8, backdrop, w, t);
         let lh = fonts.line_height(12.0);
