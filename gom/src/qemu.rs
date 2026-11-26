@@ -605,6 +605,23 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
             }
             std::thread::sleep(Duration::from_millis(1500));
         }
+        // A failed boot: record every CPU's registers twice, a second apart (are they
+        // spinning in one place?), for tracking down hangs. Also with OCHRE_HANG_DUMP=1.
+        let after_ok = {
+            let t = fs::read_to_string(&log).unwrap_or_default();
+            after.iter().all(|m| t.contains(m.as_str()))
+        };
+        if !ok || !after_ok || std::env::var("OCHRE_HANG_DUMP").is_ok() {
+            let mut dump = String::new();
+            for round in 0..2 {
+                let r = q.cmd(r#"{"execute":"human-monitor-command","arguments":{"command-line":"info registers -a"}}"#);
+                dump.push_str(&format!("---- round {round}\n{}\n", r.replace("\\r\\n", "\n").replace("\\n", "\n")));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let p = b.join(format!("hang-{}.txt", arch.name()));
+            let _ = fs::write(&p, dump);
+            println!("[{}] CPU registers saved to {}", arch.name(), p.display());
+        }
         q.screendump(&shot);
         std::thread::sleep(Duration::from_millis(500));
         q.quit();
