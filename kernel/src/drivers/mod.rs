@@ -7,6 +7,7 @@ pub mod e1000;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
 pub mod ps2;
+pub mod usb;
 pub mod virtio;
 
 pub fn init() {
@@ -17,4 +18,5 @@ pub fn init() {
     ahci::probe_all();
     nvme::probe_all();
     e1000::init();
+    usb::xhci::probe_all();
 }

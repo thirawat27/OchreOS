@@ -478,7 +478,7 @@ pub fn smoke_test(arch: Arch, o: &Opts) -> bool {
 }
 
 /// Tiny scripting language for interactive tests:
-/// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`
+/// `key a`, `type text`, `move x y`, `click`, `sleep ms`, `shot name`, `wait marker`, `qmp {json}`
 pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
     let text = fs::read_to_string(script).unwrap_or_else(|_| script.replace(';', "\n"));
     let (mut sw, mut sh) = (1280, 800);
@@ -526,6 +526,8 @@ pub fn run_script(q: &mut Qmp, script: &str, log: &Path) {
                 }
             }
             "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(500))),
+            // Raw QMP command, e.g. device_add/device_del for hot-plug tests.
+            "qmp" => println!("qmp: {}", q.cmd(rest).trim()),
             "shot" => {
                 let p = build_dir().join(format!("{}.ppm", rest));
                 q.screendump(&p);
