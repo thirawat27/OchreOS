@@ -78,6 +78,17 @@ const TIMEZONES: [(i64, &str); 24] = [
 
 const RESOLUTIONS: [(u32, u32); 8] = [(1024, 768), (1280, 720), (1280, 800), (1366, 768), (1440, 900), (1600, 900), (1680, 1050), (1920, 1080)];
 
+/// Wallpaper preview from /sys/wallpapers/<name>-thumb.png, scaled to w x h.
+fn thumbnail(kind: i64, w: i32, h: i32) -> Vec<u64> {
+    let name = gfx::wallpaper::NAMES[kind as usize].to_ascii_lowercase();
+    let mut out = alloc::vec![color::hex(0x888888); (w * h) as usize];
+    if let Some((iw, ih, px)) = rt::fs::read(&alloc::format!("/sys/wallpapers/{}-thumb.png", name)).ok().and_then(|d| image::decode_png64(&d).ok()) {
+        let mut c = gfx::Canvas::new(&mut out, w, h, w);
+        c.blit_scaled(&px, iw as i32, ih as i32, Rect::new(0, 0, w, h), false);
+    }
+    out
+}
+
 fn tz_label(off: i64, city: &str) -> String {
     let sign = if off < 0 { '-' } else { '+' };
     format!("(UTC{}{:02}:{:02})  {}", sign, off.abs() / 60, off.abs() % 60, city)
@@ -133,7 +144,7 @@ impl App {
         for k in 0..gfx::wallpaper::NAMES.len() as i64 {
             let i = k as i32;
             let r = Rect::new(c.x + 16 + (i % 4) * 152, c.y + 184 + (i / 4) * 116, 140, 88);
-            thumbs.push(Thumb { rect: r, px: gfx::wallpaper::render(k, 140, 88), kind: k });
+            thumbs.push(Thumb { rect: r, px: thumbnail(k, r.w, r.h), kind: k });
         }
         let mut res_list = ListView::new(Rect::new(c.x + 16, c.y + 96, c.w - 32, 8 * 38));
         res_list.row_h = 38;

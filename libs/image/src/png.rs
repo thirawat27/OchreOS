@@ -196,6 +196,23 @@ fn be16(d: &[u8], at: usize) -> u16 {
 ///   [`crate::MAX_PIXELS`].
 /// * [`Error::Corrupt`] for any other structural problem.
 pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
+    let (width, height, pixels, _) = decode_inner(data, false)?;
+    Ok(Image { width, height, pixels })
+}
+
+/// Decodes a PNG into 64-bit pixels `0xAAAA_RRRR_GGGG_BBBB`, keeping all 16
+/// bits of 16-bit images (8-bit images are expanded). Returns (w, h, pixels).
+///
+/// # Errors
+///
+/// As [`decode_png`].
+pub fn decode_png64(data: &[u8]) -> Result<(u32, u32, Vec<u64>), Error> {
+    let (w, h, _, px) = decode_inner(data, true)?;
+    Ok((w, h, px))
+}
+
+#[allow(clippy::type_complexity)]
+fn decode_inner(data: &[u8], want64: bool) -> Result<(u32, u32, Vec<u32>, Vec<u64>), Error> {
     if !data.starts_with(&SIGNATURE) {
         return Err(Error::Format);
     }
@@ -288,7 +305,9 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
     let raw = inflate(&idat, header.data_size())?;
 
     let (w, h) = (header.width as usize, header.height as usize);
-    let mut pixels = vec![0u32; w * h];
+    let mut pixels = if want64 { Vec::new() } else { vec![0u32; w * h] };
+    let mut pixels64 = if want64 { vec![0u64; w * h] } else { Vec::new() };
+    let mut line64 = Vec::new();
     let stride = header.filter_stride();
     let mut offset = 0;
 
@@ -303,25 +322,41 @@ pub fn decode_png(data: &[u8]) -> Result<Image, Error> {
             offset += 1 + rb;
             unfilter(filter, &mut cur, &prev, stride)?;
             convert_row(&header, &cur, &lut, key, &mut line);
-
             let y = (y0 + row * dy) as usize;
-            let dst = &mut pixels[y * w..(y + 1) * w];
-            if dx == 1 {
-                dst.copy_from_slice(&line);
-            } else {
-                for (i, &px) in line.iter().enumerate() {
+            if want64 {
+                line64.clear();
+                let deep = header.depth == 16 && matches!(header.color, ColorType::Rgb | ColorType::Rgba);
+                for (i, &p8) in line.iter().enumerate() {
+                    let v = if deep {
+                        let ch = if header.color == ColorType::Rgba { 8 } else { 6 };
+                        let s = &cur[i * ch..i * ch + ch];
+                        let a = if ch == 8 { be16(s, 6) as u64 } else { ((p8 >> 24) as u64) * 257 };
+                        a << 48 | (be16(s, 0) as u64) << 32 | (be16(s, 2) as u64) << 16 | be16(s, 4) as u64
+                    } else {
+                        let e = |v: u32| (v & 0xff) as u64 * 257;
+                        e(p8 >> 24) << 48 | e(p8 >> 16) << 32 | e(p8 >> 8) << 16 | e(p8)
+                    };
+                    line64.push(v);
+                }
+                let dst = &mut pixels64[y * w..(y + 1) * w];
+                for (i, &px) in line64.iter().enumerate() {
                     dst[x0 as usize + i * dx as usize] = px;
+                }
+            } else {
+                let dst = &mut pixels[y * w..(y + 1) * w];
+                if dx == 1 {
+                    dst.copy_from_slice(&line);
+                } else {
+                    for (i, &px) in line.iter().enumerate() {
+                        dst[x0 as usize + i * dx as usize] = px;
+                    }
                 }
             }
             core::mem::swap(&mut prev, &mut cur);
         }
     }
 
-    Ok(Image {
-        width: header.width,
-        height: header.height,
-        pixels,
-    })
+    Ok((header.width, header.height, pixels, pixels64))
 }
 
 /// Inflates the zlib stream spread across `chunks` into exactly `expected`

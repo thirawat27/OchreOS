@@ -909,14 +909,8 @@ impl<'a> Canvas<'a> {
 
     /// Frosted glass panel: backdrop + tint + 1px light edge + top highlight.
     pub fn glass_panel(&mut self, r: Rect, rad: i32, backdrop: &[Px], bstride: i32, t: &Theme) {
+        // Frosted glass with a hairline edge (no gloss band).
         self.glass(r, rad, backdrop, bstride, t.glass);
-        // subtle top-down sheen
-        let sheen = Rect::new(r.x, r.y, r.w, (r.h / 3).min(40));
-        let top = color::alpha(color::WHITE, if t.dark { 10 } else { 40 });
-        let old = self.clip;
-        self.set_clip(sheen.intersect(&old));
-        self.round_rect(r, rad, top);
-        self.clip = old;
         self.round_rect_outline(r, rad, t.glass_edge);
     }
 

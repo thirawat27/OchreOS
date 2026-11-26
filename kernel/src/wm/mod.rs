@@ -218,6 +218,25 @@ static FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Bold.tt
 static FONT_THAI: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
 static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
 
+// ---- icon images -----------------------------------------------------------------
+
+#[allow(clippy::type_complexity)]
+static ICON_CACHE: Mutex<Vec<(String, i32, Option<&'static gfx::icons::Bitmap>)>> = Mutex::new(Vec::new());
+
+/// Loads /sys/icons/<name>-<size>.png on first use and keeps it decoded.
+fn icon_loader(name: &str, size: i32) -> Option<&'static gfx::icons::Bitmap> {
+    let mut cache = ICON_CACHE.lock();
+    if let Some(e) = cache.iter().find(|e| e.1 == size && e.0 == name) {
+        return e.2;
+    }
+    let bmp = crate::fs::read_file(&gfx::icons::path(name, size))
+        .ok()
+        .and_then(|d| image::decode(&d).ok())
+        .map(|im| &*Box::leak(Box::new(gfx::icons::bitmap_from_argb8(im.width, im.height, &im.pixels))));
+    cache.push((String::from(name), size, bmp));
+    bmp
+}
+
 // ---- public kernel API ----------------------------------------------------------
 
 pub fn init(display: Box<dyn Display>) {
@@ -370,6 +389,7 @@ pub fn frames() -> u64 {
 fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
+    gfx::icons::set_loader(icon_loader);
     let fonts = text::FontSet::new(&text::FontData { regular: FONT_REGULAR, bold: FONT_BOLD, mono: &[], thai: FONT_THAI, thai_bold: FONT_THAI_BOLD });
     let mut wm = Wm {
         display,
@@ -674,16 +694,27 @@ impl Wm {
     fn load_wallpaper(&mut self, kind: i64) {
         let t0 = crate::hal::now_ns();
         let mut wp = None;
-        if kind >= 100 {
-            if let Ok(data) = crate::fs::read_file("/home/wallpaper.png").or_else(|_| crate::fs::read_file("/home/wallpaper.bmp")) {
-                if let Ok(img) = image::decode(&data) {
-                    wp = Some(wallpaper::from_image(&img, self.w, self.h));
-                }
+        // Built-in wallpapers and the user's picture are image files; the
+        // procedural renderer is only a fallback when the files are missing.
+        let files: Vec<String> = if kind >= 100 {
+            alloc::vec![String::from("/home/wallpaper.png"), String::from("/home/wallpaper.bmp")]
+        } else {
+            wallpaper::file_for(kind).into_iter().collect()
+        };
+        for f in files {
+            let Ok(data) = crate::fs::read_file(&f) else { continue };
+            if let Ok((iw, ih, px)) = image::decode_png64(&data) {
+                wp = Some(wallpaper::cover64(&px, iw as i32, ih as i32, self.w, self.h));
+            } else if let Ok(img) = image::decode(&data) {
+                wp = Some(wallpaper::from_image(&img, self.w, self.h));
+            }
+            if wp.is_some() {
+                break;
             }
         }
         self.wallpaper = wp.unwrap_or_else(|| wallpaper::render(if kind >= 100 { 0 } else { kind }, self.w, self.h));
         self.backdrop = wallpaper::blurred(&self.wallpaper, self.w, self.h);
-        klog!("wm: wallpaper {} rendered in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
+        klog!("wm: wallpaper {} ready in {} ms", kind, (crate::hal::now_ns() - t0) / 1_000_000);
     }
 
     fn resize_screen(&mut self, w: i32, h: i32) {
@@ -713,7 +744,7 @@ impl Wm {
 
     fn setup_cursor(&mut self) {
         let img = draw::cursor_image();
-        self.hw_cursor = self.display.set_cursor(&img, (1, 1));
+        self.hw_cursor = self.display.set_cursor(&img, (draw::CURSOR_HOT.0 as u32, draw::CURSOR_HOT.1 as u32));
         if self.hw_cursor {
             self.display.move_cursor(self.cx, self.cy);
         }
@@ -1197,7 +1228,7 @@ impl Wm {
     }
 
     fn cursor_rect(&self) -> Rect {
-        Rect::new(self.cx - 2, self.cy - 2, 20, 26)
+        Rect::new(self.cx - draw::CURSOR_HOT.0 - 1, self.cy - draw::CURSOR_HOT.1 - 1, 34, 34)
     }
 
     fn hover_at(&self, x: i32, y: i32) -> Hover {
@@ -1625,7 +1656,20 @@ impl Wm {
         let t = crate::time::local_time();
         let (h, m, _) = crate::time::hms(t);
         let (y, mo, d) = crate::time::ymd(t);
-        let s = alloc::format!("{:02}:{:02}|{:02}/{:02}/{}", h, m, d, mo, if self.lang == 1 { y + 543 } else { y });
+        // Short, readable date under the time: "Thu 26 Nov" / "พฤ. 26 พ.ย."
+        let days = (t / 86400) as i64;
+        let wd = ((days + 3).rem_euclid(7)) as usize; // 0 = Monday (1970-01-01 was a Thursday)
+        let _ = y;
+        let date = if self.lang == 1 {
+            const D: [&str; 7] = ["จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส.", "อา."];
+            const M: [&str; 12] = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+            alloc::format!("{} {} {}", D[wd], d, M[(mo as usize - 1) % 12])
+        } else {
+            const D: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            alloc::format!("{} {} {}", D[wd], d, M[(mo as usize - 1) % 12])
+        };
+        let s = alloc::format!("{:02}:{:02}|{}", h, m, date);
         if s != self.clock {
             self.clock = s;
             self.damage_dock();

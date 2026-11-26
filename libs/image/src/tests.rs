@@ -925,3 +925,12 @@ fn png16_roundtrip_via_decoder() {
     assert_eq!(img.pixels[0], 0xff12_569a);
     assert_eq!(img.pixels[1], 0xffff_0080);
 }
+
+#[test]
+fn png64_keeps_16_bits() {
+    let px: Vec<u64> = (0..64u64).map(|i| 0xffff_0000_0000_0000 | (i * 1021) << 32 | (65535 - i * 999) << 16 | (i * 7 + 3)).collect();
+    let png = crate::encode_png16(8, 8, &px);
+    let (w, h, out) = crate::decode_png64(&png).unwrap();
+    assert_eq!((w, h), (8, 8));
+    assert_eq!(out, px);
+}

@@ -41,7 +41,7 @@ mod tests;
 use alloc::vec::Vec;
 
 pub use bmp::{decode_bmp, encode_bmp};
-pub use png::{decode_png, encode_png, encode_png16};
+pub use png::{decode_png, decode_png64, encode_png, encode_png16};
 
 /// Largest accepted width or height of a decoded image, in pixels.
 pub const MAX_DIMENSION: u32 = 16384;

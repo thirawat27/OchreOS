@@ -229,7 +229,7 @@ pub mod win {
     /// Width of the window frame border.
     pub const BORDER: i32 = 1;
     /// Screen space reserved at the bottom for the floating dock.
-    pub const TASKBAR_H: i32 = 64;
+    pub const TASKBAR_H: i32 = 76;
     /// Corner radius of normal windows.
     pub const RADIUS: i32 = 10;
 }

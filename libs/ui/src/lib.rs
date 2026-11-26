@@ -30,6 +30,23 @@ static FONTS: Global<text::FontSet> = Global(UnsafeCell::new(None));
 static DICT_TEXT: Global<&'static str> = Global(UnsafeCell::new(None));
 static DICT: Global<text::Dict<'static>> = Global(UnsafeCell::new(None));
 static STRINGS: Global<Vec<(String, String)>> = Global(UnsafeCell::new(None));
+#[allow(clippy::type_complexity)]
+static ICONS: Global<Vec<(String, i32, Option<&'static icons::Bitmap>)>> = Global(UnsafeCell::new(None));
+
+/// Icon loader for applications: reads /sys/icons/<name>-<size>.png once
+/// and keeps the decoded bitmap for the lifetime of the program.
+fn icon_loader(name: &str, size: i32) -> Option<&'static icons::Bitmap> {
+    let cache = unsafe { &mut *ICONS.0.get() }.get_or_insert_with(Vec::new);
+    if let Some(e) = cache.iter().find(|e| e.1 == size && e.0 == name) {
+        return e.2;
+    }
+    let bmp = rt::fs::read(&icons::path(name, size))
+        .ok()
+        .and_then(|d| image::decode(&d).ok())
+        .map(|im| &*alloc::boxed::Box::leak(alloc::boxed::Box::new(icons::bitmap_from_argb8(im.width, im.height, &im.pixels))));
+    cache.push((String::from(name), size, bmp));
+    bmp
+}
 
 fn load_static(path: &str) -> &'static [u8] {
     match rt::fs::read(path) {
@@ -159,6 +176,7 @@ impl Window {
     }
 
     pub fn with_flags(title: &str, x: i32, y: i32, w: i32, h: i32, flags: u32) -> Window {
+        icons::set_loader(icon_loader);
         let raw = rt::win::create(title, x, y, w as u32, h as u32, flags).unwrap_or_else(|e| {
             rt::println!("ui: cannot create window: {}", abi::err::name(e));
             rt::proc::exit(1)
