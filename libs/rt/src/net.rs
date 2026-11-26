@@ -88,6 +88,22 @@ pub fn info() -> NetInfo {
     i
 }
 
+/// If a network link is up but has no address yet (DHCP still running, e.g. just after
+/// boot), wait up to `timeout_ms` for one. Returns whether an address is configured.
+pub fn wait_for_address(timeout_ms: u64) -> bool {
+    let end = crate::time::uptime_ms() + timeout_ms;
+    loop {
+        let i = info();
+        if i.has_ip != 0 {
+            return true;
+        }
+        if i.up == 0 || crate::time::uptime_ms() >= end {
+            return false;
+        }
+        crate::time::sleep_ms(100);
+    }
+}
+
 pub fn fmt_ip(ip: [u8; 4]) -> String {
     alloc::format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
 }

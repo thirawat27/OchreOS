@@ -491,15 +491,21 @@ fn cert_error_page(url: &str, kind: rt::net::TlsErrorKind, detail: &str) -> Stri
         K::NoClock => tr("The system clock is not set, so the certificate cannot be checked."),
         _ => tr("The certificate is invalid."),
     };
+    // Only an unknown issuer can be fixed by trusting another authority.
+    let hint = if kind == K::CertUntrusted {
+        format!("<p>{}</p>", tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload."))
+    } else {
+        String::new()
+    };
     format!(
-        "<title>{}</title><h1>{}</h1><p><b>{}</b></p><p>{}</p><pre>{}\n{}</pre><p>{}</p><p><a href=\"about:home\">{}</a></p>",
+        "<title>{}</title><h1>{}</h1><p><b>{}</b></p><p>{}</p><pre>{}\n{}</pre>{}<p><a href=\"about:home\">{}</a></p>",
         tr("Not secure"),
         tr("Your connection is not secure"),
         why,
         tr("Someone may be trying to impersonate the site, so Ochre did not load it."),
         esc(url),
         esc(detail),
-        tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload."),
+        hint,
         tr("Go to the start page")
     )
 }

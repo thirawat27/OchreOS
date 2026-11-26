@@ -232,6 +232,8 @@ pub fn get_once(u: &Url) -> Result<Response, Error> {
         u.authority(),
         abi::VERSION
     );
+    // A request made right after boot should not fail just because DHCP is still running.
+    net::wait_for_address(15_000);
     let (conn, secure) = if u.https {
         let mut s = net::tls_connect(&u.host, u.port)?;
         s.write_all(req.as_bytes()).map_err(Error::Tls)?;
