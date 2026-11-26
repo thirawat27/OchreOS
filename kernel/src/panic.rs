@@ -36,7 +36,7 @@ fn panic(info: &PanicInfo) -> ! {
         kprintln!("at {}:{}", l.file(), l.line());
     }
     backtrace(crate::arch::current_fp());
-    kprintln!("\nThe system has been halted. Use `cargo xtask debug` to attach GDB.");
+    kprintln!("\nThe system has been halted. Use `cargo gom debug` to attach GDB.");
     hal::halt_forever()
 }
 

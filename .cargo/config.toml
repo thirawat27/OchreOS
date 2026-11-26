@@ -1,5 +1,8 @@
 [alias]
-xtask = "run --quiet --package xtask --"
+# `cargo gom <command>` is the build / run / test tool of the project (see gom/).
+gom = "run --quiet --package gom --"
+# Old name, kept so existing habits and scripts keep working.
+xtask = "run --quiet --package gom --"
 
 [target.x86_64-unknown-none]
 rustflags = ["-C", "relocation-model=static", "-C", "code-model=kernel", "-C", "force-frame-pointers=yes"]

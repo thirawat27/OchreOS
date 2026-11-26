@@ -75,14 +75,14 @@ Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 plus th
 ### Commands
 
 ```sh
-cargo xtask build  --arch x86_64      # kernel + apps + initrd + bootable image
-cargo xtask run    --arch aarch64     # build and start QEMU
-cargo xtask run    --arch x86_64 --smp 4 --mem 1G
-cargo xtask test   --arch all         # headless smoke tests (serial markers + screenshot)
-cargo xtask debug  --arch x86_64      # QEMU with a GDB stub on :1234, CPU halted
-cargo xtask image  --arch x86_64      # only rebuild the boot image
-cargo xtask disk   --arch x86_64 --force   # recreate the FAT32 /home data disk
-cargo xtask new-app hello             # scaffold a new app (see SDK below)
+cargo gom build  --arch x86_64      # kernel + apps + initrd + bootable image
+cargo gom run    --arch aarch64     # build and start QEMU
+cargo gom run    --arch x86_64 --smp 4 --mem 1G
+cargo gom test   --arch all         # headless smoke tests (serial markers + screenshot)
+cargo gom debug  --arch x86_64      # QEMU with a GDB stub on :1234, CPU halted
+cargo gom image  --arch x86_64      # only rebuild the boot image
+cargo gom disk   --arch x86_64 --force   # recreate the FAT32 /home data disk
+cargo gom new-app hello             # scaffold a new app (see SDK below)
 ```
 
 Useful options for `run` / `test`:
@@ -107,29 +107,29 @@ everything is much faster.
 
 DOOM is GPL-2.0 and is built as a separate program; no game data is shipped. Put a WAD
 (`doom1.wad`, `freedoom1.wad`, `doom.wad`, …) in `/home/Games` (or `/home`, `/usb`), or run
-`OCHRE_DOOM_WAD=/path/to/doom1.wad cargo xtask disk --force` to copy one onto the data disk.
+`OCHRE_DOOM_WAD=/path/to/doom1.wad cargo gom disk --force` to copy one onto the data disk.
 On Debian / Ubuntu, `sudo apt-get install doom-wad-shareware` (or `freedoom`) provides one that
-`xtask` picks up automatically.
+`gom` picks up automatically.
 
 ### Real hardware
 
-`cargo xtask image --arch x86_64` produces a hybrid BIOS/UEFI ISO (Limine). Write it to a USB
+`cargo gom image --arch x86_64` produces a hybrid BIOS/UEFI ISO (Limine). Write it to a USB
 stick with `dd` and boot an x86-64 PC with UEFI. **Back up your data and use a spare
 machine** — this is a young OS.
 
-**Raspberry Pi 4** (experimental, untested on a real board): `cargo xtask image --board rpi4`
+**Raspberry Pi 4** (experimental, untested on a real board): `cargo gom image --board rpi4`
 writes `build/ochre-rpi4.img` (FAT32 boot partition with Limine, kernel and initrd) and a
 `README-RPI4.txt` explaining how to add the [pftf/RPi4 UEFI firmware](https://github.com/pftf/RPi4/releases)
 (not included). The kernel boots from ACPI or a device tree, supports the GIC-400 (GICv2),
-PL011 console and PSCI over `smc`; it is exercised in QEMU with `cargo xtask test --board rpi4`
+PL011 console and PSCI over `smc`; it is exercised in QEMU with `cargo gom test --board rpi4`
 and the `OCHRE_GIC=2` / `OCHRE_ACPI=off` switches. The Pi's USB 3 controller, Ethernet and SD
 card have no drivers yet, so there is no persistent `/home` there.
 
 ## Writing an app (SDK)
 
 ```sh
-cargo xtask new-app hello
-cargo xtask build --arch aarch64
+cargo gom new-app hello
+cargo gom build --arch aarch64
 ```
 
 An app is a `no_std` crate using `rt` (runtime), `ui` (widgets) and `gfx` (drawing):
@@ -170,7 +170,7 @@ apps/          The applications
 assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
 art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
 third_party/   Limine bootloader (and other vendored code with its own licence)
-xtask/         Build, image, QEMU and test automation
+gom/         Build, image, QEMU and test automation
 docs/          Architecture notes and screenshots
 ```
 
@@ -215,7 +215,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
   ตั้งค่า เครื่องคิดเลข เกม 3D Studio และ DOOM
 - **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
 - **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
-- **ทดลองรัน**: `cargo xtask run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
+- **ทดลองรัน**: `cargo gom run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
 - **สถานะ**: ทดสอบบน QEMU เท่านั้น ยังไม่ได้ทดสอบบนเครื่องจริง ส่วน Raspberry Pi 4 ทดสอบได้เฉพาะ
   ใน QEMU (มีไฟล์ image สำหรับ SD card แต่ยังไม่มีไดรเวอร์ USB/Ethernet/SD ของบอร์ด)
 

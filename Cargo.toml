@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "xtask",
+    "gom",
     "kernel",
     "libs/*",
     "apps/*",
 ]
-# Members that build and test on the host (the rest are cross-compiled by xtask).
-default-members = ["xtask", "libs/abi"]
+# Members that build and test on the host (the rest are cross-compiled by gom).
+default-members = ["gom", "libs/abi"]
 
 [workspace.package]
 version = "0.1.0"

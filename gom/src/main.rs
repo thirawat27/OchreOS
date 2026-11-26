@@ -1,4 +1,4 @@
-//! Build tooling for Ochre: `cargo xtask <command>`.
+//! Build tooling for Ochre: `cargo gom <command>`.
 //!
 //! Commands:
 //!   build   [--arch A] [--debug]            kernel + apps + initrd + boot image
@@ -168,8 +168,8 @@ fn parse_opts(args: &[String]) -> Opts {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo xtask <build|run|debug|test|image|disk|new-app|clean> [options]");
-        println!("see xtask/src/main.rs for options");
+        println!("usage: cargo gom <build|run|debug|test|image|disk|new-app|clean> [options]");
+        println!("see gom/src/main.rs for options");
         exit(0)
     };
     let opts = parse_opts(&args[1..]);
@@ -231,7 +231,7 @@ fn main() {
         }
         "new-app" => {
             let Some(name) = opts.positional.first() else {
-                eprintln!("usage: cargo xtask new-app NAME");
+                eprintln!("usage: cargo gom new-app NAME");
                 exit(2)
             };
             image::new_app(name);

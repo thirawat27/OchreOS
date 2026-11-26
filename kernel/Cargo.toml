@@ -12,7 +12,7 @@ bench = false
 
 [features]
 default = []
-# Extra runtime checks (deadlock detection, poisoning) — enabled by `cargo xtask build --debug`.
+# Extra runtime checks (deadlock detection, poisoning) — enabled by `cargo gom build --debug`.
 debug-checks = []
 
 [dependencies]

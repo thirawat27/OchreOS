@@ -155,7 +155,7 @@ spaces with ASIDs on ARM.
 ## Testing
 
 - Host unit tests: `cargo test -p abi -p gfx -p text -p image -p fat`.
-- `cargo xtask test --arch all`: boots QEMU headless, waits for the serial markers
+- `cargo gom test --arch all`: boots QEMU headless, waits for the serial markers
   (`Ochre boot OK`, `desktop: ready`, `selftest: PASS`, plus `OCHRE_TEST_MARKERS`), takes a
   screenshot through QMP and fails on a kernel panic or blank screen.
 - `apps/selftest` checks preemption, NX, bad pointers, W^X, FPU isolation, threads, futexes

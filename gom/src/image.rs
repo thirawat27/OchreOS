@@ -237,7 +237,7 @@ you must add the community UEFI firmware to the same FAT32 partition.
    bcm2711-rpi-4-b.dtb, overlays/, firmware/ ...). Keep the EFI/ and boot/
    folders that are already here.
    (Or set OCHRE_RPI4_FIRMWARE=<extracted folder> when running
-   `cargo xtask image --board rpi4` and the files are copied for you.)
+   `cargo gom image --board rpi4` and the files are copied for you.)
 3. Write the image to the card (e.g. `dd if=ochre-rpi4.img of=/dev/sdX bs=4M`,
    or balenaEtcher / Raspberry Pi Imager \"Use custom\"), or copy the files
    from build/rpi4-sd/ onto any FAT32-formatted card.
@@ -593,7 +593,7 @@ fn main() -> i32 {{
     )
     .unwrap();
     println!("created apps/{name}.");
-    println!("  * `cargo xtask build --arch <arch>` builds it and packs it into /sys/apps (it shows up in the Start menu).");
+    println!("  * `cargo gom build --arch <arch>` builds it and packs it into /sys/apps (it shows up in the Start menu).");
     println!("  * To install it on a running system instead, copy target/<arch-target>/release/{name}");
     println!("    (x86_64-unknown-linux-musl or aarch64-unknown-none) into /home/apps on the data disk or a USB stick.");
 }

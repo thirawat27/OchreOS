@@ -21,5 +21,5 @@ MIT license.
 No game data is included. DOOM needs an IWAD such as `doom1.wad` (the
 shareware episode) or `freedoom1.wad` / `freedoom2.wad` from
 <https://freedoom.github.io>. WAD files must never be committed to this
-repository; `cargo xtask` can copy one onto the data disk (see
+repository; `cargo gom` can copy one onto the data disk (see
 `OCHRE_DOOM_WAD`).

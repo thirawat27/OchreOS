@@ -164,6 +164,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gom"
+version = "0.1.0"
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -483,7 +487,3 @@ dependencies = [
  "text",
  "ui",
 ]
-
-[[package]]
-name = "xtask"
-version = "0.1.0"

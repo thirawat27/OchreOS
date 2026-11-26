@@ -39,17 +39,17 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: Build kernel, apps and boot image
-        run: cargo xtask build --arch ${{ matrix.arch }}
+        run: cargo gom build --arch ${{ matrix.arch }}
       - name: Smoke test (boots, self-test, desktop up, screenshot)
         env:
           OCHRE_TEST_MARKERS: "selftest: PASS"
-        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 180
+        run: cargo gom test --arch ${{ matrix.arch }} --timeout 180
       - name: Stress test (threads, futexes, mmap, process spawn/kill for 25 s)
         env:
           OCHRE_TEST_MARKERS: "selftest: PASS"
           OCHRE_TEST_MARKERS_AFTER: "stress: PASS"
           OCHRE_TEST_SCRIPT: tests/stress-${{ matrix.arch }}.txt
-        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 240
+        run: cargo gom test --arch ${{ matrix.arch }} --timeout 240
       - name: Convert screenshot
         if: always()
         run: |
