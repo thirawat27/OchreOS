@@ -19,6 +19,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
+name = "browser"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
 name = "calc"
 version = "0.1.0"
 dependencies = [
@@ -56,6 +68,18 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "fat"
 version = "0.1.0"
+
+[[package]]
+name = "files"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
 
 [[package]]
 name = "foldhash"
@@ -96,6 +120,18 @@ name = "image"
 version = "0.1.0"
 dependencies = [
  "miniz_oxide",
+]
+
+[[package]]
+name = "imageview"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
 ]
 
 [[package]]
@@ -142,6 +178,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "notepad"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
+name = "paint"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
 name = "rt"
 version = "0.1.0"
 dependencies = [
@@ -156,12 +216,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "settings"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
+name = "shot"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
 name = "snake"
 version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
  "rt",
+ "ui",
+]
+
+[[package]]
+name = "taskmgr"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
  "ui",
 ]
 
@@ -202,6 +298,18 @@ dependencies = [
  "image",
  "rt",
  "text",
+]
+
+[[package]]
+name = "wavplay"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "image",
+ "rt",
+ "text",
+ "ui",
 ]
 
 [[package]]
