@@ -16,7 +16,8 @@
 //! Environment: OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU=<model> (aarch64 QEMU machine),
 //! OCHRE_USB_HID=1, OCHRE_AUDIO=<backend>, OCHRE_AUDIO_DEV=hda|virtio|none,
 //! OCHRE_AUDIO_WAV=<file>, OCHRE_TEST_MARKERS=a,b, OCHRE_TEST_SCRIPT=<file>,
-//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>.
+//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>,
+//! OCHRE_BOOT_ENTRY=normal|verbose|safe|recovery (default Limine menu entry of the boot image).
 
 mod image;
 mod qemu;

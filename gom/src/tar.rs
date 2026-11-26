@@ -2,11 +2,26 @@
 
 pub struct Tar {
     pub data: Vec<u8>,
+    /// Every file added: (path, size, SHA-256), for [`Tar::manifest`].
+    files: Vec<(String, usize, [u8; 32])>,
 }
 
 impl Tar {
     pub fn new() -> Tar {
-        Tar { data: Vec::new() }
+        Tar { data: Vec::new(), files: Vec::new() }
+    }
+
+    /// The system file manifest (`/sys/manifest.txt`): a few `#` comment
+    /// lines, then `<sha256 hex>  <size>  /sys/<path>` for every file added
+    /// so far, sorted by path.
+    pub fn manifest(&self, system: &str) -> String {
+        let mut files: Vec<&(String, usize, [u8; 32])> = self.files.iter().collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut s = format!("# Ochre system file manifest\n# {}\n# sha256  size  path\n", system);
+        for (path, size, hash) in files {
+            s.push_str(&format!("{}  {}  /sys/{}\n", sha256::hex(hash), size, path));
+        }
+        s
     }
 
     fn header(&mut self, name: &str, size: usize, kind: u8, mode: u32) {
@@ -40,6 +55,7 @@ impl Tar {
     }
 
     pub fn add_file(&mut self, name: &str, data: &[u8]) {
+        self.files.push((name.to_string(), data.len(), sha256::digest(data)));
         self.header(name, data.len(), b'0', 0o644);
         self.data.extend_from_slice(data);
         let pad = (512 - data.len() % 512) % 512;
