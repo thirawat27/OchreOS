@@ -249,7 +249,7 @@ pub fn file_icon(name: &str) -> Icon {
         Icon::Music
     } else if n.ends_with(".txt") || n.ends_with(".md") || n.ends_with(".ini") || n.ends_with(".conf") || n.ends_with(".log") {
         Icon::Document
-    } else if !n.contains('.') || n.ends_with(".exe") {
+    } else if !n.contains('.') {
         Icon::App
     } else {
         Icon::Document
@@ -280,7 +280,6 @@ pub fn app_for(path: &str) -> Option<&'static str> {
         "wav" => "wavplay",
         "htm" | "html" => "browser",
         "wad" => "doom",
-        "exe" => "winrun",
         "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "notepad",
         _ => return None,
     })
