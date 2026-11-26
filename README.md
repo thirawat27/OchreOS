@@ -211,7 +211,7 @@ Results on QEMU (AArch64 unless noted):
 |---|---|---|
 | M0–M6 | boots, self-test (preemption, NX, bad pointers, W^X, FPU, threads), desktop, apps, clipboard | ✓ x86_64 + AArch64 (CI smoke test) |
 | M7 | `ps` shows apps on all 4 cores; stress test (8 threads, mmap, futexes, 2 children/s spawned and killed) | ✓ 25 s on both archs (CI); 10 min run below |
-| M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` |
+| M8 | Notepad → Save → reboot → `cat` shows the file; on the host `debugfs` reads it from the ext4 disk image and `e2fsck -fn` is clean | ✓ `m8-notepad-save.txt` + `m8-after-reboot.txt` (keyboard-only for x86_64: `m8-*-kbd.txt`) |
 | M9 | PrintScreen → `/home/Pictures/Screenshot ….png` (16-bit RGB, opens on Linux), toast opens it in Photos | ✓ `m9-screenshot.txt` |
 | M10 | USB keyboard, tablet and flash drive on `qemu-xhci`, hot-plug | ✓ both archs (`OCHRE_USB_HID=1`) |
 | M11 | `cargo gom new-app hello`, ELF on a USB stick → `cp` to `/home/apps` → appears in Start, runs | ✓ `m11-install-from-usb.txt` |
