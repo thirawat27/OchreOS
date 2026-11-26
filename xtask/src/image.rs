@@ -329,6 +329,7 @@ pub fn data_disk_path(arch: Arch) -> PathBuf {
 pub fn make_data_disk(arch: Arch, force: bool) {
     let p = data_disk_path(arch);
     if p.exists() && !force {
+        install_doom_wad(&p);
         return;
     }
     let size: u64 = 256 << 20;
@@ -350,7 +351,53 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     if wav.exists() {
         mcopy(&spec, &wav, "::/Music/chime.wav");
     }
+    install_doom_wad(&p);
     println!("created data disk {}", p.display());
+}
+
+/// The DOOM IWAD to put on the data disk: `$OCHRE_DOOM_WAD`, `build/doom1.wad`
+/// or one installed by the host's package manager (doom-wad-shareware,
+/// freedoom). WADs are never committed and never go into the initrd.
+fn doom_wad() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("OCHRE_DOOM_WAD").filter(|p| !p.is_empty()) {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+        eprintln!("warning: OCHRE_DOOM_WAD={} does not exist", p.display());
+        return None;
+    }
+    let local = build_dir().join("doom1.wad");
+    if local.is_file() {
+        return Some(local);
+    }
+    let sys = Path::new("/usr/share/games/doom");
+    let mut found: Vec<PathBuf> = fs::read_dir(sys)
+        .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wad")) && p.is_file()).collect())
+        .unwrap_or_default();
+    let rank = |p: &PathBuf| {
+        let n = p.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        ["doom1.wad", "freedoom1.wad", "freedoom2.wad", "doom.wad", "doom2.wad"].iter().position(|w| *w == n).unwrap_or(99)
+    };
+    found.sort_by_key(|p| (rank(p), p.clone()));
+    found.into_iter().next()
+}
+
+/// Copy the DOOM WAD (if one is available) to /Games on the data disk.
+fn install_doom_wad(disk: &Path) {
+    let Some(wad) = doom_wad() else { return };
+    let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+    let spec = format!("{}@@1048576", disk.display());
+    let dst = format!("::/Games/{name}");
+    let quiet = |tool: &str, args: &[&str]| {
+        Command::new(tool).args(args).env("MTOOLS_SKIP_CHECK", "1").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    };
+    if quiet("mdir", &["-b", "-i", &spec, &dst]) {
+        return;
+    }
+    quiet("mmd", &["-i", &spec, "::/Games"]);
+    mcopy(&spec, &wad, &dst);
+    println!("copied {} to /home/Games on {}", wad.display(), disk.display());
 }
 
 pub fn new_app(name: &str) {
