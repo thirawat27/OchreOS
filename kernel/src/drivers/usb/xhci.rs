@@ -283,7 +283,8 @@ impl EventRing {
         }
         dma_barrier();
         let off = self.deq * 16;
-        let ev = [dma_r32(&self.buf, off), dma_r32(&self.buf, off + 4), dma_r32(&self.buf, off + 8), dma_r32(&self.buf, off + 12)];
+        let ev =
+            [dma_r32(&self.buf, off), dma_r32(&self.buf, off + 4), dma_r32(&self.buf, off + 8), dma_r32(&self.buf, off + 12)];
         self.deq += 1;
         if self.deq == EVENT_TRBS {
             self.deq = 0;
@@ -409,14 +410,35 @@ impl Device {
         self.control_locked(&ep0, rt, req, value, index, len, dir_in)
     }
 
-    fn control_locked(&self, ep0: &Endpoint, rt: u8, req: u8, value: u16, index: u16, len: usize, dir_in: bool) -> Result<usize, UsbError> {
+    fn control_locked(
+        &self,
+        ep0: &Endpoint,
+        rt: u8,
+        req: u8,
+        value: u16,
+        index: u16,
+        len: usize,
+        dir_in: bool,
+    ) -> Result<usize, UsbError> {
         let setup = rt as u64 | (req as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (len as u64) << 48;
-        let trt = if len == 0 { 0 } else if dir_in { 3 } else { 2 };
+        let trt = if len == 0 {
+            0
+        } else if dir_in {
+            3
+        } else {
+            2
+        };
         let mut td = Vec::with_capacity(3);
         td.push(TrbSpec { param: setup, status: 8, control: trb_type(TRB_SETUP) | TRB_IDT | trt << 16, off: 0, len: 0 });
         if len > 0 {
             let dir = if dir_in { TRB_DIR_IN } else { 0 };
-            td.push(TrbSpec { param: self.ctrl_buf.pa as u64, status: len as u32, control: trb_type(TRB_DATA) | TRB_ISP | dir, off: 0, len });
+            td.push(TrbSpec {
+                param: self.ctrl_buf.pa as u64,
+                status: len as u32,
+                control: trb_type(TRB_DATA) | TRB_ISP | dir,
+                off: 0,
+                len,
+            });
         }
         // The status stage runs in the opposite direction of the data stage.
         let sdir = if len == 0 || !dir_in { TRB_DIR_IN } else { 0 };
@@ -439,7 +461,13 @@ impl Device {
             let n = (len - pos).min(0x10000 - (pa & 0xffff));
             let left_after = len - pos - n;
             let td_size = left_after.div_ceil(mps).min(31) as u32;
-            td.push(TrbSpec { param: pa as u64, status: n as u32 | td_size << 17, control: trb_type(TRB_NORMAL) | TRB_ISP | TRB_CH, off: pos, len: n });
+            td.push(TrbSpec {
+                param: pa as u64,
+                status: n as u32 | td_size << 17,
+                control: trb_type(TRB_NORMAL) | TRB_ISP | TRB_CH,
+                off: pos,
+                len: n,
+            });
             pos += n;
             if pos >= len {
                 break;
@@ -469,8 +497,12 @@ impl Device {
     /// Start a self-requeueing interrupt-IN transfer of `len` bytes on
     /// endpoint `addr`; `cb` runs on the event thread with each report.
     pub fn start_interrupt_in(&self, addr: u8, len: usize, cb: ReportFn) -> bool {
-        let Some(ep) = self.ep(super::dci(addr)) else { return false };
-        let Some(buf) = DmaBuf::new(len) else { return false };
+        let Some(ep) = self.ep(super::dci(addr)) else {
+            return false;
+        };
+        let Some(buf) = DmaBuf::new(len) else {
+            return false;
+        };
         *ep.intr.lock() = Some(IntrPipe { buf, len, cb, trb: 0, errors: 0 });
         self.hc.queue_intr(self, &ep);
         true
@@ -539,7 +571,9 @@ pub fn probe_all() {
     for d in pci::find(|d| d.class == 0x0c && d.subclass == 0x03 && d.prog_if == 0x30) {
         let idx = COUNT.fetch_add(1, Ordering::Relaxed);
         sched::spawn_kernel("xhci", move || {
-            let Some(hc) = Xhci::start(d, idx) else { return };
+            let Some(hc) = Xhci::start(d, idx) else {
+                return;
+            };
             sched::spawn_kernel("xhci-evt", move || hc.event_loop());
             hc.worker();
         });
@@ -929,8 +963,12 @@ impl Xhci {
         // Synchronous transfer completion.
         {
             let mut pg = ep.pending.lock();
-            let Some(p) = pg.as_mut().filter(|p| p.result.is_none()) else { return };
-            let Some(i) = p.trbs.iter().position(|t| t.0 == trb) else { return };
+            let Some(p) = pg.as_mut().filter(|p| p.result.is_none()) else {
+                return;
+            };
+            let Some(i) = p.trbs.iter().position(|t| t.0 == trb) else {
+                return;
+            };
             let (_, off, len) = p.trbs[i];
             let last = i + 1 == p.trbs.len();
             match cc {
@@ -964,7 +1002,13 @@ impl Xhci {
         if p.trb != 0 {
             return;
         }
-        let t = TrbSpec { param: p.buf.pa as u64, status: p.len as u32, control: trb_type(TRB_NORMAL) | TRB_ISP | TRB_IOC, off: 0, len: p.len };
+        let t = TrbSpec {
+            param: p.buf.pa as u64,
+            status: p.len as u32,
+            control: trb_type(TRB_NORMAL) | TRB_ISP | TRB_IOC,
+            off: 0,
+            len: p.len,
+        };
         p.trb = ep.ring.lock().push_td(&[t])[0];
         drop(ip);
         self.ring_doorbell(dev.slot, ep.dci as u32);
@@ -1261,7 +1305,8 @@ impl Xhci {
         self.write_slot_ctx(&dev, 1);
         self.write_ep_ctx(&dev, &ep0);
         dma_barrier();
-        self.command(dev.in_ctx.pa as u64, trb_type(TRB_ADDRESS_DEVICE) | (slot as u32) << 24).map_err(|_| "Address Device failed")?;
+        self.command(dev.in_ctx.pa as u64, trb_type(TRB_ADDRESS_DEVICE) | (slot as u32) << 24)
+            .map_err(|_| "Address Device failed")?;
         sched::sleep_ms(2);
 
         // The real EP0 max packet size is in the first 8 bytes of the device descriptor.
@@ -1277,7 +1322,8 @@ impl Xhci {
             self.clear_input_ctl(&dev, 0, 0b10);
             self.write_ep_ctx(&dev, &ep0);
             dma_barrier();
-            self.command(dev.in_ctx.pa as u64, trb_type(TRB_EVALUATE_CTX) | (slot as u32) << 24).map_err(|_| "Evaluate Context failed")?;
+            self.command(dev.in_ctx.pa as u64, trb_type(TRB_EVALUATE_CTX) | (slot as u32) << 24)
+                .map_err(|_| "Evaluate Context failed")?;
         }
         let n = dev
             .control_in(super::RT_DEV_IN, super::REQ_GET_DESCRIPTOR, (super::DESC_DEVICE as u16) << 8, 0, &mut b)
@@ -1368,7 +1414,9 @@ impl Xhci {
     /// The device on port `p` went away: detach its drivers and free the slot.
     fn detach(&'static self, p: u8) {
         let state = core::mem::replace(&mut self.ports.lock()[p as usize], PortState::Empty);
-        let PortState::Device(slot) = state else { return };
+        let PortState::Device(slot) = state else {
+            return;
+        };
         let dev = self.slots.lock()[slot as usize].take();
         if let Some(dev) = dev {
             dev.gone.store(true, Ordering::Release);
@@ -1400,7 +1448,13 @@ impl Xhci {
         self.reset_endpoint(&dev, &ep);
         if halted {
             if let Some(d) = ep.desc {
-                let _ = dev.control_out(super::RT_EP_OUT, super::REQ_CLEAR_FEATURE, super::FEATURE_ENDPOINT_HALT, d.address as u16, &[]);
+                let _ = dev.control_out(
+                    super::RT_EP_OUT,
+                    super::REQ_CLEAR_FEATURE,
+                    super::FEATURE_ENDPOINT_HALT,
+                    d.address as u16,
+                    &[],
+                );
             }
         }
         if errors > 1 {

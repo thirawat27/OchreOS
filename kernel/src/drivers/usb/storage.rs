@@ -26,7 +26,11 @@ const IO_TIMEOUT_MS: u64 = 20_000;
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn matches(i: &InterfaceDesc) -> bool {
-    i.class == 8 && i.subclass == 6 && i.protocol == 0x50 && i.find_ep(KIND_BULK, true).is_some() && i.find_ep(KIND_BULK, false).is_some()
+    i.class == 8
+        && i.subclass == 6
+        && i.protocol == 0x50
+        && i.find_ep(KIND_BULK, true).is_some()
+        && i.find_ep(KIND_BULK, false).is_some()
 }
 
 #[derive(Debug)]
@@ -157,7 +161,9 @@ impl UsbStorage {
                     }
                 }
                 Err(ScsiError::Usb(UsbError::Gone)) => return Err(ScsiError::Usb(UsbError::Gone)),
-                Err(e) if tries < 1 => klog!("{}: command {:#04x}: {:?}, retrying", self.name, cdb[0], e),
+                Err(e) if tries < 1 => {
+                    klog!("{}: command {:#04x}: {:?}, retrying", self.name, cdb[0], e)
+                }
                 r => return r,
             }
             tries += 1;

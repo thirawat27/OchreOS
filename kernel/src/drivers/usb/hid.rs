@@ -291,7 +291,9 @@ impl Hid {
             }
         }
         self.set_buttons(b);
-        let (Some(x), Some(y)) = (l.x.extract(data), l.y.extract(data)) else { return };
+        let (Some(x), Some(y)) = (l.x.extract(data), l.y.extract(data)) else {
+            return;
+        };
         let wheel = l.wheel.and_then(|w| w.extract(data)).unwrap_or(0);
         if l.x.relative {
             if x != 0 || y != 0 || wheel != 0 {
@@ -373,7 +375,15 @@ pub fn attach(dev: &Arc<Device>, i: &InterfaceDesc) -> Option<Box<dyn ClassDrive
         klog!("usb-hid: slot {}: could not start the interrupt pipe", dev.slot);
         return None;
     }
-    klog!("usb-hid: slot {} interface {}: {} {:04x}:{:04x}, endpoint {:#x}", dev.slot, i.number, what, d.vendor, d.product, ep.address);
+    klog!(
+        "usb-hid: slot {} interface {}: {} {:04x}:{:04x}, endpoint {:#x}",
+        dev.slot,
+        i.number,
+        what,
+        d.vendor,
+        d.product,
+        ep.address
+    );
     Some(Box::new(HidDriver(hid)))
 }
 
@@ -417,7 +427,9 @@ mod repeat {
     fn run() {
         loop {
             WQ.wait_until(|| HELD.lock().is_some());
-            let Some((code, next)) = *HELD.lock() else { continue };
+            let Some((code, next)) = *HELD.lock() else {
+                continue;
+            };
             if now_ns() >= next {
                 let mut h = HELD.lock();
                 if *h == Some((code, next)) {
