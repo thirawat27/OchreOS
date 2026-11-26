@@ -1,0 +1,27 @@
+sleep 6000
+key meta_l
+sleep 2500
+type terminal
+sleep 800
+key ret
+sleep 4000
+type run winrun /home/win/files.exe alpha beta
+sleep 3000
+key ret
+sleep 6000
+shot win_files
+key meta_l
+sleep 2500
+type terminal
+sleep 800
+key ret
+sleep 4000
+type run winrun /home/win/input.exe
+sleep 3000
+key ret
+sleep 4000
+type Ochre
+sleep 2000
+key ret
+sleep 3000
+shot win_input

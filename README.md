@@ -57,6 +57,7 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 | **Calculator**, **Mines**, **Snake** | |
 | **Screenshot** | <kbd>PrintScreen</kbd> → 16-bit PNG in `/home/Pictures`, with a toast |
 | **3D Studio** | Software 3D renderer (z-buffer, Blinn-Phong): torus knot, planet, cubes |
+| **winrun** | Runs simple 64-bit Windows console programs (`.exe`) in a console window, and their message boxes; see below |
 | **DOOM** | [doomgeneric](https://github.com/ozkl/doomgeneric) port with its own small libc, sound effects and a friendly "WAD not found" screen (you supply the WAD, see below) |
 
 Keyboard: <kbd>Win</kbd> Start · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
@@ -122,6 +123,30 @@ fades in. **Press any key within 2 seconds of the bootloader starting** to open 
 *verbose boot* (shows the kernel log instead of the splash) and *safe mode* (one CPU).
 Shutting down or restarting shows the same screen with a status line. The artwork is
 `assets/boot/{splash,menu}.png`, made by `tools/boot/gen_splash.py`.
+
+### Windows programs (winrun)
+
+`winrun <program.exe> [args]` (or double-clicking an `.exe` in Files) runs 64-bit (x86-64)
+Windows console programs on the x86_64 build. It maps the PE32+ image itself, relocates it,
+and links its imports against small kernel32 / msvcrt (and Universal CRT) / user32 shims
+written in Rust (`apps/winrun/src/win`). Sections get W^X permissions with `mprotect`;
+`gs:`-relative TEB reads in the program's code are redirected to an emulated TEB. The
+program's output appears in a console window (colours, input line for `ReadFile` / `fgets` /
+`_getch`) that stays open after the program exits and shows the exit code;
+`MessageBoxA/W` become Ochre dialogs. Paths map `C:\` to `/` and `D:\` to `/usb`.
+
+What works: C programs built with MinGW-w64 against msvcrt (printf family incl. floats,
+scanf, stdio files, malloc, qsort, time, math, command line and environment,
+`CreateFile`/`ReadFile`/`WriteFile`/`FindFirstFile`, heaps, `VirtualAlloc`, threads,
+events, critical sections, TLS, console API). Imports without a shim resolve to a stub
+that logs `DLL!name` and returns 0, so programs fail gracefully.
+Not supported: windows and GDI (anything beyond message boxes), COM, .NET, DirectX,
+C++ exceptions and SEH (no unwinder), 32-bit x86 and ARM programs, programs without a
+relocation table. On AArch64, winrun explains that Windows programs need an x86-64 PC.
+
+Test programs: `tests/win/*.c`, built with `sh tests/win/build.sh --install`
+(`apt install gcc-mingw-w64-x86-64 mtools`; copies them to `/home/win` on the x86_64 data
+disk), checked by `tests/win-*-x86_64.txt`.
 
 ### Real hardware
 
