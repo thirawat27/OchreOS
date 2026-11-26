@@ -21,6 +21,7 @@ gfx = { path = "../libs/gfx" }
 text = { path = "../libs/text" }
 image = { path = "../libs/image" }
 fat = { path = "../libs/fat" }
+ext4 = { path = "../libs/ext4" }
 linked_list_allocator = { version = "0.10.6", default-features = false, features = ["const_mut_refs"] }
 # TCP/IP stack (Ethernet + IPv4, TCP/UDP/ICMP, DHCPv4 and DNS clients).
 smoltcp = { version = "0.14", default-features = false, features = [

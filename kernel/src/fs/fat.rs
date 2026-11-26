@@ -164,6 +164,9 @@ fn try_mount(d: Arc<dyn BlockDevice>) -> Option<Arc<FatVolume>> {
 pub fn disk_added(d: Arc<dyn BlockDevice>) {
     let removable = d.removable();
     for part in block::partitions(&d) {
+        if super::ext4::partition_added(&part, removable) {
+            continue;
+        }
         let Some(vol) = try_mount(part.clone()) else { continue };
         let label = vol.label.clone();
         let is_boot = label.eq_ignore_ascii_case("OCHRE BOOT") || {
@@ -172,7 +175,7 @@ pub fn disk_added(d: Arc<dyn BlockDevice>) {
             let root = g.root();
             g.lookup(root, "boot").and_then(|b| g.lookup(b, "kernel")).is_ok()
         };
-        let have_home = super::mounts().iter().any(|m| m.0 == "/home" && m.2 == "fat32");
+        let have_home = super::mounts().iter().any(|m| m.0 == "/home" && (m.2 == "fat32" || m.2 == "ext4"));
         let target = if removable {
             Some("/usb")
         } else if label.eq_ignore_ascii_case("OCHRE HOME") || (!have_home && !is_boot) {

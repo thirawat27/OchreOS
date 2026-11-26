@@ -973,7 +973,12 @@ impl<D: BlockDev> Ext4Fs<D> {
         if self.ro_reason.is_some() {
             return Ok(());
         }
-        self.cache.write_data(&self.dev)?;
+        let data = self.cache.dirty_blocks(Kind::Data);
+        if data.is_empty() && self.cache.dirty_meta_count() == 0 && !self.sb_dirty && self.dirty_groups.is_empty() {
+            self.pending_free.clear();
+            return Ok(());
+        }
+        self.cache.write_back(&self.dev, &data)?;
         if !self.dirty_groups.is_empty() || self.sb_dirty {
             self.write_group_descs()?;
             self.sb_dirty = true;

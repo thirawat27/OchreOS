@@ -9,7 +9,7 @@
 //!           [--board rpi4]                  ...or boot the RPi4 SD image on an RPi4-like QEMU virt
 //!   image   [--arch A] [--board rpi4]       only (re)build the boot image; `--board rpi4`
 //!                                           makes a Raspberry Pi 4 SD-card image (build/ochre-rpi4.img)
-//!   disk    [--arch A] [--force]            create the FAT32 /home data disk
+//!   disk    [--arch A] [--force]            create the ext4 /home data disk
 //!   new-app NAME                            scaffold an application crate
 //!   clean
 //!

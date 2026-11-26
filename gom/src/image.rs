@@ -313,7 +313,7 @@ pub fn make_rpi4_image(o: &Opts) -> PathBuf {
     let size_mb = 64 + tree_size(&sd) / (1 << 20) * 2;
     let size = size_mb << 20;
     let _ = fs::remove_file(&img);
-    mbr_image(&img, size);
+    mbr_image(&img, size, 0x0c);
     let spec = format!("{}@@1048576", img.display());
     let sectors = (size - (1 << 20)) / 512;
     mtools("mformat", &["-i", &spec, "-F", "-v", "OCHRE RPI4", "-T", &sectors.to_string(), "-h", "64", "-s", "32", "-H", "2048", "::"]);
@@ -454,14 +454,15 @@ fn gpt_image(path: &Path, size: u64, esp: bool) {
     fs::write(path, d).unwrap();
 }
 
-/// Disk with an MBR and one FAT32 partition (type 0x0C) at 1 MiB.
-fn mbr_image(path: &Path, size: u64) {
+/// Disk with an MBR and one partition of type `kind` (0x0C FAT32, 0x83
+/// Linux) at 1 MiB.
+fn mbr_image(path: &Path, size: u64, kind: u8) {
     let sectors = size / 512;
     let mut f = fs::File::create(path).unwrap();
     use std::io::{Seek, SeekFrom, Write};
     let mut mbr = [0u8; 512];
     let e = 446;
-    mbr[e + 4] = 0x0c;
+    mbr[e + 4] = kind;
     mbr[e + 1] = 0xfe;
     mbr[e + 2] = 0xff;
     mbr[e + 3] = 0xff;
@@ -482,33 +483,75 @@ pub fn data_disk_path(arch: Arch) -> PathBuf {
     build_dir().join(format!("home-{}.img", arch.name()))
 }
 
+/// Byte offset of the /home partition on the data disk.
+const DATA_PART_OFFSET: u64 = 1 << 20;
+
+/// Whether the data disk's partition holds an ext4 superblock.
+fn data_disk_is_ext4(p: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut m = [0u8; 2];
+    fs::File::open(p)
+        .and_then(|mut f| {
+            f.seek(SeekFrom::Start(DATA_PART_OFFSET + 1080))?;
+            f.read_exact(&mut m)
+        })
+        .is_ok()
+        && m == [0x53, 0xef]
+}
+
+/// The data disk's /home partition as e2fsprogs tools (debugfs, e2fsck)
+/// take it: `image?offset=1048576`.
+pub fn ext4_spec(p: &Path) -> String {
+    format!("{}?offset={}", p.display(), DATA_PART_OFFSET)
+}
+
+/// Create the /home data disk: an MBR with one Linux partition at 1 MiB
+/// holding an ext4 file system made by the host's mkfs.ext4, populated from
+/// a staging directory (initial folders, welcome text, chime, DOOM WAD).
 pub fn make_data_disk(arch: Arch, force: bool) {
     let p = data_disk_path(arch);
     if p.exists() && !force {
-        install_doom_wad(&p);
-        return;
+        if data_disk_is_ext4(&p) {
+            install_doom_wad(&p);
+            return;
+        }
+        // A FAT32 data disk from an older build: keep it aside.
+        let old = p.with_extension("fat32.img");
+        let _ = fs::rename(&p, &old);
+        println!("data disk {} is not ext4; moved it to {}", p.display(), old.display());
     }
     let size: u64 = 256 << 20;
-    mbr_image(&p, size);
-    let spec = format!("{}@@1048576", p.display());
-    let sectors = (size - (1 << 20)) / 512;
-    mtools("mformat", &["-i", &spec, "-F", "-v", "OCHRE HOME", "-T", &sectors.to_string(), "-h", "64", "-s", "32", "-H", "2048", "::"]);
-    for d in ["::/Documents", "::/Pictures", "::/apps", "::/Music"] {
-        mtools("mmd", &["-i", &spec, d]);
+    mbr_image(&p, size, 0x83);
+    let stage = build_dir().join(format!("home-staging-{}", arch.name()));
+    let _ = fs::remove_dir_all(&stage);
+    for d in ["Documents", "Pictures", "apps", "Music"] {
+        fs::create_dir_all(stage.join(d)).unwrap();
     }
-    let readme = build_dir().join("welcome.txt");
     fs::write(
-        &readme,
+        stage.join("Documents/welcome.txt"),
         "Welcome to Ochre OS!\r\n\r\nFiles in /home are stored on disk and survive a reboot.\r\nยินดีต้อนรับสู่ Ochre OS\r\n",
     )
     .unwrap();
-    mcopy(&spec, &readme, "::/Documents/welcome.txt");
     let wav = root().join("assets/sounds/chime.wav");
     if wav.exists() {
-        mcopy(&spec, &wav, "::/Music/chime.wav");
+        fs::copy(&wav, stage.join("Music/chime.wav")).unwrap();
     }
-    install_doom_wad(&p);
-    println!("created data disk {}", p.display());
+    if let Some(wad) = doom_wad() {
+        fs::create_dir_all(stage.join("Games")).unwrap();
+        let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        fs::copy(&wad, stage.join("Games").join(&name)).unwrap();
+        println!("copied {} to /home/Games", wad.display());
+    }
+    let kib = (size - DATA_PART_OFFSET) / 1024;
+    run_cmd(
+        Command::new("mkfs.ext4")
+            .args(["-q", "-F", "-L", "OCHRE HOME", "-E", &format!("offset={DATA_PART_OFFSET}"), "-d"])
+            .arg(&stage)
+            .arg(&p)
+            .arg(format!("{kib}k")),
+    );
+    let _ = fs::remove_dir_all(&stage);
+    println!("created data disk {} (ext4)", p.display());
 }
 
 /// The DOOM IWAD to put on the data disk: `$OCHRE_DOOM_WAD`, `build/doom1.wad`
@@ -539,20 +582,21 @@ fn doom_wad() -> Option<PathBuf> {
     found.into_iter().next()
 }
 
-/// Copy the DOOM WAD (if one is available) to /Games on the data disk.
+/// Copy the DOOM WAD (if one is available) to /Games on an existing data
+/// disk (with debugfs).
 fn install_doom_wad(disk: &Path) {
     let Some(wad) = doom_wad() else { return };
     let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
-    let spec = format!("{}@@1048576", disk.display());
-    let dst = format!("::/Games/{name}");
-    let quiet = |tool: &str, args: &[&str]| {
-        Command::new(tool).args(args).env("MTOOLS_SKIP_CHECK", "1").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    let spec = ext4_spec(disk);
+    let dst = format!("/Games/{name}");
+    let debugfs = |args: &[&str]| {
+        Command::new("debugfs").args(args).arg(&spec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).output().ok()
     };
-    if quiet("mdir", &["-b", "-i", &spec, &dst]) {
+    if debugfs(&["-R", &format!("stat {dst}")]).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:")) {
         return;
     }
-    quiet("mmd", &["-i", &spec, "::/Games"]);
-    mcopy(&spec, &wad, &dst);
+    debugfs(&["-w", "-R", "mkdir /Games"]);
+    debugfs(&["-w", "-R", &format!("write {} {dst}", wad.display())]);
     println!("copied {} to /home/Games on {}", wad.display(), disk.display());
 }
 
