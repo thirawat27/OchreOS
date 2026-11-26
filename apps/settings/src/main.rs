@@ -3,6 +3,7 @@
 //! mouse and system information. Changes apply immediately and persist in
 //! /home/settings.ini. `settings <page>` opens a page directly
 //! (personalization, display, sound, network, time, language, mouse, about).
+//! About has a button that opens Repair & Recovery.
 #![no_std]
 #![no_main]
 
@@ -127,6 +128,7 @@ struct App {
     // mouse
     speed: Slider,
     // about
+    recovery: Button,
     hover_accent: Option<usize>,
     hover_thumb: Option<usize>,
 }
@@ -170,6 +172,7 @@ impl App {
             tz_list,
             lang: Segmented::new(Rect::new(c.right() - 16 - 220, c.y + 20, 220, 34), &["English", "ไทย"], ui::lang() as usize),
             speed: Slider::new(Rect::new(c.x + 16, c.y + 80, c.w - 32, 28), 1, 10, rt::config_get(config::MOUSE_SPEED).clamp(1, 10) as i32),
+            recovery: Button::new(c.right() - 16 - 200, c.y + 44, 200, 34, &tr("Repair & recovery")).with_icon(Icon::Recovery),
             hover_accent: None,
             hover_thumb: None,
         };
@@ -313,6 +316,13 @@ impl App {
                     let v = self.speed.value as i64;
                     let _ = rt::config_set(config::MOUSE_SPEED, v);
                     rt::settings::store("mouse_speed", v);
+                }
+            }
+            Page::About => {
+                if self.recovery.event(e) {
+                    if let Err(e) = rt::proc::spawn("recovery", &[]) {
+                        dialog::error(&tr("Settings"), &format!("{}: {}", tr("Cannot start app"), abi::err::name(e)));
+                    }
                 }
             }
             _ => {}
@@ -497,6 +507,7 @@ impl App {
                 ui::icons::draw(&mut c, Icon::Logo, r1.x + 20, r1.y + 22, 76);
                 ui::text_styled(&mut c, r1.x + 116, r1.y + 30, "Ochre OS", 24.0, Style::Bold, t.text);
                 ui::text(&mut c, r1.x + 118, r1.y + 70, &format!("{} · {}", cstr(&si.version), tr("MIT licence")), t.text2);
+                self.recovery.draw(&mut c, &t);
                 let r2 = Rect::new(cr.x, cr.y + 130, cr.w, 230);
                 ui::card(&mut c, &t, r2, Some(&tr("Device specifications")));
                 let arch = if si.arch == 1 { "x86_64" } else { "AArch64 (ARMv8-A)" };

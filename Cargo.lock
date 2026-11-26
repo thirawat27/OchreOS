@@ -312,6 +312,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "recovery"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "sha256",
+ "ui",
+]
+
+[[package]]
 name = "rt"
 version = "0.1.0"
 dependencies = [

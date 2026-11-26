@@ -106,6 +106,21 @@ fn init_main() {
         }
     }
     wm::wait_ready();
+    // Recovery boot: the Repair & Recovery app instead of the desktop. It
+    // is restarted if it crashes; closing it (exit code 0) continues to
+    // the desktop.
+    if recovery::active() {
+        klog!("init: recovery mode, starting Repair & Recovery");
+        let args = [alloc::string::String::from("--boot")];
+        while let Ok(pid) = proc::spawn("/sys/apps/recovery", &args, 0) {
+            let code = proc::wait(pid, None);
+            klog!("init: recovery exited ({:?})", code);
+            if code == Ok(0) {
+                break;
+            }
+            sched::sleep_ms(500);
+        }
+    }
     // The desktop is restarted if it ever exits or crashes.
     while fs::stat("/sys/apps/desktop").is_ok() {
         match proc::spawn("/sys/apps/desktop", &[], 0) {
