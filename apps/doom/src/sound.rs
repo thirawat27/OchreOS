@@ -51,6 +51,7 @@ fn mixer_thread() {
     let mut buf = [0i16; CHUNK * 2];
     let mut t0 = rt::time::uptime_ms();
     let mut written: u64 = 0; // frames since t0
+    let mut first = true;
     while RUNNING.load(Ordering::Relaxed) {
         let mut any = false;
         {
@@ -87,6 +88,10 @@ fn mixer_thread() {
         let elapsed = rt::time::uptime_ms().saturating_sub(t0);
         if ahead > elapsed + AHEAD_MS {
             rt::time::sleep_ms(ahead - elapsed - AHEAD_MS);
+        }
+        if first {
+            first = false;
+            rt::println!("doom: sound effects playing");
         }
         if stream.write_all(&buf).is_err() {
             break;

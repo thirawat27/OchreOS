@@ -140,7 +140,6 @@ fn handle(v: &mut Video, e: &Event) {
     match e.kind {
         ev::KEY_DOWN | ev::KEY_UP => {
             let down = e.kind == ev::KEY_DOWN;
-            rt::println!("DBG key {} {:#x} -> {:?}", down, e.code, doom_key(e.code));
             if let Some(k) = doom_key(e.code) {
                 if down || v.held[k as usize] {
                     v.held[k as usize] = down;
@@ -255,15 +254,6 @@ pub extern "C" fn DG_DrawFrame() {
         }
     }
     rt::win::present(v.win.id, Rect::new(0, 0, w as i32, h as i32));
-    unsafe {
-        static mut FR: (u64, u32) = (0, 0);
-        FR.1 += 1;
-        let now = rt::time::uptime_ms();
-        if now - FR.0 > 3000 {
-            rt::println!("DBG fps {}", FR.1 as u64 * 1000 / (now - FR.0));
-            FR = (now, 0);
-        }
-    }
 }
 
 #[unsafe(no_mangle)]
