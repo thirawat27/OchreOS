@@ -168,6 +168,17 @@ ICONS["taskmgr"] = app("#2ad6b0", "#0b7c99", (
     '<path d="M64 168 L96 136 L124 150 L156 102 L192 118" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
     '<circle cx="156" cy="102" r="10" fill="#ffffff"/>'))
 
+# Repair & Recovery: a shield with a wrench.
+ICONS["recovery"] = app("#5ee0a8", "#14806a", (
+    '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'
+    '<path d="M128 58 L182 79 V124 C182 159 159 184 128 198 Z" fill="#ffffff" fill-opacity=".35"/>'
+    '<g transform="rotate(-45 128 128)">'
+    '<rect x="119" y="112" width="18" height="70" rx="9" fill="#14806a"/>'
+    '<path d="M108 84 A26 26 0 1 0 148 84 L148 102 L138 110 H118 L108 102 Z" fill="#14806a"/>'
+    '<rect x="121" y="72" width="14" height="26" rx="3" fill="url(#shield)"/>'
+    '</g>'),
+    lin("shield", "#ffffff", "#d9f3ea", 0, 0, 0, 1), angle=(0, 0, 1, 1))
+
 ICONS["wavplay"] = app("#ff7a8f", "#d81e5b", (
     '<path d="M102 74 L178 58 V158" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>'
     '<path d="M102 74 V172" fill="none" stroke="#ffffff" stroke-width="14"/>'

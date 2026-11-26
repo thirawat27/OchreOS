@@ -84,15 +84,17 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         sys::SYSINFO => sys_sysinfo(a[0]),
         sys::CPU_STATS => sys_cpu_stats(a[0], a[1]),
         sys::GETRANDOM => sys_getrandom(a[0], a[1]),
+        sys::DISK_CHECK => sys_disk_check(a[0], a[1], a[2], a[3], a[4]),
+        sys::BOOT_MODE => Ok(crate::recovery::active() as isize),
         sys::SHUTDOWN => {
             klog!("system: shutdown requested by pid {}", proc::current_pid());
-            fs::sync_all();
+            fs::shutdown_all();
             crate::wm::power_screen(false);
             crate::power::shutdown()
         }
         sys::REBOOT => {
             klog!("system: reboot requested by pid {}", proc::current_pid());
-            fs::sync_all();
+            fs::shutdown_all();
             crate::wm::power_screen(true);
             crate::power::reboot()
         }
@@ -364,6 +366,16 @@ fn sys_cpu_stats(buf: usize, max: usize) -> SysResult {
     }
     user::write_slice(buf, &v)?;
     Ok(n as isize)
+}
+
+/// DISK_CHECK: check / repair the FAT volume mounted at a path and copy the
+/// report text out (truncated to `len`); returns the full report length.
+fn sys_disk_check(path: usize, plen: usize, flags: usize, buf: usize, len: usize) -> SysResult {
+    let p = path_arg(path, plen)?;
+    let report = fs::fat::check_mounted(&p, &fs::fat::check_options(flags))?;
+    let b = report.as_bytes();
+    user::copy_to_user(buf, &b[..b.len().min(len)])?;
+    Ok(b.len() as isize)
 }
 
 fn sys_dmesg(buf: usize, len: usize) -> SysResult {

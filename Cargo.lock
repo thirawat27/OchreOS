@@ -166,6 +166,9 @@ dependencies = [
 [[package]]
 name = "gom"
 version = "0.1.0"
+dependencies = [
+ "sha256",
+]
 
 [[package]]
 name = "hash32"
@@ -309,6 +312,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "recovery"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "sha256",
+ "ui",
+]
+
+[[package]]
 name = "rt"
 version = "0.1.0"
 dependencies = [
@@ -333,6 +347,10 @@ dependencies = [
  "text",
  "ui",
 ]
+
+[[package]]
+name = "sha256"
+version = "0.1.0"
 
 [[package]]
 name = "shot"

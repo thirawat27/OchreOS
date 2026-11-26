@@ -13,6 +13,8 @@
 //! * Large sequential transfers go straight to/from the device in contiguous
 //!   cluster runs; the last cluster position of recently used chains is
 //!   remembered so sequential I/O does not re-walk the FAT.
+//! * Consistency check and repair ([`FatFs::check`], [`check_device`]) and
+//!   the clean-shutdown flag ([`FatFs::set_dirty_mark`]).
 //! * Defensive parsing: corrupt structures yield [`Error::Corrupt`] rather
 //!   than panics (cluster numbers are bounds-checked, chains are
 //!   loop-checked).
@@ -26,6 +28,7 @@
 extern crate alloc;
 
 mod cache;
+pub mod check;
 mod dir;
 mod dirent;
 mod format;
@@ -33,6 +36,7 @@ mod fs;
 mod name;
 mod time;
 
+pub use check::{CheckOptions, Issue, IssueKind, LostAction, Report, check_device, restore_boot_sector};
 pub use format::{FormatOptions, format, format_with};
 pub use fs::{DEFAULT_CACHE_SECTORS, FatFs, FatType};
 

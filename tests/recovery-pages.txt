@@ -1,0 +1,68 @@
+# Repair & Recovery pages (aarch64, absolute pointer). Crashes the app once on
+# purpose (crash report), then visits every page: check and repair /usb, verify
+# system files, reset settings, crash reports. Prepare a damaged USB stick:
+#   python3 tests/corrupt-fat.py --no-dirty build/usb-aarch64.img
+# OCHRE_TEST_SCRIPT=tests/recovery-pages.txt OCHRE_TEST_MARKERS="selftest: PASS" cargo gom test --arch aarch64
+# Screenshots: build/rec-*.ppm. Then `fsck.fat -n` on the USB partition is clean.
+screen 1280 800
+sleep 1500
+move 589 758
+click
+sleep 2500
+type run /sys/apps/recovery --crash-test
+key ret
+wait recovery: crash report
+sleep 1500
+shot rec-crashdialog
+key ret
+sleep 800
+key meta_l
+sleep 1000
+type repair
+sleep 800
+key ret
+wait recovery: ready
+sleep 2000
+shot rec-startup
+move 200 191
+click
+sleep 800
+move 929 165
+click
+sleep 500
+move 423 233
+click
+wait fat: check by pid
+sleep 1500
+shot rec-disk-check
+move 585 233
+click
+sleep 1200
+key ret
+wait fat: repair by pid
+sleep 1500
+shot rec-disk-repair
+move 200 229
+click
+sleep 600
+move 453 233
+click
+sleep 6000
+shot rec-system
+move 200 267
+click
+sleep 600
+move 899 167
+click
+sleep 1200
+key ret
+sleep 1000
+move 899 243
+click
+sleep 1000
+shot rec-reset
+move 200 305
+click
+sleep 1500
+shot rec-crashes
+sleep 8000

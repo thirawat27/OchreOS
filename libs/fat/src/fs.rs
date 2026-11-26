@@ -61,7 +61,7 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
-    fn parse(bs: &[u8], dev_sectors: u64) -> Result<Geometry, Error> {
+    pub(crate) fn parse(bs: &[u8], dev_sectors: u64) -> Result<Geometry, Error> {
         if rd16(bs, 0x0B) as usize != SECTOR_SIZE {
             return Err(Error::Unsupported);
         }
@@ -214,11 +214,11 @@ pub struct FatFs<D: BlockDev> {
     pub(crate) clock: fn() -> u64,
     pub(crate) label: String,
     /// Exact number of free clusters, once counted.
-    free_count: Option<u32>,
+    pub(crate) free_count: Option<u32>,
     /// Where to start searching for a free cluster.
     pub(crate) next_free: u32,
     /// FAT changed since FSInfo was last written.
-    fsinfo_dirty: bool,
+    pub(crate) fsinfo_dirty: bool,
     pos: [PosEntry; POS_SLOTS],
     pos_next: usize,
 }
@@ -377,7 +377,7 @@ impl<D: BlockDev> FatFs<D> {
         }
     }
 
-    fn eoc_min(&self) -> u32 {
+    pub(crate) fn eoc_min(&self) -> u32 {
         match self.geo.fat_type {
             FatType::Fat12 => 0xFF8,
             FatType::Fat16 => 0xFFF8,
@@ -385,7 +385,7 @@ impl<D: BlockDev> FatFs<D> {
         }
     }
 
-    fn eoc(&self) -> u32 {
+    pub(crate) fn eoc(&self) -> u32 {
         match self.geo.fat_type {
             FatType::Fat12 => 0xFFF,
             FatType::Fat16 => 0xFFFF,
@@ -436,6 +436,18 @@ impl<D: BlockDev> FatFs<D> {
     /// Set the FAT entry of cluster `c` (all FAT copies via the cache mirror).
     pub(crate) fn fat_set(&mut self, c: u32, v: u32) -> Result<(), Error> {
         self.check_cluster(c)?;
+        self.fat_write(c, v)?;
+        self.fsinfo_dirty = true;
+        Ok(())
+    }
+
+    /// Write FAT entry `c` without range checks (also entries 0 and 1, the
+    /// media descriptor and the clean-shutdown flags). Does not mark FSInfo
+    /// for refreshing.
+    pub(crate) fn fat_write(&mut self, c: u32, v: u32) -> Result<(), Error> {
+        if c > self.geo.max_cluster {
+            return Err(Error::Corrupt);
+        }
         let (lba, off) = self.fat_loc(c);
         let slot = self.fat_slot(lba)?;
         match self.geo.fat_type {
@@ -472,7 +484,6 @@ impl<D: BlockDev> FatFs<D> {
                 };
             }
         }
-        self.fsinfo_dirty = true;
         Ok(())
     }
 
@@ -651,9 +662,14 @@ impl<D: BlockDev> FatFs<D> {
         Ok(first)
     }
 
+    /// Forget remembered chain positions (after chains were relinked).
+    pub(crate) fn forget_positions(&mut self) {
+        self.pos = [PosEntry::default(); POS_SLOTS];
+    }
+
     /// Free the chain starting at `c`.
     pub(crate) fn free_chain(&mut self, mut c: u32) -> Result<(), Error> {
-        self.pos = [PosEntry::default(); POS_SLOTS];
+        self.forget_positions();
         let mut n = 0u32;
         loop {
             self.check_cluster(c)?;
