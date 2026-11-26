@@ -38,6 +38,10 @@ pub fn dispatch(num: usize, a: [usize; 6], _f: &mut TrapFrame) -> isize {
         }),
         sys::GETPID => Ok(proc::current_pid() as isize),
         sys::GETTID => Ok(sched::current_tid() as isize),
+        sys::PROC_FLAGS => {
+            cur().quiet.store(a[0] & 1 != 0, core::sync::atomic::Ordering::Relaxed);
+            Ok(0)
+        }
         sys::YIELD => {
             sched::yield_now();
             Ok(0)

@@ -38,6 +38,7 @@ pub struct Process {
     pub killed: AtomicBool,
     pub exit_code: AtomicI32,
     pub crashed: AtomicI32,
+    pub quiet: AtomicBool,
     pub cpu_ns: AtomicU64,
     pub events: SpinLock<VecDeque<Event>>,
     pub event_wq: WaitQueue,
@@ -153,6 +154,7 @@ pub fn spawn_image(path: &str, image: &[u8], args: &[String], ppid: u32) -> Resu
         killed: AtomicBool::new(false),
         exit_code: AtomicI32::new(0),
         crashed: AtomicI32::new(0),
+        quiet: AtomicBool::new(false),
         cpu_ns: AtomicU64::new(0),
         events: SpinLock::new(VecDeque::new()),
         event_wq: WaitQueue::new(),
@@ -234,7 +236,7 @@ fn finalize(p: Arc<Process>) {
         parent.push_event(Event { kind: abi::ev::CHILD_EXIT, code: p.pid, x: code, ..Default::default() });
     }
     let crash = p.crashed.load(Ordering::Relaxed);
-    if crash != 0 {
+    if crash != 0 && !p.quiet.load(Ordering::Relaxed) {
         crate::wm::notify_crash(p.pid, &p.name, crash);
     }
     EXIT_WQ.wake_all();

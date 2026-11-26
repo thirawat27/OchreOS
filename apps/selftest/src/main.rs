@@ -13,6 +13,10 @@ rt::entry!(main);
 
 fn main() -> i32 {
     let args = rt::args();
+    if !args.is_empty() {
+        // Children crash on purpose: no crash dialog for them.
+        rt::sys::call1(rt::sys::PROC_FLAGS, 1);
+    }
     match args.first().map(|s| s.as_str()) {
         Some("print") => print_loop(args.get(1).map(|s| s.as_str()).unwrap_or("?")),
         Some("nx") => exec_data(),

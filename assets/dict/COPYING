@@ -1,0 +1,4 @@
+thai-words.txt: Thai word list from the LibreOffice/hunspell th_TH dictionary,
+Copyright 2005 NECTEC, Thailand, distributed under the GNU LGPL.
+It is a data file used for Thai line breaking and is not part of the
+MIT-licensed Ochre source code.

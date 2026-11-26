@@ -71,7 +71,15 @@ extern "C" fn kmain() -> ! {
     smp::start();
 
     sched::spawn_kernel("reaper", proc::reaper_main);
-    sched::spawn_kernel("input", wm::input_echo_main);
+    if let Some(fb) = &boot.fb {
+        wm::init(alloc::boxed::Box::new(wm::display::LinearFb {
+            base: fb.virt as *mut u32,
+            width: fb.width as u32,
+            height: fb.height as u32,
+            stride: fb.pitch / 4,
+            shifts: fb.shifts,
+        }));
+    }
     sched::spawn_kernel("init", init_main);
     sched::run_cpu(0)
 }

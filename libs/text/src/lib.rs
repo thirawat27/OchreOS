@@ -1,0 +1,405 @@
+//! Text rendering: TrueType fonts via `fontdue`, a glyph cache, Thai
+//! shaping and line wrapping with Thai word breaking.
+#![no_std]
+
+extern crate alloc;
+
+pub mod thai;
+pub mod wordbreak;
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use fontdue::{Font, FontSettings};
+use gfx::Canvas;
+pub use thai::Variant;
+pub use wordbreak::Dict;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Style {
+    Regular,
+    Bold,
+    Mono,
+}
+
+/// Raw font files.
+pub struct FontData<'a> {
+    pub regular: &'a [u8],
+    pub bold: &'a [u8],
+    pub mono: &'a [u8],
+    pub thai: &'a [u8],
+    pub thai_bold: &'a [u8],
+}
+
+struct Face {
+    font: Font,
+    upem: f32,
+    /// char -> glyph ids of variants (narrow, small, less)
+    variants: BTreeMap<char, [u16; 3]>,
+    /// For narrow variants: x shift in font units relative to the normal glyph.
+    narrow_dx: BTreeMap<char, f32>,
+}
+
+impl Face {
+    fn load(data: &[u8], with_variants: bool) -> Option<Face> {
+        let font = Font::from_bytes(data, FontSettings { scale: 40.0, ..FontSettings::default() }).ok()?;
+        let mut variants = BTreeMap::new();
+        let mut narrow_dx = BTreeMap::new();
+        let mut upem = 1000.0;
+        if let Ok(face) = ttf_parser::Face::parse(data, 0) {
+            upem = face.units_per_em() as f32;
+            if with_variants {
+                let mut by_name: BTreeMap<String, u16> = BTreeMap::new();
+                for g in 0..face.number_of_glyphs() {
+                    if let Some(n) = face.glyph_name(ttf_parser::GlyphId(g)) {
+                        if n.contains('.') {
+                            by_name.insert(String::from(n), g);
+                        }
+                    }
+                }
+                for cp in 0x0E00u32..0x0E80 {
+                    let Some(c) = char::from_u32(cp) else { continue };
+                    let base = alloc::format!("uni{:04X}", cp);
+                    let get = |suffix: &str| by_name.get(&alloc::format!("{}.{}", base, suffix)).copied().unwrap_or(0);
+                    let narrow = get("narrow");
+                    let small = get("small");
+                    let less = { let l = get("less"); if l != 0 { l } else { get("short") } };
+                    if narrow | small | less != 0 {
+                        variants.insert(c, [narrow, small, less]);
+                    }
+                    if narrow != 0 {
+                        if let (Some(n), Some(b)) = (face.glyph_index(c), Some(ttf_parser::GlyphId(narrow))) {
+                            if let (Some(bn), Some(bb)) = (face.glyph_bounding_box(n), face.glyph_bounding_box(b)) {
+                                narrow_dx.insert(c, (bb.x_min - bn.x_min) as f32);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(Face { font, upem, variants, narrow_dx })
+    }
+}
+
+#[derive(Clone)]
+struct Glyph {
+    w: i32,
+    h: i32,
+    xmin: i32,
+    ymin: i32,
+    advance: f32,
+    bitmap: Vec<u8>,
+}
+
+/// A positioned glyph produced by layout.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub face: u8,
+    pub glyph: u16,
+    /// Pen position in 1/64 pixel.
+    pub x: i32,
+    pub dy: i32,
+    /// Byte offset in the source string.
+    pub byte: usize,
+}
+
+pub struct FontSet {
+    faces: Vec<Option<Face>>, // 0 regular, 1 bold, 2 mono, 3 thai, 4 thai bold
+    cache: BTreeMap<(u8, u16, u16), Glyph>,
+    cache_bytes: usize,
+    shaped: Vec<thai::Shaped>,
+}
+
+pub const MAX_CACHE: usize = 4 << 20;
+
+impl FontSet {
+    pub fn new(d: &FontData) -> FontSet {
+        let faces = alloc::vec![
+            Face::load(d.regular, false),
+            Face::load(d.bold, false),
+            Face::load(d.mono, false),
+            Face::load(d.thai, true),
+            Face::load(d.thai_bold, true),
+        ];
+        FontSet { faces, cache: BTreeMap::new(), cache_bytes: 0, shaped: Vec::new() }
+    }
+
+    fn face_for(&self, c: char, style: Style) -> u8 {
+        let thai = thai::is_thai(c);
+        let primary = match (style, thai) {
+            (Style::Regular, false) => 0,
+            (Style::Bold, false) => 1,
+            (Style::Mono, false) => 2,
+            (Style::Bold, true) => 4,
+            (_, true) => 3,
+        };
+        let has = |i: u8| self.faces[i as usize].as_ref().is_some_and(|f| f.font.lookup_glyph_index(c) != 0);
+        if has(primary) {
+            return primary;
+        }
+        for i in [0u8, 3, 1, 2, 4] {
+            if has(i) {
+                return i;
+            }
+        }
+        primary
+    }
+
+    fn glyph(&mut self, face: u8, gid: u16, px: f32) -> Option<&Glyph> {
+        let key = (face, gid, (px * 4.0) as u16);
+        if !self.cache.contains_key(&key) {
+            let f = self.faces[face as usize].as_ref()?;
+            let (m, bitmap) = f.font.rasterize_indexed(gid, px);
+            let g = Glyph { w: m.width as i32, h: m.height as i32, xmin: m.xmin, ymin: m.ymin, advance: m.advance_width, bitmap };
+            self.cache_bytes += g.bitmap.len() + 64;
+            if self.cache_bytes > MAX_CACHE {
+                self.cache.clear();
+                self.cache_bytes = 0;
+            }
+            self.cache.insert(key, g);
+        }
+        self.cache.get(&key)
+    }
+
+    /// Lay out a single line. Returns placed glyphs and the total advance in pixels.
+    pub fn layout(&mut self, text: &str, px: f32, style: Style) -> (Vec<Placed>, i32) {
+        let mut shaped = core::mem::take(&mut self.shaped);
+        shaped.clear();
+        let mut out = Vec::with_capacity(text.len());
+        let mut pen: f32 = 0.0;
+        thai::shape(text, &mut shaped);
+        for s in &shaped {
+            let cur_byte = s.byte;
+            let ch = if s.ch == '\t' { ' ' } else { s.ch };
+            let fi = self.face_for(ch, style);
+            let Some(face) = self.faces[fi as usize].as_ref() else { continue };
+            let mut gid = face.font.lookup_glyph_index(ch);
+            let mut dx = 0.0f32;
+            let mut dy = 0.0f32;
+            let scale = px / face.upem;
+            if let Some(v) = face.variants.get(&ch) {
+                match s.variant {
+                    Variant::Narrow if v[0] != 0 => gid = v[0],
+                    Variant::Small if v[1] != 0 => gid = v[1],
+                    Variant::SmallNarrow => {
+                        if v[1] != 0 {
+                            gid = v[1];
+                        }
+                        dx = face.narrow_dx.get(&ch).copied().unwrap_or(-160.0) * scale;
+                    }
+                    Variant::Less if v[2] != 0 => gid = v[2],
+                    _ => {}
+                }
+            } else if s.variant == Variant::Small && thai::is_tone(ch) {
+                dy = -0.2 * px; // fallback: raise
+            }
+            let x = pen + dx;
+            out.push(Placed { face: fi, glyph: gid, x: (x * 64.0) as i32, dy: dy as i32, byte: cur_byte });
+            if !s.mark {
+                let adv = match self.glyph(fi, gid, px) {
+                    Some(g) => g.advance,
+                    None => px * 0.5,
+                };
+                let adv = if ch == '\t' || s.ch == '\t' { adv * 4.0 } else { adv };
+                pen += adv;
+            }
+        }
+        self.shaped = shaped;
+        (out, ceil(pen))
+    }
+
+    pub fn measure(&mut self, text: &str, px: f32, style: Style) -> i32 {
+        self.layout(text, px, style).1
+    }
+
+    /// (ascent, descent, line height) in pixels for a size.
+    pub fn line_metrics(&self, px: f32) -> (i32, i32, i32) {
+        let mut asc = px * 0.95;
+        let mut desc = px * 0.3;
+        for f in self.faces.iter().take(1).flatten() {
+            if let Some(m) = f.font.horizontal_line_metrics(px) {
+                asc = asc.max(m.ascent);
+                desc = desc.max(-m.descent);
+            }
+        }
+        // Leave room for stacked Thai marks.
+        let asc = asc.max(px * 1.05);
+        (ceil(asc), ceil(desc), ceil(asc + desc) + 1)
+    }
+
+    pub fn line_height(&self, px: f32) -> i32 {
+        self.line_metrics(px).2
+    }
+
+    /// Draw `text` with its top-left at (x, y). Returns the advance.
+    pub fn draw(&mut self, c: &mut Canvas, x: i32, y: i32, text: &str, px: f32, style: Style, color: u32) -> i32 {
+        let (asc, _, _) = self.line_metrics(px);
+        self.draw_baseline(c, x, y + asc, text, px, style, color)
+    }
+
+    pub fn draw_baseline(&mut self, c: &mut Canvas, x: i32, baseline: i32, text: &str, px: f32, style: Style, color: u32) -> i32 {
+        let (placed, w) = self.layout(text, px, style);
+        for p in &placed {
+            let gx = x + (p.x >> 6);
+            if gx > c.clip().right() + 64 {
+                break;
+            }
+            if let Some(g) = self.glyph(p.face, p.glyph, px) {
+                if g.w == 0 {
+                    continue;
+                }
+                let top = baseline - g.h - g.ymin + p.dy;
+                let bm = g.bitmap.clone();
+                let (gw, gh, xmin) = (g.w, g.h, g.xmin);
+                c.draw_mask(&bm, gw, gh, gx + xmin, top, color);
+            }
+        }
+        w
+    }
+
+    /// Byte offset of the character boundary closest to pixel `px_x` in a line.
+    pub fn hit_test(&mut self, text: &str, px: f32, style: Style, px_x: i32) -> usize {
+        let (placed, w) = self.layout(text, px, style);
+        if px_x >= w {
+            return text.len();
+        }
+        let mut best = 0;
+        let mut prev_x = 0;
+        let mut prev_b = 0;
+        for p in &placed {
+            let gx = p.x >> 6;
+            if gx > px_x {
+                // choose nearer of prev and this
+                best = if px_x - prev_x < gx - px_x { prev_b } else { p.byte };
+                return best;
+            }
+            prev_x = gx;
+            prev_b = p.byte;
+            best = p.byte;
+        }
+        let _ = best;
+        if px_x - prev_x < w - px_x { prev_b } else { text.len() }
+    }
+
+    /// X position (pixels) of byte offset `byte` in a line.
+    pub fn x_of(&mut self, text: &str, px: f32, style: Style, byte: usize) -> i32 {
+        if byte >= text.len() {
+            return self.measure(text, px, style);
+        }
+        self.measure(&text[..floor_char(text, byte)], px, style)
+    }
+
+    /// Wrap text to `width`, honouring explicit newlines. Returns byte ranges.
+    pub fn wrap(&mut self, text: &str, px: f32, style: Style, width: i32, dict: Option<&Dict>) -> Vec<(usize, usize)> {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for para in text.split('\n') {
+            let pstart = start;
+            let pend = pstart + para.len();
+            if para.is_empty() || self.measure(para, px, style) <= width {
+                lines.push((pstart, pend));
+            } else {
+                let brks = wordbreak::breaks(para, dict);
+                let mut ls = 0usize;
+                let mut last_ok = 0usize;
+                let mut k = 0;
+                while ls < para.len() {
+                    // find furthest break point that fits
+                    let mut fit = None;
+                    while k < brks.len() {
+                        let b = brks[k];
+                        if b <= ls {
+                            k += 1;
+                            continue;
+                        }
+                        if self.measure(para[ls..b].trim_end(), px, style) <= width {
+                            fit = Some(b);
+                            k += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let rest_fits = self.measure(&para[ls..], px, style) <= width;
+                    if rest_fits {
+                        lines.push((pstart + ls, pend));
+                        break;
+                    }
+                    let end = match fit {
+                        Some(b) => b,
+                        None => {
+                            // hard break by characters
+                            let mut e = ls;
+                            for (i, ch) in para[ls..].char_indices() {
+                                let cand = ls + i + ch.len_utf8();
+                                if self.measure(&para[ls..cand], px, style) > width && e > ls {
+                                    break;
+                                }
+                                e = cand;
+                            }
+                            // do not end on a split cluster
+                            while e < para.len() && para[e..].chars().next().is_some_and(thai::is_mark) {
+                                e += para[e..].chars().next().unwrap().len_utf8();
+                            }
+                            e.max(ls + 1).min(para.len())
+                        }
+                    };
+                    let _ = last_ok;
+                    lines.push((pstart + ls, pstart + end));
+                    last_ok = end;
+                    ls = end;
+                    while ls < para.len() && para.as_bytes()[ls] == b' ' {
+                        ls += 1;
+                    }
+                }
+            }
+            start = pend + 1;
+        }
+        lines
+    }
+}
+
+fn ceil(v: f32) -> i32 {
+    let t = v as i32;
+    if (t as f32) < v { t + 1 } else { t }
+}
+
+pub fn floor_char(s: &str, mut i: usize) -> usize {
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Step to the next grapheme-ish boundary (skips Thai marks).
+pub fn next_boundary(s: &str, i: usize) -> usize {
+    let mut it = s[i..].char_indices();
+    let Some((_, c)) = it.next() else { return s.len() };
+    let mut j = i + c.len_utf8();
+    while j < s.len() {
+        let c = s[j..].chars().next().unwrap();
+        if thai::is_mark(c) {
+            j += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    j
+}
+
+pub fn prev_boundary(s: &str, i: usize) -> usize {
+    let mut j = floor_char(s, i);
+    loop {
+        if j == 0 {
+            return 0;
+        }
+        j = floor_char(s, j - 1);
+        let c = s[j..].chars().next().unwrap();
+        if !thai::is_mark(c) {
+            return j;
+        }
+    }
+}
+
+#[cfg(test)]
+extern crate std;

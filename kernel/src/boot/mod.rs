@@ -15,6 +15,7 @@ pub struct Framebuffer {
     pub height: usize,
     pub pitch: usize,
     pub bpp: usize,
+    pub shifts: (u8, u8, u8),
 }
 
 pub struct BootInfo {
@@ -101,7 +102,15 @@ pub fn init() -> BootInfo {
         let phys = virt - hhdm;
         let size = f.pitch as usize * f.height as usize;
         mm::kvm::map_wc(phys, size);
-        Framebuffer { phys, virt, width: f.width as usize, height: f.height as usize, pitch: f.pitch as usize, bpp: f.bpp as usize }
+        Framebuffer {
+            phys,
+            virt,
+            width: f.width as usize,
+            height: f.height as usize,
+            pitch: f.pitch as usize,
+            bpp: f.bpp as usize,
+            shifts: (f.red_mask_shift, f.green_mask_shift, f.blue_mask_shift),
+        }
     });
 
     let initrd = limine::MODULES.response().and_then(|r| r.modules().find(|m| m.path().ends_with("initrd.tar") || m.cmdline() == "initrd")).map(|m| m.data());

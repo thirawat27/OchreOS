@@ -26,6 +26,8 @@ pub mod sys {
     pub const FUTEX_WAKE: usize = 12;
     pub const GETARGS: usize = 13;
     pub const GETTID: usize = 14;
+    /// Set process flags (bit 0: do not show a crash dialog for this process).
+    pub const PROC_FLAGS: usize = 15;
     // memory
     pub const MMAP: usize = 20;
     pub const MUNMAP: usize = 21;
