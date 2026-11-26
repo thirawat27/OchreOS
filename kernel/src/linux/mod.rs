@@ -124,6 +124,17 @@ pub fn load(image: &[u8], aspace: &mut AddressSpace, path: &str, args: &[String]
     Ok((info.entry, sp, lx))
 }
 
+/// `TZ` for the system time zone offset in POSIX form, e.g. `<+07>-7`.
+fn tz_env() -> String {
+    let m = crate::time::TZ_OFFSET_MIN.load(Ordering::Relaxed);
+    let (sign, posix_sign, a) = if m < 0 { ('-', '+', -m) } else { ('+', '-', m) };
+    if a % 60 == 0 {
+        alloc::format!("TZ=<{}{:02}>{}{}", sign, a / 60, posix_sign, a / 60)
+    } else {
+        alloc::format!("TZ=<{}{:02}{:02}>{}{}:{:02}", sign, a / 60, a % 60, posix_sign, a / 60, a % 60)
+    }
+}
+
 // Auxiliary vector keys.
 const AT_NULL: usize = 0;
 const AT_PHDR: usize = 3;
@@ -169,6 +180,7 @@ fn build_stack(aspace: &mut AddressSpace, info: &elf::LoadInfo, path: &str, args
         String::from("LANG=C.UTF-8"),
         String::from("USER=user"),
         String::from("LOGNAME=user"),
+        tz_env(),
     ];
     let envp: Vec<usize> = env.iter().map(|e| push(e)).collect();
     let platform = push(crate::arch::NAME);

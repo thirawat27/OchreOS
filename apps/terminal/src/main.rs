@@ -148,6 +148,10 @@ fn main() -> i32 {
         if e.kind == ev::TIMER && e.code == JOB_TIMER && !pump(&mut t) {
             return true;
         }
+        // Key releases change nothing: skip the redraw (keeps typing snappy).
+        if e.kind == ev::KEY_UP {
+            return true;
+        }
         handle(win, &mut t, e);
         draw(win, &mut t);
         true
@@ -564,7 +568,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             } else {
                 let a = args[1];
                 let path = if a.contains('/') { t.abs(a) } else { a.to_string() };
-                (path, args[2..].iter().map(|s| s.to_string()).collect())
+                (path, split_args(rest).into_iter().skip(1).collect())
             };
             let av: Vec<&str> = aargs.iter().map(|s| s.as_str()).collect();
             if let Err(e) = launch(t, &app, &av) {
@@ -721,7 +725,8 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
         "reboot" => rt::reboot(),
         _ => {
             // Try to run it as a program.
-            let av: Vec<&str> = args[1..].to_vec();
+            let words = split_args(line);
+            let av: Vec<&str> = words.iter().skip(1).map(|s| s.as_str()).collect();
             let path = if cmd.contains('/') { t.abs(cmd) } else { cmd.to_string() };
             match launch(t, &path, &av) {
                 Ok(()) => {}
@@ -730,6 +735,46 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
             }
         }
     }
+}
+
+/// Split a command line into words like a shell: whitespace separates,
+/// '...' and "..." quote, a backslash escapes the next character.
+fn split_args(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') | (None, '\\') => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+                in_word = true;
+            }
+            (Some(_), c) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                in_word = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_word {
+                    out.push(core::mem::take(&mut cur));
+                    in_word = false;
+                }
+            }
+            (None, c) => {
+                cur.push(c);
+                in_word = true;
+            }
+        }
+    }
+    if in_word {
+        out.push(cur);
+    }
+    out
 }
 
 /// Start a program. Linux programs run as a foreground job with their

@@ -3,7 +3,9 @@
 //!
 //! Paths are Ochre paths (`/home`, `/sys`, `/tmp`, `/usb`); a few Linux
 //! names are recognised on top: `/dev/null`, `/dev/zero`, `/dev/random`,
-//! `/dev/urandom`, `/dev/tty` and `/proc/self/exe` (for `readlink`).
+//! `/dev/urandom`, `/dev/tty`, `/proc/self/exe` (for `readlink`) and a few
+//! generated `/proc` files (meminfo, mounts, cpuinfo, uptime, loadavg,
+//! version, self/cmdline) that tools like `free` and `df` read.
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -80,8 +82,8 @@ pub fn dispatch(p: &Arc<Process>, s: Sys, a: [usize; 6]) -> R {
         Sys::getcwd => getcwd(p, a[0], a[1]),
         Sys::chdir => path_at(p, AT_FDCWD as usize, a[0]).and_then(|path| chdir(p, path)),
         Sys::fchdir => fd_path(p, fd).and_then(|path| chdir(p, path)),
-        Sys::mkdir => path_at(p, AT_FDCWD as usize, a[0]).and_then(|path| fs::mkdir(&path).map(|_| 0)),
-        Sys::mkdirat => path_at(p, a[0], a[1]).and_then(|path| fs::mkdir(&path).map(|_| 0)),
+        Sys::mkdir => path_at(p, AT_FDCWD as usize, a[0]).and_then(|path| mkdir(&path)),
+        Sys::mkdirat => path_at(p, a[0], a[1]).and_then(|path| mkdir(&path)),
         Sys::rmdir => path_at(p, AT_FDCWD as usize, a[0]).and_then(|path| remove(&path, true)),
         Sys::unlink => path_at(p, AT_FDCWD as usize, a[0]).and_then(|path| remove(&path, false)),
         Sys::unlinkat => path_at(p, a[0], a[1]).and_then(|path| remove(&path, a[2] & AT_REMOVEDIR != 0)),
@@ -364,6 +366,19 @@ fn open(p: &Process, dirfd: usize, ptr: usize, flags: usize) -> R {
     let path = path_at(p, dirfd, ptr)?;
     if let Some(d) = dev_by_path(&path) {
         return p.alloc_fd(FdObj::Dev(d)).map(|n| n as isize);
+    }
+    if let Some(data) = proc_file(p, &path) {
+        if flags & O_ACCMODE != 0 {
+            return Err(-lerr::EACCES);
+        }
+        let f = OpenFile {
+            inode: Arc::new(ProcFile(data)),
+            path,
+            flags: abi::open::READ,
+            offset: crate::sync::SpinLock::new(0),
+            dir: crate::sync::SpinLock::new(None),
+        };
+        return p.alloc_fd(FdObj::File(Arc::new(f))).map(|n| n as isize);
     }
     let mut fl = match flags & O_ACCMODE {
         O_WRONLY => abi::open::WRITE,
@@ -658,7 +673,10 @@ fn meta_of_path(path: &str) -> Result<Meta, isize> {
     if let Some(d) = dev_by_path(path) {
         return Ok(meta_of_dev(d));
     }
-    if path == "/dev" || path == "/proc" {
+    if PROC_FILES.contains(&path) {
+        return Ok(Meta { mode: S_IFREG | 0o444, size: 0, mtime: 0, ino: ino_of(path), rdev: 0, nlink: 1 });
+    }
+    if path == "/dev" || path == "/proc" || path == "/proc/self" {
         return Ok(Meta { mode: S_IFDIR | 0o755, size: 0, mtime: 0, ino: ino_of(path), rdev: 0, nlink: 2 });
     }
     Ok(meta_of_stat(path, &fs::stat(path)?))
@@ -830,6 +848,13 @@ fn chdir(p: &Process, path: String) -> R {
     }
     *p.cwd.lock() = path;
     Ok(0)
+}
+
+fn mkdir(path: &str) -> R {
+    if meta_of_path(path).is_ok() {
+        return Err(-err::EEXIST); // also for "/" and mount points
+    }
+    fs::mkdir(path).map(|_| 0)
 }
 
 fn remove(path: &str, dir: bool) -> R {
@@ -1033,4 +1058,83 @@ fn select(p: &Process, nfds: usize, rd: usize, wr: usize, ex: usize, deadline: O
         user::write_val(ex, &0u64)?;
     }
     Ok((got_r.count_ones() + got_w.count_ones()) as isize)
+}
+
+// ---- generated /proc files -------------------------------------------------------
+
+/// A read-only file whose contents were generated when it was opened.
+struct ProcFile(Vec<u8>);
+
+impl fs::Inode for ProcFile {
+    fn stat(&self) -> abi::Stat {
+        abi::Stat { size: self.0.len() as u64, read_only: 1, ..Default::default() }
+    }
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> fs::FsResult<usize> {
+        let off = (off as usize).min(self.0.len());
+        let n = buf.len().min(self.0.len() - off);
+        buf[..n].copy_from_slice(&self.0[off..off + n]);
+        Ok(n)
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+/// The generated `/proc` files.
+const PROC_FILES: [&str; 8] =
+    ["/proc/meminfo", "/proc/mounts", "/proc/self/mounts", "/proc/cpuinfo", "/proc/uptime", "/proc/loadavg", "/proc/version", "/proc/self/cmdline"];
+
+/// Contents of a supported `/proc` file (`p` is used for `/proc/self`).
+fn proc_file(p: &Process, path: &str) -> Option<Vec<u8>> {
+    use core::fmt::Write;
+    let mut s = String::new();
+    match path {
+        "/proc/meminfo" => {
+            let (total, free) = crate::mm::frame::stats();
+            let _ = write!(
+                s,
+                "MemTotal: {:>12} kB\nMemFree: {:>13} kB\nMemAvailable: {:>8} kB\nBuffers: {:>13} kB\nCached: {:>14} kB\nSwapTotal: {:>11} kB\nSwapFree: {:>12} kB\n",
+                total / 1024,
+                free / 1024,
+                free / 1024,
+                0,
+                0,
+                0,
+                0
+            );
+        }
+        "/proc/mounts" | "/proc/self/mounts" => {
+            for (mp, src, kind) in fs::mounts() {
+                let kind = if kind == "fat32" || kind == "fat" { "vfat" } else { kind };
+                let src = if src.is_empty() { kind.into() } else { src };
+                let _ = writeln!(s, "{} {} {} rw 0 0", src.replace(' ', "_"), mp, kind);
+            }
+        }
+        "/proc/cpuinfo" => {
+            for i in 0..crate::percpu::online_count() {
+                let _ = writeln!(s, "processor\t: {}\nmodel name\t: Ochre virtual CPU ({})\n", i, crate::arch::NAME);
+            }
+        }
+        "/proc/uptime" => {
+            let ms = crate::hal::now_ms();
+            let _ = writeln!(s, "{}.{:02} 0.00", ms / 1000, (ms % 1000) / 10);
+        }
+        "/proc/loadavg" => {
+            let n = proc::all().len();
+            let _ = writeln!(s, "0.00 0.00 0.00 1/{} {}", n, p.pid);
+        }
+        "/proc/version" => {
+            let _ = writeln!(s, "Ochre version 6.1.0-ochre ({}) {}", crate::arch::NAME, abi::VERSION);
+        }
+        "/proc/self/cmdline" => {
+            s.push_str(&p.path);
+            s.push('\0');
+            for a in &p.args {
+                s.push_str(a);
+                s.push('\0');
+            }
+        }
+        _ => return None,
+    }
+    Some(s.into_bytes())
 }
