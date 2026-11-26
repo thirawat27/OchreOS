@@ -1,0 +1,14 @@
+# A Linux program written with Rust std, used to test Ochre's Linux
+# compatibility layer. Built on the host by tests/linux/build.sh for
+# x86_64-unknown-linux-musl and aarch64-unknown-linux-musl.
+[package]
+name = "rtest"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the Ochre workspace (it targets Linux, not Ochre).
+[workspace]
+
+[profile.release]
+opt-level = 2

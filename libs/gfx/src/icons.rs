@@ -52,6 +52,7 @@ pub enum Icon {
     Cube,
     Launcher,
     Grid,
+    Recovery,
 }
 
 /// Icon for an application name (the ELF file name).
@@ -73,6 +74,7 @@ pub fn for_app(name: &str) -> Icon {
         "shot" => Icon::Camera,
         "studio3d" => Icon::Cube,
         "desktop" => Icon::Logo,
+        "recovery" => Icon::Recovery,
         _ => Icon::App,
     }
 }
@@ -120,6 +122,7 @@ pub fn file_name(icon: Icon) -> &'static str {
         Icon::Pause => "g-pause",
         Icon::Stop => "g-stop",
         Icon::Grid => "g-grid",
+        Icon::Recovery => "recovery",
     }
 }
 
@@ -316,6 +319,7 @@ pub fn app_name(app: &str, lang: u32) -> &str {
         "shot" => if th { "จับภาพหน้าจอ" } else { "Screenshot" },
         "studio3d" => if th { "สตูดิโอ 3 มิติ" } else { "3D Studio" },
         "launcher" => if th { "เริ่ม" } else { "Start" },
+        "recovery" => if th { "ซ่อมแซมและกู้คืน" } else { "Repair & Recovery" },
         other => other,
     }
 }

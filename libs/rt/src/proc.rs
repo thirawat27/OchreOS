@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::sys::{self, call1, call2, call4, check};
+use crate::sys::{self, call1, call2, call4, call5, check};
 
 pub fn exit(code: i32) -> ! {
     call1(sys::EXIT, code as usize);
@@ -25,6 +25,40 @@ pub fn spawn(path: &str, args: &[&str]) -> Result<u32, isize> {
         a.push('\0');
     }
     check(call4(sys::SPAWN, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len())).map(|p| p as u32)
+}
+
+/// A program started by [`spawn_ex`].
+#[derive(Clone, Copy, Debug)]
+pub struct Spawned {
+    pub pid: u32,
+    /// The program is a Linux executable (it uses the stdio descriptors).
+    pub linux: bool,
+}
+
+/// Start a program with descriptors `stdio` (-1 for none) as its 0, 1, 2
+/// and `cwd` (empty for the default) as its working directory. Native
+/// programs only get the descriptors with `abi::spawn::NATIVE_STDIO`.
+pub fn spawn_ex(path: &str, args: &[&str], cwd: &str, stdio: [i32; 3], flags: u32) -> Result<Spawned, isize> {
+    let mut a = String::new();
+    for x in args {
+        a.push_str(x);
+        a.push('\0');
+    }
+    let mut ex = abi::SpawnEx { stdio, flags, cwd_ptr: cwd.as_ptr() as u64, cwd_len: cwd.len() as u64, ..Default::default() };
+    let pid = check(call5(sys::SPAWN_EX, path.as_ptr() as usize, path.len(), a.as_ptr() as usize, a.len(), &mut ex as *mut abi::SpawnEx as usize))?;
+    Ok(Spawned { pid: pid as u32, linux: ex.personality == abi::spawn::LINUX })
+}
+
+/// Create a pipe; returns (read fd, write fd). `flags`: `abi::pipe`.
+pub fn pipe(flags: usize) -> Result<(usize, usize), isize> {
+    let mut fds = [0u32; 2];
+    check(call2(sys::PIPE, fds.as_mut_ptr() as usize, flags))?;
+    Ok((fds[0] as usize, fds[1] as usize))
+}
+
+/// Make descriptor `new` refer to the same object as `old`.
+pub fn dup2(old: usize, new: usize) -> Result<usize, isize> {
+    check(call2(sys::DUP2, old, new))
 }
 
 pub fn kill(pid: u32) -> Result<(), isize> {

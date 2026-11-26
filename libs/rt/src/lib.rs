@@ -13,6 +13,7 @@ extern crate alloc;
 pub mod audio;
 pub mod fs;
 pub mod heap;
+pub mod http;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 mod mem;
 pub mod net;
@@ -132,6 +133,28 @@ pub fn random_fill(buf: &mut [u8]) {
 /// Change the permissions of memory obtained from `heap::mmap` (`abi::mmap` flags; W^X is enforced).
 pub fn mprotect(addr: usize, len: usize, prot: usize) -> Result<(), isize> {
     sys::check(sys::call3(sys::MPROTECT, addr, len, prot)).map(|_| ())
+}
+
+/// Check (`abi::disk_check` flags; `REPAIR` to also repair) the FAT volume
+/// mounted at `path`. Returns the report text (format: see `abi::disk_check`).
+pub fn disk_check(path: &str, flags: usize) -> Result<String, isize> {
+    let mut cap = if flags & abi::disk_check::REPAIR != 0 { 1 << 20 } else { 64 * 1024 };
+    loop {
+        let mut buf = alloc::vec![0u8; cap];
+        let n = sys::check(sys::call5(sys::DISK_CHECK, path.as_ptr() as usize, path.len(), flags, buf.as_mut_ptr() as usize, buf.len()))?;
+        // A repair must not run twice just to fetch a long report: keep what fits.
+        if n <= cap || flags & abi::disk_check::REPAIR != 0 || cap >= 4 << 20 {
+            buf.truncate(n.min(cap));
+            return Ok(String::from_utf8_lossy(&buf).into_owned());
+        }
+        cap = n.next_power_of_two();
+    }
+}
+
+/// Whether the system was started in recovery mode (boot menu entry
+/// "Ochre (recovery)").
+pub fn recovery_mode() -> bool {
+    sys::call0(sys::BOOT_MODE) == 1
 }
 
 pub fn dmesg() -> String {

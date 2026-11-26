@@ -10,14 +10,19 @@
 //! * `xhci` (the worker) scans the root hub ports at start, then handles port
 //!   status changes (attach: reset, Enable Slot, Address Device, descriptors,
 //!   SET_CONFIGURATION, Configure Endpoint, class driver attach; detach:
-//!   class driver detach, Disable Slot) and endpoint recovery requests.
+//!   class driver detach, Disable Slot), the port changes external hubs
+//!   report (see `hub`) and endpoint recovery requests.
 //!
 //! Commands and transfers are synchronous for the caller: the TRBs are queued,
 //! the doorbell is rung and the caller sleeps until the event thread reports
 //! completion or the timeout expires (the endpoint is then stopped and its
 //! ring skipped past the aborted TD).
 //!
-//! Only root-hub-attached devices are supported (no external hubs yet).
+//! Devices behind external hubs are addressed with the slot context's route
+//! string (one 4-bit downstream port number per hub tier) and root hub port;
+//! low/full-speed devices behind a high-speed hub also name that hub's
+//! transaction translator (TT hub slot and port, MTT). Unplugging a hub
+//! removes its whole subtree, deepest devices first.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -26,6 +31,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+use super::hub::HubState;
 use super::{ConfigDesc, DeviceDesc, EndpointDesc, InterfaceDesc, Speed, UsbError};
 use crate::drivers::pci::{self, PciDevice};
 use crate::drivers::virtio::{DmaBuf, IrqSignal, dma_barrier};
@@ -319,13 +325,15 @@ struct Pending {
     result: Option<u8>,
 }
 
-/// A self-requeueing interrupt-IN transfer.
+/// An interrupt-IN transfer, requeued after each report (automatically, or
+/// by the owner with [`Device::rearm_interrupt`] when `manual`).
 struct IntrPipe {
     buf: DmaBuf,
     len: usize,
     cb: ReportFn,
     trb: u64,
     errors: u32,
+    manual: bool,
 }
 
 pub struct Endpoint {
@@ -353,11 +361,44 @@ impl Endpoint {
     }
 }
 
-/// An addressed USB device on a root hub port.
+/// Where a device sits in the USB tree.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Location {
+    /// Root hub port the branch hangs off (1-based).
+    pub root_port: u8,
+    /// xHCI route string: the downstream hub port at each tier, 4 bits per
+    /// tier, tier 1 (the hub on the root port) in bits 0..3.
+    pub route: u32,
+    /// Number of hubs between the root port and the device.
+    pub depth: u8,
+    /// Parent hub (slot, port) of a device behind a hub.
+    pub parent: Option<(u8, u8)>,
+    /// Transaction translator (hub slot, hub port, multi-TT) of a low/full-
+    /// speed device behind a high-speed hub.
+    pub tt: Option<(u8, u8, bool)>,
+}
+
+impl Location {
+    pub fn root(port: u8) -> Location {
+        Location { root_port: port, ..Default::default() }
+    }
+
+    /// Port path such as "2" (root port 2) or "2.4.1" (port 1 of the hub on
+    /// port 4 of the hub on root port 2).
+    pub fn path(&self) -> String {
+        let mut s = alloc::format!("{}", self.root_port);
+        for t in 0..self.depth as u32 {
+            s.push_str(&alloc::format!(".{}", (self.route >> (4 * t)) & 0xf));
+        }
+        s
+    }
+}
+
+/// An addressed USB device.
 pub struct Device {
     hc: &'static Xhci,
     pub slot: u8,
-    pub port: u8,
+    pub loc: Location,
     pub speed: Speed,
     desc: SpinLock<DeviceDesc>,
     out_ctx: DmaBuf,
@@ -366,6 +407,8 @@ pub struct Device {
     eps: SpinLock<[Option<Arc<Endpoint>>; 32]>,
     gone: AtomicBool,
     drivers: SpinLock<Vec<Box<dyn ClassDriver>>>,
+    /// Set for hubs once their descriptor was read.
+    pub hub: SpinLock<Option<HubState>>,
 }
 
 impl Device {
@@ -493,15 +536,36 @@ impl Device {
     /// Start a self-requeueing interrupt-IN transfer of `len` bytes on
     /// endpoint `addr`; `cb` runs on the event thread with each report.
     pub fn start_interrupt_in(&self, addr: u8, len: usize, cb: ReportFn) -> bool {
+        self.start_intr(addr, len, cb, false)
+    }
+
+    /// Like [`Device::start_interrupt_in`], but after each report the pipe
+    /// stays idle until [`Device::rearm_interrupt`] is called.
+    pub fn start_interrupt_in_manual(&self, addr: u8, len: usize, cb: ReportFn) -> bool {
+        self.start_intr(addr, len, cb, true)
+    }
+
+    fn start_intr(&self, addr: u8, len: usize, cb: ReportFn, manual: bool) -> bool {
         let Some(ep) = self.ep(super::dci(addr)) else {
             return false;
         };
+        let len = len.max(1);
         let Some(buf) = DmaBuf::new(len) else {
             return false;
         };
-        *ep.intr.lock() = Some(IntrPipe { buf, len, cb, trb: 0, errors: 0 });
+        *ep.intr.lock() = Some(IntrPipe { buf, len, cb, trb: 0, errors: 0, manual });
         self.hc.queue_intr(self, &ep);
         true
+    }
+
+    /// Queue the next transfer of a manual interrupt pipe (no-op while one
+    /// is still pending).
+    pub fn rearm_interrupt(&self, addr: u8) {
+        if let Some(ep) = self.ep(super::dci(addr))
+            && !self.is_gone()
+        {
+            self.hc.queue_intr(self, &ep);
+        }
     }
 
     pub fn add_driver(&self, d: Box<dyn ClassDriver>) {
@@ -509,9 +573,9 @@ impl Device {
     }
 }
 
-/// Root hub port state as seen by the worker.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PortState {
+/// Root hub or hub port state as seen by the worker.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PortState {
     Empty,
     /// Enumeration failed; retried after the next connect change.
     Failed,
@@ -522,6 +586,8 @@ enum Work {
     Port(u8),
     /// Recover a failed interrupt pipe (slot, dci).
     Recover(u8, usize),
+    /// Status changes reported by the hub in a slot (bitmap of its ports).
+    HubChange(u8, u32),
 }
 
 #[derive(Clone, Copy)]
@@ -936,7 +1002,7 @@ impl Xhci {
         let Some(ep) = dev.ep(dci) else { return };
 
         // Interrupt pipe report?
-        let mut report: Option<(ReportFn, Vec<u8>)> = None;
+        let mut report: Option<(ReportFn, Vec<u8>, bool)> = None;
         let mut failed = false;
         {
             let mut ip = ep.intr.lock();
@@ -945,7 +1011,7 @@ impl Xhci {
                 if cc == CC_SUCCESS || cc == CC_SHORT_PACKET {
                     let n = p.len - residual.min(p.len);
                     dma_barrier();
-                    report = Some((p.cb.clone(), p.buf.as_slice()[..n].to_vec()));
+                    report = Some((p.cb.clone(), p.buf.as_slice()[..n].to_vec(), p.manual));
                     p.errors = 0;
                 } else {
                     p.errors += 1;
@@ -953,9 +1019,9 @@ impl Xhci {
                 }
             }
         }
-        if let Some((cb, data)) = report {
+        if let Some((cb, data, manual)) = report {
             cb(&data);
-            if !dev.is_gone() {
+            if !dev.is_gone() && !manual {
                 self.queue_intr(&dev, &ep);
             }
             return;
@@ -1000,6 +1066,27 @@ impl Xhci {
 
     fn queue_work(&self, w: Work) {
         self.work.lock().push_back(w);
+        self.work_wq.wake_all();
+    }
+
+    /// Queue port changes reported by the hub in `slot` (merged with changes
+    /// for the same hub that are still waiting).
+    pub fn queue_hub_change(&self, slot: u8, bits: u32) {
+        {
+            let mut q = self.work.lock();
+            let mut merged = false;
+            for w in q.iter_mut() {
+                if let Work::HubChange(s, b) = w
+                    && *s == slot
+                {
+                    *b |= bits;
+                    merged = true;
+                }
+            }
+            if !merged {
+                q.push_back(Work::HubChange(slot, bits));
+            }
+        }
         self.work_wq.wake_all();
     }
 
@@ -1162,14 +1249,32 @@ impl Xhci {
         dma_w32(ctx, base + 16, avg | (esit & 0xffff) << 16);
     }
 
-    /// Write the slot context into the input context.
+    /// Write the slot context into the input context: speed, route string,
+    /// root port, hub fields (once the device is known to be a hub) and the
+    /// transaction translator.
     fn write_slot_ctx(&self, dev: &Device, entries: u32) {
         let base = self.csz;
         for i in 0..self.csz / 4 {
             dma_w32(&dev.in_ctx, base + i * 4, 0);
         }
-        dma_w32(&dev.in_ctx, base, (dev.speed as u32) << 20 | entries << 27);
-        dma_w32(&dev.in_ctx, base + 4, (dev.port as u32) << 16);
+        let loc = dev.loc;
+        let hub = dev.hub.lock().as_ref().map(|h| (h.nports as u32, h.ttt as u32, h.mtt));
+        let mut dw0 = loc.route & 0xf_ffff | (dev.speed as u32) << 20 | entries << 27;
+        let mtt = match hub {
+            Some((_, _, mtt)) => mtt && dev.speed == Speed::High,
+            None => loc.tt.is_some_and(|t| t.2),
+        };
+        if mtt {
+            dw0 |= 1 << 25;
+        }
+        if hub.is_some() {
+            dw0 |= 1 << 26;
+        }
+        let (nports, ttt) = hub.map_or((0, 0), |h| (h.0, h.1));
+        let (tt_slot, tt_port) = loc.tt.map_or((0, 0), |t| (t.0 as u32, t.1 as u32));
+        dma_w32(&dev.in_ctx, base, dw0);
+        dma_w32(&dev.in_ctx, base + 4, (loc.root_port as u32) << 16 | nports << 24);
+        dma_w32(&dev.in_ctx, base + 8, tt_slot | tt_port << 8 | ttt << 16);
     }
 
     fn clear_input_ctl(&self, dev: &Device, drop: u32, add: u32) {
@@ -1213,6 +1318,12 @@ impl Xhci {
             match w {
                 Some(Work::Port(p)) => self.handle_port(p),
                 Some(Work::Recover(slot, dci)) => self.recover_intr(slot, dci),
+                Some(Work::HubChange(slot, bits)) => {
+                    let dev = self.slots.lock().get(slot as usize).cloned().flatten();
+                    if let Some(dev) = dev {
+                        super::hub::handle_change(self, &dev, bits);
+                    }
+                }
                 None => {}
             }
         }
@@ -1270,7 +1381,7 @@ impl Xhci {
             klog!("{}: port {}: unknown speed (PORTSC {:#x})", self.name, p, sc);
             return false;
         };
-        match self.enumerate(p, speed) {
+        match self.enumerate(Location::root(p), speed, &|slot| self.ports.lock()[p as usize] = PortState::Device(slot)) {
             Ok(()) => true,
             Err(e) => {
                 klog!("{}: port {}: enumeration failed: {}", self.name, p, e);
@@ -1281,7 +1392,10 @@ impl Xhci {
         }
     }
 
-    fn enumerate(&'static self, p: u8, speed: Speed) -> Result<(), &'static str> {
+    /// Address and configure the device at `loc` and attach class drivers.
+    /// `record` is told the slot as soon as one is enabled, so the caller can
+    /// free it (through its port state) if a later step fails.
+    pub fn enumerate(&'static self, loc: Location, speed: Speed, record: &dyn Fn(u8)) -> Result<(), &'static str> {
         let slot = self.command(0, trb_type(TRB_ENABLE_SLOT)).map_err(|_| "Enable Slot failed")?;
         if slot == 0 || slot > self.max_slots {
             return Err("bad slot id");
@@ -1291,7 +1405,7 @@ impl Xhci {
         let dev = Arc::new(Device {
             hc: self,
             slot,
-            port: p,
+            loc,
             speed,
             desc: SpinLock::named("usb-desc", DeviceDesc::default()),
             out_ctx: DmaBuf::new(ctx_bytes).ok_or("out of memory")?,
@@ -1300,12 +1414,13 @@ impl Xhci {
             eps: SpinLock::named("usb-eps", Default::default()),
             gone: AtomicBool::new(false),
             drivers: SpinLock::named("usb-drv", Vec::new()),
+            hub: SpinLock::named("usb-hub", None),
         });
         let ep0 = Endpoint::new(1, None, mps0).ok_or("out of memory")?;
         dev.eps.lock()[1] = Some(ep0.clone());
         dma_w64(&self.dcbaa, slot as usize * 8, dev.out_ctx.pa as u64);
         self.slots.lock()[slot as usize] = Some(dev.clone());
-        self.ports.lock()[p as usize] = PortState::Device(slot);
+        record(slot);
 
         // Address Device with slot + EP0 contexts.
         self.clear_input_ctl(&dev, 0, 0b11);
@@ -1338,8 +1453,8 @@ impl Xhci {
         let desc = DeviceDesc::parse(&b[..n]).ok_or("bad device descriptor")?;
         *dev.desc.lock() = desc;
         klog!(
-            "usb: port {} slot {}: {} device {:04x}:{:04x} class {:02x}.{:02x}.{:02x} ({}), USB {:x}.{:x}, EP0 {} bytes",
-            p,
+            "usb: port {} slot {}: {} device {:04x}:{:04x} class {:02x}.{:02x}.{:02x} ({}), USB {:x}.{:x}, EP0 {} bytes{}",
+            loc.path(),
             slot,
             speed.name(),
             desc.vendor,
@@ -1350,7 +1465,20 @@ impl Xhci {
             super::class_name(desc.class),
             desc.usb_version >> 8,
             (desc.usb_version >> 4) & 0xf,
-            real_mps
+            real_mps,
+            match (loc.parent, loc.tt) {
+                (Some((hs, hp)), Some((ts, tp, mtt))) => alloc::format!(
+                    ", behind hub slot {} port {}, route {:#x}, TT hub slot {} port {}{}",
+                    hs,
+                    hp,
+                    loc.route,
+                    ts,
+                    tp,
+                    if mtt { " (MTT)" } else { "" }
+                ),
+                (Some((hs, hp)), None) => alloc::format!(", behind hub slot {} port {}, route {:#x}", hs, hp, loc.route),
+                _ => String::new(),
+            }
         );
 
         // Configuration descriptor (header first for the total length).
@@ -1367,7 +1495,9 @@ impl Xhci {
         // Pick the interfaces our class drivers handle.
         let mut claimed: Vec<(InterfaceDesc, &'static str)> = Vec::new();
         for i in &cfg.interfaces {
-            let drv = if super::hid::matches(i) {
+            let drv = if super::hub::matches(i) {
+                Some("hub")
+            } else if super::hid::matches(i) {
                 Some("hid")
             } else if super::storage::matches(i) {
                 Some("storage")
@@ -1393,6 +1523,11 @@ impl Xhci {
         dev.control_out(super::RT_DEV_OUT, super::REQ_SET_CONFIGURATION, cfg.value as u16, 0, &[])
             .map_err(|_| "SET_CONFIGURATION failed")?;
 
+        // A hub must be described in the slot context before its endpoint is configured.
+        if let Some((i, _)) = claimed.iter().find(|(_, d)| *d == "hub") {
+            super::hub::configure(&dev, i)?;
+        }
+
         // Configure the endpoints of the claimed interfaces.
         let mut eps = Vec::new();
         for (i, _) in &claimed {
@@ -1408,6 +1543,7 @@ impl Xhci {
 
         for (i, d) in &claimed {
             let drv = match *d {
+                "hub" => super::hub::start(self, &dev),
                 "hid" => super::hid::attach(&dev, i),
                 _ => super::storage::attach(&dev, i),
             };
@@ -1418,22 +1554,55 @@ impl Xhci {
         Ok(())
     }
 
-    /// The device on port `p` went away: detach its drivers and free the slot.
+    /// The device on root port `p` went away: detach it (and, for a hub,
+    /// everything behind it).
     fn detach(&'static self, p: u8) {
         let state = core::mem::replace(&mut self.ports.lock()[p as usize], PortState::Empty);
-        let PortState::Device(slot) = state else {
+        if let PortState::Device(slot) = state {
+            self.detach_slot(slot);
+        }
+    }
+
+    /// Detach the device in `slot`: first the devices behind it if it is a
+    /// hub, then its class drivers; finally free the slot.
+    pub fn detach_slot(&'static self, slot: u8) {
+        if slot == 0 || slot > self.max_slots {
             return;
-        };
+        }
         let dev = self.slots.lock()[slot as usize].take();
         if let Some(dev) = dev {
             dev.gone.store(true, Ordering::Release);
             self.done_wq.wake_all();
+            let children: Vec<u8> = dev
+                .hub
+                .lock()
+                .as_mut()
+                .map(|h| {
+                    h.ports
+                        .iter_mut()
+                        .filter_map(|s| match core::mem::replace(s, PortState::Empty) {
+                            PortState::Device(c) => Some(c),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for c in children {
+                self.detach_slot(c);
+            }
             let drivers: Vec<Box<dyn ClassDriver>> = dev.drivers.lock().drain(..).collect();
             for d in drivers {
                 d.detach();
             }
             let desc = dev.descriptor();
-            klog!("usb: port {} slot {}: device {:04x}:{:04x} disconnected", p, slot, desc.vendor, desc.product);
+            klog!(
+                "usb: port {} slot {}: {}device {:04x}:{:04x} disconnected",
+                dev.loc.path(),
+                slot,
+                if dev.hub.lock().is_some() { "hub " } else { "" },
+                desc.vendor,
+                desc.product
+            );
         }
         if let Err(cc) = self.command(0, trb_type(TRB_DISABLE_SLOT) | (slot as u32) << 24) {
             klog!("{}: Disable Slot {} failed ({})", self.name, slot, cc);

@@ -28,6 +28,9 @@ pub mod sys {
     pub const GETTID: usize = 14;
     /// Set process flags (bit 0: do not show a crash dialog for this process).
     pub const PROC_FLAGS: usize = 15;
+    /// Spawn with stdio descriptors and a working directory:
+    /// (path, path_len, args, args_len, *mut [`SpawnEx`](crate::SpawnEx)) -> pid.
+    pub const SPAWN_EX: usize = 16;
     // memory
     pub const MMAP: usize = 20;
     pub const MUNMAP: usize = 21;
@@ -46,6 +49,10 @@ pub mod sys {
     pub const STAT: usize = 39;
     pub const FSYNC: usize = 40;
     pub const MOUNTS: usize = 41;
+    /// Create a pipe: (*mut [u32; 2] (read fd, write fd), flags: [`pipe`](crate::pipe)).
+    pub const PIPE: usize = 42;
+    /// Make descriptor `new` refer to what `old` refers to: (old, new) -> new.
+    pub const DUP2: usize = 43;
     // windows
     pub const WIN_CREATE: usize = 50;
     pub const WIN_PRESENT: usize = 51;
@@ -69,6 +76,10 @@ pub mod sys {
     pub const RESOLVE: usize = 74;
     pub const NET_INFO: usize = 75;
     pub const PING: usize = 76;
+    /// PING6(addr: *const [u8; 16], seq, timeout_ms) -> RTT in µs (ICMPv6 echo).
+    pub const PING6: usize = 77;
+    /// NET_INFO6(out: *mut NetInfo6): the interface's IPv6 addresses and router.
+    pub const NET_INFO6: usize = 78;
     // audio
     pub const AUDIO_OPEN: usize = 80;
     pub const AUDIO_WRITE: usize = 81;
@@ -88,6 +99,24 @@ pub mod sys {
     pub const CPU_STATS: usize = 100;
     /// Fill a buffer with cryptographically secure random bytes.
     pub const GETRANDOM: usize = 101;
+    /// Check (and optionally repair) the FAT volume mounted at a path:
+    /// `(path, path_len, flags, out, out_len)`, flags from [`disk_check`](super::disk_check).
+    /// Writes the report text to `out` (truncated) and returns its full length.
+    pub const DISK_CHECK: usize = 102;
+    /// Boot mode: 0 = normal, 1 = recovery (kernel command line `recovery`).
+    pub const BOOT_MODE: usize = 103;
+}
+
+/// `DISK_CHECK` flags. The report is text: a `volume` line
+/// (`volume\t<mount>\t<device 'label'>\t<reason>\ttime=<unix>`), a `summary`
+/// line of tab-separated `key=value` fields (mode, files, dirs, clusters,
+/// free, bad, lost, cluster_size, dirty, problems, fixed), then one
+/// `issue\t<kind>\t<fixed 0/1>\t<path>\t<detail>` line per problem.
+pub mod disk_check {
+    /// Repair the problems found (otherwise only check).
+    pub const REPAIR: usize = 1;
+    /// Free lost clusters instead of saving them as `/FOUND.000/FILEnnnn.CHK`.
+    pub const FREE_LOST: usize = 2;
 }
 
 /// Error numbers (returned negated).
@@ -176,6 +205,44 @@ pub mod open {
     pub const DIRECTORY: usize = 32;
 }
 
+/// Flags for `PIPE`.
+pub mod pipe {
+    /// Reads from the read end return `EAGAIN` instead of waiting.
+    pub const NONBLOCK_READ: usize = 1;
+    /// Writes to the write end return `EAGAIN` (or a short count) instead of waiting.
+    pub const NONBLOCK_WRITE: usize = 2;
+    /// The pipe stands for a terminal: Linux programs see it as a tty.
+    pub const TTY: usize = 4;
+}
+
+/// Flags for [`SpawnEx`].
+pub mod spawn {
+    /// Give the stdio descriptors to native Ochre programs too (by default
+    /// only Linux programs, which expect descriptors 0-2, receive them).
+    pub const NATIVE_STDIO: u32 = 1;
+    /// `SpawnEx::personality` values.
+    pub const OCHRE: u32 = 0;
+    pub const LINUX: u32 = 1;
+}
+
+/// Parameters of `SPAWN_EX`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnEx {
+    /// Descriptors of the caller that become 0, 1 and 2 of the new process
+    /// (-1: none; Linux programs then get a console that is logged).
+    pub stdio: [i32; 3],
+    /// [`spawn`] flags.
+    pub flags: u32,
+    /// Working directory of the new process (UTF-8, not NUL-terminated);
+    /// length 0 for the default.
+    pub cwd_ptr: u64,
+    pub cwd_len: u64,
+    /// Set by the kernel: [`spawn::OCHRE`] or [`spawn::LINUX`].
+    pub personality: u32,
+    pub _pad: u32,
+}
+
 /// `whence` for `seek`.
 pub mod seek {
     pub const SET: usize = 0;
@@ -192,8 +259,10 @@ pub mod mmap {
 
 /// Memory layout constants of a user address space.
 pub mod layout {
-    /// Lowest address an ELF may be linked at.
-    pub const USER_MIN: usize = 0x0000_0000_0040_0000;
+    /// Lowest user address (like Linux's default `mmap_min_addr`, so that
+    /// Linux binaries linked at 0x200000 by lld load; Ochre apps are linked
+    /// at 0x400000). Everything below stays unmapped to catch NULL pointers.
+    pub const USER_MIN: usize = 0x0000_0000_0001_0000;
     /// Start of the region used by `mmap` and window buffers.
     pub const MMAP_BASE: usize = 0x0000_1000_0000_0000;
     /// Top of the main thread's stack (exclusive).
@@ -624,6 +693,15 @@ pub mod config {
 pub mod sock {
     pub const TCP: usize = 1;
     pub const UDP: usize = 2;
+    /// CONNECT's fourth argument: the second argument is a pointer to a
+    /// 16-byte IPv6 address instead of an IPv4 address in a `u32`
+    /// (0 or `AF_INET` keep the IPv4 meaning).
+    pub const AF_INET: usize = 4;
+    pub const AF_INET6: usize = 6;
+    /// RESOLVE's fourth argument: the output buffer is 16 bytes and may
+    /// receive an IPv6 address (AAAA record) when the name has no IPv4
+    /// address. The call then returns 4 (address in the first 4 bytes) or 6.
+    pub const RESOLVE_ANY: usize = 1;
 }
 
 #[repr(C)]
@@ -641,6 +719,26 @@ pub struct NetInfo {
     pub tx_packets: u64,
     pub driver: [u8; 16],
 }
+
+/// IPv6 state of the network interface (NET_INFO6).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NetInfo6 {
+    /// Number of valid entries in `addrs` / `prefix`.
+    pub count: u32,
+    /// `NET6_*` flags.
+    pub flags: u32,
+    /// Interface addresses: the link-local one first, then SLAAC ones.
+    pub addrs: [[u8; 16]; 4],
+    pub prefix: [u8; 4],
+    /// Default router learned from router advertisements (if `NET6_ROUTER`).
+    pub router: [u8; 16],
+}
+
+/// `NetInfo6::flags`: a default router is known.
+pub const NET6_ROUTER: u32 = 1;
+/// `NetInfo6::flags`: an address was configured from a router advertisement.
+pub const NET6_SLAAC: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

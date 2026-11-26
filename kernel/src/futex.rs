@@ -41,3 +41,20 @@ pub fn wake(addr: usize, _n: usize) -> Result<isize, isize> {
     }
     Ok(0)
 }
+
+/// Like [`wake`], returning how many threads were waiting (Linux `FUTEX_WAKE`
+/// reports that). All waiters are woken; futex users tolerate spurious wake-ups.
+pub fn wake_count(addr: usize) -> usize {
+    let pid = crate::proc::current_pid();
+    let key = (pid, addr);
+    *SEQ.lock().entry(key).or_insert(0) += 1;
+    let q = QUEUES.lock().get(&key).cloned();
+    match q {
+        Some(q) => {
+            let n = q.waiters();
+            q.wake_all();
+            n
+        }
+        None => 0,
+    }
+}

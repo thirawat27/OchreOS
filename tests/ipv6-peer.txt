@@ -1,0 +1,37 @@
+# TCP over IPv6 (and SLAAC, neighbour discovery, ICMPv6 echo, AAAA lookup)
+# against tests/ipv6peer.py, which plays an IPv6 router + HTTP server on a
+# QEMU dgram link (the build host may have no IPv6, which QEMU's user
+# networking would need for TCP to the host). Run with
+#   python3 tests/ipv6peer.py > build/ipv6peer.log &
+#   OCHRE_NETDEV=dgram,local.type=inet,local.host=127.0.0.1,local.port=5550,remote.type=inet,remote.host=127.0.0.1,remote.port=5551 \
+#   OCHRE_TEST_SCRIPT=tests/ipv6-peer.txt \
+#   OCHRE_TEST_MARKERS="selftest: PASS,net: IPv6 SLAAC address fd00:6f63::" cargo gom test --arch x86_64
+# then check build/ipv6peer.log for "HTTP request: GET /v6 HTTP/1.0" and
+# "HTTP request: GET /byname HTTP/1.0" and the screenshots.
+screen 1280 800
+sleep 3000
+key meta_l
+sleep 1500
+type terminal
+sleep 800
+key ret
+sleep 3000
+type ip
+key ret
+sleep 800
+type ping6 fd00:6f63::1 3
+key ret
+sleep 2500
+shot ipv6peer_ping
+type clear
+key ret
+type http get [fd00:6f63::1]/v6
+key ret
+sleep 3000
+shot ipv6peer_http
+type clear
+key ret
+type http get v6only.test/byname
+key ret
+sleep 3000
+shot ipv6peer_dns

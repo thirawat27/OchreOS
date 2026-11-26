@@ -34,6 +34,9 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 - **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
 - **FAT32** persistent home (`/home`), USB sticks on `/usb`, read-only initrd on `/sys`,
   RAM-backed `/tmp`.
+- **Runs static Linux programs** (musl / glibc C, Rust std, busybox) through a Linux syscall
+  personality: type their name in the Terminal; output is live and typed lines go to stdin.
+  Try `tests/linux/build.sh` to put test programs on the data disk.
 - **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
 - **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
 - **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
@@ -44,8 +47,8 @@ a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and *
 |---|---|
 | **Files** | Folders, sidebar, breadcrumbs, search, copy / cut / paste, rename, delete, USB drives |
 | **Notepad** | Menus, undo / redo, find, zoom, word wrap (Thai-aware), status bar |
-| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` |
-| **Browser** | Text-mode HTML browser over HTTP, links, history |
+| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` (`http get` speaks HTTPS) |
+| **Browser** | Text-mode HTML browser over HTTP and HTTPS (TLS 1.3 / 1.2, verified certificates, lock in the address bar), links, history |
 | **Photos** | PNG / BMP viewer with zoom, pan, next / previous |
 | **Paint** | Pencil, brush, shapes, fill, picker, 16 colours, undo, PNG save |
 | **Music** | WAV player (8/16/24/32-bit, any rate) with level meter |
@@ -99,6 +102,7 @@ Useful options for `run` / `test`:
 | `OCHRE_AUDIO_WAV=path.wav` | Record the sound output to a file |
 | `OCHRE_TEST_MARKERS="a,b"` | Extra serial markers `test` must see before the script starts |
 | `OCHRE_TEST_MARKERS_AFTER="a"` | Markers that must appear after the script ran |
+| `OCHRE_BOOT_SHOTS="800,wm: desktop is up@200"` | Screenshots during boot (`build/boot-<n>.ppm`): at a time in ms, or a delay after a serial log line |
 | `OCHRE_TEST_SCRIPT=file` | Scripted UI input (`move`, `click`, `type`, `key`, `shot`, `sleep`, `qmp`) |
 
 QEMU without KVM is slow (software emulation); the 3D app especially. With KVM on an x86 host
@@ -111,6 +115,14 @@ DOOM is GPL-2.0 and is built as a separate program; no game data is shipped. Put
 `OCHRE_DOOM_WAD=/path/to/doom1.wad cargo gom disk --force` to copy one onto the data disk.
 On Debian / Ubuntu, `sudo apt-get install doom-wad-shareware` (or `freedoom`) provides one that
 `gom` picks up automatically.
+
+### Boot
+
+The boot is quiet: the firmware logo, then the Ochre splash with a spinner, then the desktop
+fades in. **Press any key within 2 seconds of the bootloader starting** to open the boot menu:
+*verbose boot* (shows the kernel log instead of the splash) and *safe mode* (one CPU).
+Shutting down or restarting shows the same screen with a status line. The artwork is
+`assets/boot/{splash,menu}.png`, made by `tools/boot/gen_splash.py`.
 
 ### Windows programs (winrun)
 
@@ -229,6 +241,7 @@ Results on QEMU (AArch64 unless noted):
 | M13 | DHCP, `ping`, `http get` | ✓ against QEMU's host (10.0.2.2); the internet is not reachable from the test sandbox |
 | M14 | WAV / game sound (440 Hz capture), virtio-gpu 1280×800, shutdown / restart, settings survive reboot | ✓ (no KVM here, so frame rates were not measured) |
 | M15 | Browser opens a page and follows a link | ✓ `m15-browser-link.txt` with a local `python3 -m http.server` |
+| HTTPS | Terminal `http get https://…` and Browser against local TLS 1.2-only and 1.3-only servers; untrusted, expired and wrong-name certificates are refused | ✓ `tls-terminal.txt`, `tls-browser.txt` with `tests/tls/` (both archs) |
 | M16 | DOOM shareware: title, demo, new game, firing, automap, sound effects | ✓ both archs |
 
 ## Status and limitations
@@ -243,18 +256,23 @@ Not done or not verified yet:
 - Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
 - Raspberry Pi 4 is only exercised in QEMU (no ECAM PCIe, USB, Ethernet or SD drivers for it yet).
 - DOOM has sound effects but no music (no MIDI / OPL synth).
-- HTTPS (the browser is HTTP only), IPv6, USB hubs, Wi-Fi, Bluetooth.
+- IPv6, USB hubs, Wi-Fi, Bluetooth.
+- HTTPS was tested against local servers only (no internet in the sandbox); no OCSP / CRL
+  revocation checks, no session resumption, no client certificates.
 - DNS / NTP against the real internet could not be tested from the development sandbox
   (they work against local servers).
 - Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
+- Linux programs: static console programs only — no dynamic linking, `fork`/`exec`, signal
+  handlers, sockets or GUI (see docs/ARCHITECTURE.md, "Linux compatibility").
 
 ## Licence
 
 Ochre OS is released under the **MIT licence** (see [LICENSE](LICENSE)). Third-party
 components keep their own licences: Limine (BSD-2-Clause, `third_party/limine`),
 Noto fonts (SIL OFL, `assets/fonts`), the Thai word list derived from hunspell-th (LGPL,
-`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser and
-miniz_oxide under their respective permissive licences. DOOM (when included) is GPL-2.0
+`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser,
+miniz_oxide, rustls and the RustCrypto crates under their respective permissive licences
+(Mozilla's root certificate list comes from `webpki-roots`, CDLA-Permissive-2.0). DOOM (when included) is GPL-2.0
 and ships as a separate program.
 
 ---
@@ -275,7 +293,7 @@ AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism
   พิมพ์ไทยด้วยแป้นเกษมณีใน Notepad, บันทึกไฟล์แล้วรีบูตไฟล์ยังอยู่, ติดตั้งแอปจาก USB,
   เบราว์เซอร์กดลิงก์ได้ และ stress test หลายคอร์ (ดูตาราง Acceptance tests ด้านบน)
 - **ข้อจำกัด**: ยังไม่ได้ทดสอบบนเครื่องจริง, Raspberry Pi 4 ทดสอบได้เฉพาะใน QEMU,
-  เบราว์เซอร์ยังไม่รองรับ HTTPS
+  HTTPS ทดสอบกับเซิร์ฟเวอร์ในเครื่องเท่านั้น
 - **เครื่องมือ build**: `cargo gom` (เช่น `cargo gom run --arch aarch64`)
 
 ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)

@@ -110,18 +110,36 @@ pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
     tar.add_file("version.txt", format!("Ochre 0.1 ({})\n", arch.name()).as_bytes());
+    // Integrity manifest of everything above (checked by the Repair & Recovery app).
+    let manifest = tar.manifest(&format!("Ochre 0.1 ({})", arch.name()));
+    tar.add_file("manifest.txt", manifest.as_bytes());
     let out = build_dir().join(format!("initrd-{}.tar", arch.name()));
     fs::write(&out, tar.finish()).unwrap();
     out
 }
 
-const LIMINE_CONF: &str = "timeout: 1
+// Quiet boot: no bootloader output; pressing a key within 2 s shows the
+// menu (verbose / safe mode / recovery) over the splash image. The recovery
+// entry passes `recovery`: init then starts the Repair & Recovery app
+// instead of the desktop.
+const LIMINE_CONF: &str = "timeout: 2
+quiet: yes
+wallpaper: boot():/boot/limine/menu.png
+wallpaper_style: stretched
 interface_branding: Ochre OS
-interface_branding_colour: 6
+interface_branding_colour: 3
 
 /Ochre OS
     protocol: limine
     path: boot():/boot/kernel
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1280x800x32
+
+/Ochre OS (verbose boot: show the kernel log)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: verbose
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1280x800x32
@@ -133,7 +151,41 @@ interface_branding_colour: 6
     module_path: boot():/boot/initrd.tar
     module_cmdline: initrd
     resolution: 1280x800x32
+
+/Ochre OS (recovery: repair disks and system files)
+    protocol: limine
+    path: boot():/boot/kernel
+    cmdline: recovery
+    module_path: boot():/boot/initrd.tar
+    module_cmdline: initrd
+    resolution: 1280x800x32
 ";
+
+/// Menu entries of [`LIMINE_CONF`] by name, in order (Limine numbers them from 1).
+const BOOT_ENTRIES: [&str; 4] = ["normal", "verbose", "safe", "recovery"];
+
+/// The Limine configuration for the boot image. `OCHRE_BOOT_ENTRY=<name>`
+/// (one of [`BOOT_ENTRIES`]) makes that entry the default, e.g. to test the
+/// recovery boot headlessly.
+fn limine_conf() -> String {
+    let mut conf = String::from(LIMINE_CONF);
+    if let Ok(want) = std::env::var("OCHRE_BOOT_ENTRY") {
+        if want.is_empty() || want == "normal" {
+            return conf;
+        }
+        match BOOT_ENTRIES.iter().position(|e| *e == want) {
+            Some(i) => {
+                conf.insert_str(0, &format!("default_entry: {}\n", i + 1));
+                println!("boot entry: {} (default_entry {})", want, i + 1);
+            }
+            None => {
+                eprintln!("OCHRE_BOOT_ENTRY={} is not one of {}", want, BOOT_ENTRIES.join(", "));
+                std::process::exit(2);
+            }
+        }
+    }
+    conf
+}
 
 fn limine_dir() -> PathBuf {
     root().join("third_party/limine")
@@ -159,7 +211,8 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
-            fs::write(iso_root.join("boot/limine/limine.conf"), LIMINE_CONF).unwrap();
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf()).unwrap();
+            fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
             }
@@ -194,8 +247,9 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             mcopy(&spec, &kernel, "::/boot/kernel");
             mcopy(&spec, &initrd, "::/boot/initrd.tar");
             let conf = b.join("limine.conf");
-            fs::write(&conf, LIMINE_CONF).unwrap();
+            fs::write(&conf, limine_conf()).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
+            mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
         }
     }

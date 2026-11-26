@@ -67,6 +67,21 @@ impl Drop for File {
     }
 }
 
+/// Read from a raw descriptor (a pipe end, say). 0 means end of file.
+pub fn read_fd(fd: usize, buf: &mut [u8]) -> Result<usize> {
+    check(call3(sys::READ, fd, buf.as_mut_ptr() as usize, buf.len()))
+}
+
+/// Write to a raw descriptor; returns the bytes written.
+pub fn write_fd(fd: usize, buf: &[u8]) -> Result<usize> {
+    check(call3(sys::WRITE, fd, buf.as_ptr() as usize, buf.len()))
+}
+
+/// Close a raw descriptor.
+pub fn close_fd(fd: usize) {
+    call1(sys::CLOSE, fd);
+}
+
 pub fn read(path: &str) -> Result<Vec<u8>> {
     File::open_read(path)?.read_to_end()
 }
