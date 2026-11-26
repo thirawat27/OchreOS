@@ -1,0 +1,164 @@
+# Ochre OS architecture
+
+This document describes how the pieces fit together. Paths are relative to the repository root.
+
+## Boot
+
+Limine (v10, protocol revision 3) loads the kernel and an `initrd.tar` and hands over:
+higher-half direct map (HHDM), memory map, framebuffer (GOP), RSDP / DTB, the modules and,
+on SMP machines, the other CPUs. Requests live in `kernel/src/boot/limine.rs`.
+
+`kernel/src/main.rs` (`kmain`) then runs, in order: console and log ring (`dmesg`), frame
+allocator, heap, paging and the kernel virtual area, architecture setup (GDT/IDT/APIC or
+VBAR/GIC), timers, ACPI, PCI, drivers, VFS mounts, the scheduler, the other cores, the
+window server, and finally spawns `init` (the self-test, then the desktop).
+
+## Hardware abstraction (`kernel/src/hal.rs`)
+
+Everything architecture-specific sits behind small traits (`Cpu`, `Mmu`, `Timer`,
+`IrqController`, `Context`, `Platform`) with an implementation per architecture:
+
+| | x86_64 (`arch/x86_64`) | AArch64 (`arch/aarch64`) |
+|---|---|---|
+| Interrupts | xAPIC + IOAPIC, MSI / MSI-X | GICv3 (GICv2 path), SPI/PPI |
+| Timer | TSC (calibrated with HPET/PIT), LAPIC timer | generic timer (virtual, PPI 27) |
+| System calls | `syscall` / `sysret` | `svc #0` |
+| Per-CPU data | `gs` base | `tpidr_el1` |
+| Power | ACPI S5 / reset | PSCI (`hvc`) |
+| Protection | NX, SMEP, SMAP, UMIP | PXN, UXN, PAN, WXN |
+
+The 4-level page-table walker is shared by both (`kernel/src/mm/paging.rs`).
+
+## Memory (`kernel/src/mm`)
+
+- **Frames**: a bitmap allocator over the usable memory map.
+- **Heap**: a global allocator with per-CPU slab caches in front of a multi-region heap.
+- **Kernel virtual area** (`0xffff_c000_0000_0000`): guard-paged kernel stacks, MMIO mappings,
+  shared window buffers.
+- **User address spaces** (`vmm.rs`): lazy anonymous mappings, W^X enforced, `mmap`/`munmap`.
+  Kernel access to user memory goes through `copy_from_user` / `copy_to_user`, which translate
+  pages explicitly — SMAP / PAN stay enabled at all times.
+
+## Scheduling (`kernel/src/sched.rs`)
+
+Preemptive, with a run queue per CPU (high / normal priority), a boost for the focused
+application and for threads woken by input, wake-up IPIs and work stealing. Primitives:
+wait queues, a sleeping mutex, futexes (`futex.rs`). Processes own threads; a reaper thread
+frees exited processes. A crashing app produces a dialog in the window server and a log entry
+instead of taking the system down.
+
+## Syscall ABI (`libs/abi`)
+
+Shared verbatim by kernel and apps. Convention: x86_64 `syscall` with number in `rax`,
+arguments in `rdi rsi rdx r10 r8 r9`; AArch64 `svc #0` with number in `x8`, arguments in
+`x0..x5`. Results are `isize`; negative values are `-errno`.
+
+| Group | Calls (number) |
+|---|---|
+| process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15 |
+| memory | `MMAP` 20, `MUNMAP` 21 |
+| files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41 |
+| windows | `WIN_CREATE` 50, `WIN_PRESENT` 51, `WIN_DESTROY` 52, `EVENT_WAIT` 53, `WIN_SET_TITLE` 54, `WIN_MOVE` 55, `CLIP_SET` 56, `CLIP_GET` 57, `SCREEN_INFO` 58, `SCREEN_CAPTURE` 59, `WIN_RESIZE` 60, `WM_CONFIG` 61, `WIN_INFO` 62, `TIMER_SET` 63 |
+| network | `SOCKET` 70, `CONNECT` 71, `SEND` 72, `RECV` 73, `RESOLVE` 74, `NET_INFO` 75, `PING` 76 |
+| audio | `AUDIO_OPEN` 80, `AUDIO_WRITE` 81, `AUDIO_INFO` 82, `AUDIO_VOLUME` 83 |
+| system | `TIME` 90, `UPTIME` 91, `SYSINFO` 92, `SHUTDOWN` 93, `REBOOT` 94, `DMESG` 95, `LOG` 96, `SET_TIME` 97, `CONFIG_GET` 98, `CONFIG_SET` 99, `CPU_STATS` 100 |
+
+Files, sockets and audio streams are file descriptors, so `READ` / `WRITE` / `CLOSE` work on
+all of them. `CONFIG_GET/SET` carries the system settings (language, theme and accent,
+wallpaper, resolution, time zone, keyboard layout, volume, mouse speed, effects); the
+Settings app persists them in `/home/settings.ini`, which the desktop re-applies at login.
+
+## Filesystems (`kernel/src/fs`)
+
+A small VFS with mount points:
+
+| Mount | Contents |
+|---|---|
+| `/sys` | read-only initrd (tar): apps, fonts, dictionary, translations, icons, wallpapers |
+| `/home` | FAT32 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed fallback if none) |
+| `/usb` | FAT32 on removable USB storage, mounted and unmounted on hot-plug |
+| `/tmp` | RAM filesystem |
+
+The FAT implementation (`libs/fat`) supports FAT12/16/32 with long names and a write-back
+cache; a flusher thread syncs dirty volumes.
+
+## Drivers (`kernel/src/drivers`)
+
+PCI via ACPI MCFG (ECAM) with MSI / MSI-X (x86) and INTx through the GIC (ARM). Block devices
+register with the block layer, which reads MBR / GPT and mounts FAT volumes. Network cards
+register with `net`, audio devices with `audio`.
+
+| Area | Drivers |
+|---|---|
+| Storage | virtio-blk, AHCI (SATA), NVMe, USB mass storage |
+| USB | xHCI controller, HID (keyboard / mouse / tablet, report-descriptor driven), mass storage |
+| Input | PS/2, virtio-input, USB HID |
+| Display | virtio-gpu (2D, hardware cursor, mode setting) or the firmware framebuffer |
+| Network | e1000 (82540EM and relatives), virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP) |
+| Audio | Intel HDA, virtio-sound; a mixer thread resamples and mixes up to 16 streams |
+
+## Window server (`kernel/src/wm`)
+
+Runs inside the kernel as a thread. Apps create windows (`WIN_CREATE`) and draw into a shared
+64-bit-per-pixel buffer, then call `WIN_PRESENT` for the changed rectangle.
+
+- `mod.rs` — windows, focus, input routing, timers, dock and tray state, the compositor.
+- `draw.rs` — window frames, the floating dock and tray, the pointer.
+- `anim.rs` — open / close / minimise / restore / maximise transitions as perspective cards
+  (`gfx::g3d::textured_quad`), dock magnification and launch bounce.
+- `switcher.rs` — the 3D Alt+Tab carousel.
+- `display.rs` — the `Display` trait (firmware framebuffer, virtio-gpu); 64-bit pixels are
+  dithered down to the scan-out format.
+- `wallpaper.rs` — loads wallpaper images (16-bit PNG), builds the blurred "mica" backdrop
+  that glass panels sample.
+
+Frames are composed from damage rectangles at up to 60 Hz and only while something changes.
+Apps double-buffer privately (`libs/ui`), so the compositor never shows half-drawn frames.
+
+## Libraries
+
+| Crate | Role |
+|---|---|
+| `abi` | syscall numbers, structs, window flags, events, key codes, config keys |
+| `rt` | app runtime: entry macro, heap, threads, files, windows, sockets, audio, settings |
+| `ui` | `Window`, `App::run` event loop, widgets (buttons, text boxes, lists, menus, sliders…), dialogs, theme |
+| `gfx` | 64-bit `Canvas`, SIMD blending, glass, shadows, SDF shapes, icon registry, wallpapers, `g3d` |
+| `text` | font fallback (Noto Sans / Thai / Mono), Thai shaping, dictionary word-break |
+| `image` | PNG (8 / 16-bit, interlaced) and BMP decoders, PNG encoders |
+| `fat` | FAT filesystem |
+
+### Colour
+
+`Px = u64` laid out as `0xAAAA_RRRR_GGGG_BBBB` with straight alpha. All compositing is done in
+16 bits per channel; only the final step to the display reduces depth, using ordered 4×4
+Bayer dithering. Screenshots are written as 16-bit-per-channel PNG.
+
+### Icons and wallpapers
+
+Static artwork is stored as images, not drawn by code: icons are designed as SVG
+(`art/icons`), rendered by `tools/icons/gen.py` to `assets/icons/<name>-<size>.png`, and
+blitted from a cache (`gfx::icons`). Wallpapers are rendered offline by
+`cargo run --release -p gfx --example wallpapers` into `assets/wallpapers/*.png` (16-bit).
+
+### Thai text
+
+`text/thai.rs` selects the right Noto Sans Thai glyph variants (narrow / small / low forms
+of vowels and tone marks), decomposes SARA AM, and positions combining marks;
+`text/wordbreak.rs` does dictionary-based maximal matching for line breaking.
+
+## Security
+
+W^X on all mappings, NX stacks and heap, SMEP / SMAP (x86) or PXN / UXN / PAN (ARM), guard
+pages under kernel stacks, user pointers only through checked copies, per-process address
+spaces with ASIDs on ARM.
+
+## Testing
+
+- Host unit tests: `cargo test -p abi -p gfx -p text -p image -p fat`.
+- `cargo xtask test --arch all`: boots QEMU headless, waits for the serial markers
+  (`Ochre boot OK`, `desktop: ready`, `selftest: PASS`, plus `OCHRE_TEST_MARKERS`), takes a
+  screenshot through QMP and fails on a kernel panic or blank screen.
+- `apps/selftest` checks preemption, NX, bad pointers, W^X, FPU isolation, threads, futexes
+  and (if a sound device exists) audio output.
+- Scripted UI tests (`OCHRE_TEST_SCRIPT`) drive the mouse and keyboard through QMP and take
+  screenshots; CI runs the smoke test on both architectures (`.github/workflows/ci.yml`).

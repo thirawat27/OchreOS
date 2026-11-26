@@ -203,7 +203,7 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     // Modify with the library.
     fs.set_clock(|| 1_700_000_000);
     let root = fs.root();
-    let d = fs.create(root, "สร้างโดย ochere", true).unwrap();
+    let d = fs.create(root, "สร้างโดย ochre", true).unwrap();
     let f = fs.create(d, "ข้อความ.txt", false).unwrap();
     fs.write(f, 0, "ภาษาไทย\n".as_bytes()).unwrap();
     let f = fs.create(d, "Mixed Case Long Name.Text", false).unwrap();
@@ -237,17 +237,17 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     let top = mdir_list(img, "::/");
     assert_eq!(
         top,
-        vec!["::/README.TXT", "::/สร้างโดย ochere/", "::/เอกสาร.txt"]
+        vec!["::/README.TXT", "::/สร้างโดย ochre/", "::/เอกสาร.txt"]
     );
-    let inner = mdir_list(img, "::/สร้างโดย ochere");
+    let inner = mdir_list(img, "::/สร้างโดย ochre");
     for want in [
-        "::/สร้างโดย ochere/ข้อความ.txt",
-        "::/สร้างโดย ochere/Mixed Case Long Name.Text",
-        "::/สร้างโดย ochere/SHORT.TXT",
-        "::/สร้างโดย ochere/lower.txt",
-        "::/สร้างโดย ochere/moved big.bin",
-        "::/สร้างโดย ochere/nested dir/",
-        "::/สร้างโดย ochere/generated file 39.dat",
+        "::/สร้างโดย ochre/ข้อความ.txt",
+        "::/สร้างโดย ochre/Mixed Case Long Name.Text",
+        "::/สร้างโดย ochre/SHORT.TXT",
+        "::/สร้างโดย ochre/lower.txt",
+        "::/สร้างโดย ochre/moved big.bin",
+        "::/สร้างโดย ochre/nested dir/",
+        "::/สร้างโดย ochre/generated file 39.dat",
     ] {
         assert!(
             inner.iter().any(|l| l == want),
@@ -256,48 +256,48 @@ fn roundtrip(img: &Path, tmp: &TempDir, expect_type: FatType) {
     }
     assert_eq!(inner.len(), 46);
     assert_eq!(
-        mget(img, tmp, "::/สร้างโดย ochere/ข้อความ.txt"),
+        mget(img, tmp, "::/สร้างโดย ochre/ข้อความ.txt"),
         "ภาษาไทย\n".as_bytes()
     );
-    assert!(mget(img, tmp, "::/สร้างโดย ochere/Mixed Case Long Name.Text") == big2);
-    assert!(mget(img, tmp, "::/สร้างโดย ochere/moved big.bin") == big);
-    assert_eq!(mget(img, tmp, "::/สร้างโดย ochere/SHORT.TXT"), b"short\n");
-    assert_eq!(mget(img, tmp, "::/สร้างโดย ochere/lower.txt"), b"lower\n");
+    assert!(mget(img, tmp, "::/สร้างโดย ochre/Mixed Case Long Name.Text") == big2);
+    assert!(mget(img, tmp, "::/สร้างโดย ochre/moved big.bin") == big);
+    assert_eq!(mget(img, tmp, "::/สร้างโดย ochre/SHORT.TXT"), b"short\n");
+    assert_eq!(mget(img, tmp, "::/สร้างโดย ochre/lower.txt"), b"lower\n");
     assert_eq!(
         mget(img, tmp, "::/README.TXT"),
         b"plain short name\nappended\n"
     );
     for i in 0..40 {
-        let p = format!("::/สร้างโดย ochere/generated file {i}.dat");
+        let p = format!("::/สร้างโดย ochre/generated file {i}.dat");
         assert_eq!(mget(img, tmp, &p), format!("gen {i}").as_bytes());
     }
-    let nested = mdir_list(img, "::/สร้างโดย ochere/nested dir");
+    let nested = mdir_list(img, "::/สร้างโดย ochre/nested dir");
     assert_eq!(nested.len(), 30, "{nested:#?}");
     assert!(nested.iter().any(|l| l.ends_with("/subdir made by lib/")));
     assert!(!nested.iter().any(|l| l.ends_with("entry number 3.txt")));
     let typed = mt(
         "mtype",
         img,
-        &["::/สร้างโดย ochere/nested dir/entry number 7.txt"],
+        &["::/สร้างโดย ochre/nested dir/entry number 7.txt"],
     );
     assert_eq!(typed.stdout, b"7");
     // mtools can still write after our changes.
     mput(
         img,
         tmp,
-        "::/สร้างโดย ochere/nested dir/subdir made by lib/from mtools.txt",
+        "::/สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt",
         b"mt\n",
     );
     let mut fs = FatFs::mount(load(img)).unwrap();
     let n = resolve(
         &mut fs,
-        "สร้างโดย ochere/nested dir/subdir made by lib/from mtools.txt",
+        "สร้างโดย ochre/nested dir/subdir made by lib/from mtools.txt",
     );
     assert_eq!(read_all(&mut fs, n), b"mt\n");
-    let nd = resolve(&mut fs, "สร้างโดย ochere/nested dir");
+    let nd = resolve(&mut fs, "สร้างโดย ochre/nested dir");
     assert_eq!(
         fs.lookup(nd, "..").unwrap(),
-        resolve(&mut fs, "สร้างโดย ochere")
+        resolve(&mut fs, "สร้างโดย ochre")
     );
     fsck_clean(img);
 }

@@ -1,0 +1,203 @@
+# Ochre OS
+
+**A modern desktop operating system written in Rust** — a monolithic kernel with its own
+glass-style window server, 64-bit-per-pixel colour pipeline, Thai-first text rendering,
+a set of native apps, and drivers for real PC hardware. Runs on **x86_64** and **AArch64**.
+
+![Desktop](docs/screenshots/desktop.jpg)
+
+| | |
+|---|---|
+| ![Windows](docs/screenshots/windows.jpg) | ![Window switcher](docs/screenshots/switcher.jpg) |
+| ![Start menu](docs/screenshots/launcher.jpg) | ![Quick settings](docs/screenshots/quick.jpg) |
+| ![3D Studio](docs/screenshots/3d.jpg) | |
+
+> Status: an actively developed hobby OS. Everything below is verified in **QEMU**
+> (x86_64 q35 + OVMF, AArch64 virt + AAVMF). Real-hardware testing is still to come;
+> see [Status and limitations](#status-and-limitations).
+
+## Highlights
+
+- **64-bit colour everywhere** — `0xAAAA_RRRR_GGGG_BBBB` (16 bits per channel) from wallpapers
+  to app buffers to screenshots (16-bit PNG). Blending uses SSE2 / NEON; output to 8-bit
+  displays is dithered, so gradients don't band.
+- **Glass UI** — frosted, blurred panels, floating dock and tray, soft shadows, light/dark
+  themes with accent colours, window animations rendered as perspective 3D cards, a
+  cover-flow **Alt+Tab** switcher, macOS-style dock magnification, edge snapping.
+- **Thai done properly** — Noto Sans Thai with correct vowel / tone-mark placement, dictionary
+  word-break (51 k words) for wrapping, Kedmanee keyboard (toggle with <kbd>~</kbd>), full
+  Thai UI translation, Buddhist-era dates.
+- **Apps are separate processes** talking to the kernel through a small syscall ABI
+  (`libs/abi`), with a `no_std` runtime (`libs/rt`) and UI toolkit (`libs/ui`).
+- **Real drivers**: virtio (blk, gpu, net, input, sound), AHCI, NVMe, xHCI USB (keyboard,
+  mouse, tablet, mass storage, hot-plug), e1000, Intel HDA, PS/2, PCI/ECAM + MSI/MSI-X.
+- **Networking** with smoltcp: DHCP, DNS, TCP, UDP, ICMP ping, SNTP.
+- **FAT32** persistent home (`/home`), USB sticks on `/usb`, read-only initrd on `/sys`,
+  RAM-backed `/tmp`.
+- **SMP** with per-core run queues, preemption, work stealing, futexes and threads.
+- **Security**: NX / W^X, SMEP + SMAP (x86), PAN + PXN/UXN (ARM), guard-paged kernel stacks.
+- **Stable Rust 1.100** only (pinned in `rust-toolchain.toml`).
+
+## Apps
+
+| App | What it does |
+|---|---|
+| **Files** | Folders, sidebar, breadcrumbs, search, copy / cut / paste, rename, delete, USB drives |
+| **Notepad** | Menus, undo / redo, find, zoom, word wrap (Thai-aware), status bar |
+| **Terminal** | Shell with `help ps kill run ls cat mem uptime echo clear dmesg ip ping http theme lang tz res …` |
+| **Browser** | Text-mode HTML browser over HTTP, links, history |
+| **Photos** | PNG / BMP viewer with zoom, pan, next / previous |
+| **Paint** | Pencil, brush, shapes, fill, picker, 16 colours, undo, PNG save |
+| **Music** | WAV player (8/16/24/32-bit, any rate) with level meter |
+| **Settings** | Appearance, wallpaper, display, sound, network, time zone, language, mouse, about |
+| **Task Manager** | Per-process CPU / memory, End task, per-core graphs |
+| **Calculator**, **Mines**, **Snake** | |
+| **Screenshot** | <kbd>PrintScreen</kbd> → 16-bit PNG in `/home/Pictures`, with a toast |
+| **3D Studio** | Software 3D renderer (z-buffer, Blinn-Phong): torus knot, planet, cubes |
+
+Keyboard: <kbd>Win</kbd> Start · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
+Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd> maximise · <kbd>~</kbd> Thai / English · <kbd>PrintScreen</kbd> screenshot.
+
+## Build and run
+
+### Requirements (Linux host)
+
+```sh
+# Debian / Ubuntu
+sudo apt-get install qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 \
+                     xorriso mtools dosfstools clang lld
+```
+
+Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 plus the
+`x86_64-unknown-none`, `aarch64-unknown-none(-softfloat)` and `x86_64-unknown-linux-musl` targets).
+
+### Commands
+
+```sh
+cargo xtask build  --arch x86_64      # kernel + apps + initrd + bootable image
+cargo xtask run    --arch aarch64     # build and start QEMU
+cargo xtask run    --arch x86_64 --smp 4 --mem 1G
+cargo xtask test   --arch all         # headless smoke tests (serial markers + screenshot)
+cargo xtask debug  --arch x86_64      # QEMU with a GDB stub on :1234, CPU halted
+cargo xtask image  --arch x86_64      # only rebuild the boot image
+cargo xtask disk   --arch x86_64 --force   # recreate the FAT32 /home data disk
+cargo xtask new-app hello             # scaffold a new app (see SDK below)
+```
+
+Useful options for `run` / `test`:
+
+| Option | Meaning |
+|---|---|
+| `--gpu std\|virtio` | Display device (virtio-gpu is the default on AArch64) |
+| `--disk virtio\|ahci\|nvme` | Bus of the `/home` data disk |
+| `--net e1000\|virtio` | Network card |
+| `--headless` | No window (CI) |
+| `OCHRE_USB_HID=1` | Attach a USB keyboard and tablet through xHCI |
+| `OCHRE_AUDIO_DEV=hda\|virtio\|none` | Pick the emulated sound card |
+| `OCHRE_AUDIO_WAV=path.wav` | Record the sound output to a file |
+| `OCHRE_TEST_MARKERS="a,b"` | Extra serial markers `test` must see |
+| `OCHRE_TEST_SCRIPT=file` | Scripted UI input (`move`, `click`, `type`, `key`, `shot`, `sleep`, `qmp`) |
+
+QEMU without KVM is slow (software emulation); the 3D app especially. With KVM on an x86 host
+everything is much faster.
+
+### Real hardware
+
+`cargo xtask image --arch x86_64` produces a hybrid BIOS/UEFI ISO (Limine). Write it to a USB
+stick with `dd` and boot an x86-64 PC with UEFI. A Raspberry Pi 4 port is in progress
+(see Status). **Back up your data and use a spare machine** — this is a young OS.
+
+## Writing an app (SDK)
+
+```sh
+cargo xtask new-app hello
+cargo xtask build --arch aarch64
+```
+
+An app is a `no_std` crate using `rt` (runtime), `ui` (widgets) and `gfx` (drawing):
+
+```rust
+#![no_std]
+#![no_main]
+extern crate alloc;
+rt::entry!(main);
+
+fn main() -> i32 {
+    let mut win = ui::Window::new("Hello", 360, 220);
+    ui::App::run(&mut win, |win, _e| {
+        let t = win.theme;
+        win.clear();
+        let mut c = win.canvas();
+        ui::text(&mut c, 24, 24, "Hello, Ochre!", t.text);
+        true
+    })
+}
+```
+
+Copy the built ELF into `/home/apps` on the data disk (Files can do it); the Start menu rescans
+that folder and shows your app.
+
+## Repository layout
+
+```
+kernel/        Kernel: arch (x86_64, aarch64), mm, sched, VFS, window server (wm/), drivers, net, audio
+libs/abi       Syscall numbers and structs shared by kernel and apps
+libs/rt        App runtime: syscalls, heap, threads, files, windows, sockets, audio
+libs/ui        Widgets, dialogs, theming
+libs/gfx       64-bit canvas, blending, glass, icons, 3D (g3d), wallpapers
+libs/text      Font rendering, Thai shaping and word break
+libs/image     PNG (8/16-bit) and BMP codecs
+libs/fat       FAT12/16/32 with long file names
+apps/          The applications
+assets/        Fonts, dictionary, translations, icons (PNG), wallpapers (16-bit PNG), sounds
+art/icons      SVG sources of the icons (tools/icons/gen.py renders them)
+third_party/   Limine bootloader (and other vendored code with its own licence)
+xtask/         Build, image, QEMU and test automation
+docs/          Architecture notes and screenshots
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
+
+## Status and limitations
+
+Verified in QEMU on both architectures: boot, SMP, preemption, W^X / SMEP / SMAP, FAT32
+persistence (settings survive a reboot), USB HID and storage with hot-plug, networking
+(DHCP, ping, HTTP against a local server), audio (clean 440 Hz capture), virtio-gpu with
+hardware cursor and run-time resolution change, all apps.
+
+Not done or not verified yet:
+
+- Real hardware (xHCI, HDA and AHCI quirks, ACPI on arbitrary PCs) — QEMU only so far.
+- Raspberry Pi 4 and the DOOM port are in progress on separate branches.
+- HTTPS (the browser is HTTP only), IPv6, USB hubs, Wi-Fi, Bluetooth.
+- DNS / NTP against the real internet could not be tested from the development sandbox
+  (they work against local servers).
+- Audio, GPU and USB code paths were tested with QEMU's emulated devices only.
+
+## Licence
+
+Ochre OS is released under the **MIT licence** (see [LICENSE](LICENSE)). Third-party
+components keep their own licences: Limine (BSD-2-Clause, `third_party/limine`),
+Noto fonts (SIL OFL, `assets/fonts`), the Thai word list derived from hunspell-th (LGPL,
+`assets/dict/COPYING`), and Rust crates such as smoltcp, fontdue, ttf-parser and
+miniz_oxide under their respective permissive licences. DOOM (when included) is GPL-2.0
+and ships as a separate program.
+
+---
+
+## สรุปภาษาไทย
+
+**Ochre OS** คือระบบปฏิบัติการเดสก์ท็อปสมัยใหม่ที่เขียนด้วย Rust ทั้งหมด ทำงานบน x86_64 และ
+AArch64 มีหน้าตาแบบกระจกฝ้า (glassmorphism) พร้อมแถบ Dock ลอย ใช้สี 64 บิตทั้งระบบ
+และรองรับภาษาไทยอย่างถูกต้อง ทั้งการวางสระ วรรณยุกต์ การตัดคำด้วยพจนานุกรม และแป้นพิมพ์เกษมณี
+(กดปุ่ม <kbd>~</kbd> เพื่อสลับภาษา)
+
+- **แอปในตัว**: ไฟล์ แผ่นจดบันทึก เทอร์มินัล เบราว์เซอร์ รูปภาพ วาดภาพ เพลง ตัวจัดการงาน
+  ตั้งค่า เครื่องคิดเลข เกม และ 3D Studio
+- **ไดรเวอร์**: virtio, AHCI, NVMe, USB (xHCI), เครือข่าย (e1000/virtio-net), เสียง (Intel HDA)
+- **เอฟเฟกต์**: หน้าต่างเปิด/ปิด/ย่อเป็นการ์ด 3D, สลับหน้าต่างด้วย Alt+Tab แบบ 3D, Dock ขยายตามเมาส์
+- **ทดลองรัน**: `cargo xtask run --arch aarch64` (ต้องมี QEMU, ดูหัวข้อ Build and run ด้านบน)
+- **สถานะ**: ทดสอบบน QEMU เท่านั้น ยังไม่ได้ทดสอบบนเครื่องจริง ส่วน Raspberry Pi 4 และ DOOM
+  อยู่ระหว่างทำ
+
+ใบอนุญาต: MIT (ส่วนประกอบของผู้อื่นใช้ใบอนุญาตของตัวเอง)

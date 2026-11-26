@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host-tests:
+    name: Library unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Test libraries
+        run: cargo test -p abi -p gfx -p text -p image -p fat
+
+  build-and-smoke:
+    name: Build and boot (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU, firmware and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 xorriso mtools dosfstools clang lld
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Build kernel, apps and boot image
+        run: cargo xtask build --arch ${{ matrix.arch }}
+      - name: Smoke test (boots, self-test, desktop up, screenshot)
+        env:
+          OCHRE_TEST_MARKERS: "selftest: PASS"
+        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 180
+      - name: Convert screenshot
+        if: always()
+        run: |
+          sudo apt-get install -y imagemagick
+          for f in build/screen-${{ matrix.arch }}.ppm; do [ -f "$f" ] && convert "$f" "${f%.ppm}.png"; done
+      - name: Upload screenshot and serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-${{ matrix.arch }}
+          path: |
+            build/screen-${{ matrix.arch }}.png
+            build/serial-${{ matrix.arch }}.log
+          if-no-files-found: warn
