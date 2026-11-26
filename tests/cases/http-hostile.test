@@ -1,0 +1,23 @@
+about: Security: a server sending a 2^64-1 chunk size or a broken status line gets an error, not a hang or a crash
+fixture: http
+markers: selftest: PASS
+after: /chunked-overflow: response too large | /bad-status: bad response | ${HOST_IP}:${HTTP_PORT}/ -> 200
+forbidden: (terminal) killed | /chunked-overflow ->
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked-overflow
+key ret
+sleep 5000
+type http get http://${HOST_IP}:${HTTP_PORT}/bad-status
+key ret
+sleep 5000
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 5000

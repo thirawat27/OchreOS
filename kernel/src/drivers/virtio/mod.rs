@@ -132,10 +132,6 @@ impl Transport {
         self.set_status(STATUS_ACK | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
     }
 
-    pub fn num_queues(&self) -> u16 {
-        unsafe { self.c16(0x12).read_volatile() }
-    }
-
     /// Create virtqueue `idx` with at most `max` entries.
     pub fn setup_queue(&self, idx: u16, max: u16) -> Option<Virtqueue> {
         unsafe {

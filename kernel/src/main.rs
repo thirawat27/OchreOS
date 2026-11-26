@@ -1,7 +1,6 @@
 //! Ochre kernel.
 #![no_std]
 #![no_main]
-#![allow(dead_code)]
 
 extern crate alloc;
 
@@ -15,6 +14,7 @@ mod boot;
 mod config;
 mod console;
 mod drivers;
+#[cfg(target_arch = "aarch64")]
 mod dtb;
 mod elf;
 mod fs;
@@ -78,7 +78,7 @@ extern "C" fn kmain() -> ! {
 
     drivers::init();
     fs::fat::ensure_home();
-    smp::start();
+    smp::start(boot.cmdline);
 
     sched::spawn_kernel("reaper", proc::reaper_main);
     sched::spawn_kernel("flusher", fs::flusher_main);

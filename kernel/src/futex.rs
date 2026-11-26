@@ -14,6 +14,25 @@ fn queue(key: (u32, usize)) -> Arc<WaitQueue> {
     QUEUES.lock().entry(key).or_insert_with(|| Arc::new(WaitQueue::new())).clone()
 }
 
+/// Drop the futex state of a process that is being torn down (all its
+/// threads are gone, so nobody waits on these queues any more). Without this
+/// both tables would grow with every process that ever used a lock.
+pub fn process_exited(pid: u32) {
+    let range = (pid, 0)..=(pid, usize::MAX);
+    let keys: alloc::vec::Vec<(u32, usize)> = QUEUES.lock().range(range.clone()).map(|(k, _)| *k).collect();
+    {
+        let mut q = QUEUES.lock();
+        for k in &keys {
+            q.remove(k);
+        }
+    }
+    let mut s = SEQ.lock();
+    let seq_keys: alloc::vec::Vec<(u32, usize)> = s.range(range).map(|(k, _)| *k).collect();
+    for k in seq_keys {
+        s.remove(&k);
+    }
+}
+
 pub fn wait(addr: usize, val: u32, timeout_ms: usize) -> Result<isize, isize> {
     if !addr.is_multiple_of(4) {
         return Err(-err::EINVAL);
@@ -26,7 +45,7 @@ pub fn wait(addr: usize, val: u32, timeout_ms: usize) -> Result<isize, isize> {
     if cur != val {
         return Err(-err::EAGAIN);
     }
-    let deadline = if timeout_ms == usize::MAX { None } else { Some(crate::hal::now_ns() + timeout_ms as u64 * 1_000_000) };
+    let deadline = if timeout_ms == usize::MAX { None } else { Some(crate::hal::now_ns().saturating_add((timeout_ms as u64).saturating_mul(1_000_000))) };
     let ok = q.wait_until_timeout(deadline, || *SEQ.lock().get(&key).unwrap_or(&0) != start_seq);
     if ok { Ok(0) } else { Err(-err::ETIMEDOUT) }
 }

@@ -447,12 +447,13 @@ fn amp_gain(caps: u32) -> u16 {
     offset.min(steps) as u16
 }
 
-/// The configured output: codec, DAC, path and format.
+/// A path through the widget graph: (node id, connection index) per hop.
+type Route = Vec<(u8, usize)>;
+
+/// The configured output: codec, DAC and format.
 struct Output {
     cad: u32,
     dac: u8,
-    pin: u8,
-    path: Vec<(u8, usize)>,
     fmt: u16,
     rate: u32,
 }
@@ -488,7 +489,8 @@ fn setup_codec(ctl: &mut Controller, cad: u32) -> Option<Output> {
         klog!("hda: codec {} ({:04x}:{:04x}) has no audio function group", cad, vendor >> 16, vendor & 0xffff);
         return None;
     };
-    let mut best: Option<(u32, &Widget, Vec<(u8, usize)>)> = None;
+    // (score, pin, path from the pin to a DAC)
+    let mut best: Option<(u32, &Widget, Route)> = None;
     for w in g.widgets.iter().filter(|w| w.kind() == W_PIN) {
         let sense = if w.pin_caps & PC_PRESENCE != 0 { c.verb(w.nid, V_GET_PIN_SENSE, 0).unwrap_or(0) } else { 0 };
         let Some(score) = pin_score(w, sense) else { continue };
@@ -545,7 +547,7 @@ fn setup_codec(ctl: &mut Controller, cad: u32) -> Option<Output> {
     };
     let route: Vec<u8> = path.iter().map(|p| p.0).collect();
     klog!("hda: codec {} {:04x}:{:04x}, afg {:#x}, {} pin {:#x} via {:x?}", cad, vendor >> 16, vendor & 0xffff, g.afg, kind, pin.nid, route);
-    Some(Output { cad, dac, pin: pin.nid, path, fmt, rate })
+    Some(Output { cad, dac, fmt, rate })
 }
 
 /// State shared with the interrupt handler.

@@ -105,10 +105,8 @@ pub struct DeviceDesc {
     pub class: u8,
     pub subclass: u8,
     pub protocol: u8,
-    pub mps0: u8,
     pub vendor: u16,
     pub product: u16,
-    pub num_configs: u8,
 }
 
 impl DeviceDesc {
@@ -121,10 +119,8 @@ impl DeviceDesc {
             class: b[4],
             subclass: b[5],
             protocol: b[6],
-            mps0: b[7],
             vendor: u16::from_le_bytes([b[8], b[9]]),
             product: u16::from_le_bytes([b[10], b[11]]),
-            num_configs: b[17],
         })
     }
 }

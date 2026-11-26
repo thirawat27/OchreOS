@@ -331,21 +331,23 @@ impl Rect {
     pub fn is_empty(&self) -> bool {
         self.w <= 0 || self.h <= 0
     }
+    // Edges saturate: rectangles also come from applications (WIN_PRESENT
+    // damage), and an edge past i32::MAX must clip instead of wrapping.
     pub fn right(&self) -> i32 {
-        self.x + self.w
+        self.x.saturating_add(self.w)
     }
     pub fn bottom(&self) -> i32 {
-        self.y + self.h
+        self.y.saturating_add(self.h)
     }
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }
     pub fn intersect(&self, o: &Rect) -> Rect {
         let x0 = self.x.max(o.x);
         let y0 = self.y.max(o.y);
         let x1 = self.right().min(o.right());
         let y1 = self.bottom().min(o.bottom());
-        if x1 <= x0 || y1 <= y0 { Rect::default() } else { Rect::new(x0, y0, x1 - x0, y1 - y0) }
+        if x1 <= x0 || y1 <= y0 { Rect::default() } else { Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)) }
     }
     pub fn union(&self, o: &Rect) -> Rect {
         if self.is_empty() {
@@ -358,7 +360,7 @@ impl Rect {
         let y0 = self.y.min(o.y);
         let x1 = self.right().max(o.right());
         let y1 = self.bottom().max(o.bottom());
-        Rect::new(x0, y0, x1 - x0, y1 - y0)
+        Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
     }
     /// Grow by `dw` x `dh` keeping the origin (use with `offset` to inflate).
     pub fn grow(&self, dw: i32, dh: i32) -> Rect {
@@ -737,6 +739,37 @@ mod tests {
         assert_eq!(a.intersect(&b), Rect::new(5, 5, 5, 5));
         assert_eq!(a.union(&b), Rect::new(0, 0, 15, 15));
         assert!(a.intersect(&Rect::new(20, 20, 1, 1)).is_empty());
+    }
+    #[test]
+    fn rect_edges_saturate() {
+        // A damage rectangle from an application must clip, not wrap.
+        let huge = Rect::new(100, 100, i32::MAX, i32::MAX);
+        assert_eq!(huge.right(), i32::MAX);
+        assert_eq!(huge.bottom(), i32::MAX);
+        let screen = Rect::new(0, 0, 1280, 800);
+        assert_eq!(huge.intersect(&screen), Rect::new(100, 100, 1180, 700));
+        assert!(huge.contains(i32::MAX - 1, 200));
+        let far = Rect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+        let u = far.union(&huge);
+        assert!(u.w >= 0 && u.h >= 0);
+        assert!(Rect::new(5, 5, -3, 10).is_empty());
+        assert!(Rect::new(5, 5, -3, 10).intersect(&screen).is_empty());
+    }
+    #[test]
+    fn no_hidden_padding() {
+        // Structs copied to user space must not carry uninitialised padding
+        // (kernel memory would leak through it): every byte is a named field.
+        assert_eq!(core::mem::size_of::<SpawnEx>(), 3 * 4 + 4 + 8 + 8);
+        assert_eq!(core::mem::size_of::<ProcInfo>(), 6 * 4 + 8 + 8 + 32);
+        assert_eq!(core::mem::size_of::<SysInfo>(), 4 * 8 + 4 * 4 + 32);
+        assert_eq!(core::mem::size_of::<CpuStat>(), 8 + 8 + 4 + 4);
+        assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 1 + 1 + 6);
+        assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
+        assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64);
+        assert_eq!(core::mem::size_of::<NetInfo>(), 4 + 4 + 4 + 4 + 4 + 4 + 6 + 2 + 8 + 8 + 16);
+        assert_eq!(core::mem::size_of::<NetInfo6>(), 4 + 4 + 64 + 4 + 16);
+        assert_eq!(core::mem::size_of::<AudioInfo>(), 4 * 4 + 16);
+        assert_eq!(core::mem::size_of::<Rect>(), 16);
     }
     #[test]
     fn sizes() {

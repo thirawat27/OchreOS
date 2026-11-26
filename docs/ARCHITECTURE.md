@@ -1,225 +1,240 @@
-# Ochre OS architecture
+# Ochre OS — architecture
 
-This document describes how the pieces fit together. Paths are relative to the repository root.
+How the pieces fit together, for people and agents changing the system. Paths are
+relative to the repository root. Testing is described in [TESTING.md](TESTING.md).
+
+## System boundary
+
+```mermaid
+flowchart LR
+    subgraph Host["Build host (Linux, macOS or Windows)"]
+        gom["gom (cargo gom)"] -->|cargo| bins["kernel + apps (ELF)"]
+        gom -->|hostcmd| tools["mtools · xorriso · e2fsprogs · cc<br/>(through WSL on Windows)"]
+        gom --> qemu["QEMU + UEFI firmware"]
+        gom --> fixtures["test fixtures<br/>(Python servers, disk images)"]
+    end
+    subgraph Guest["Ochre (in QEMU or on a PC)"]
+        limine["Limine"] --> kernel["kernel"]
+        kernel --> apps["apps (user processes)"]
+    end
+    bins --> img["boot image + initrd"] --> limine
+    qemu -->|serial log, QMP| gom
+```
+
+Everything inside the guest is this repository. Outside it: Limine (vendored in
+`third_party/limine`), the UEFI firmware and QEMU on the host, and the Rust crates
+listed in `Cargo.lock`.
+
+## Repository map
+
+| Path | Role |
+|---|---|
+| `kernel/` | Monolithic kernel: architecture code, memory, scheduler, VFS, drivers, network, audio, window server |
+| `libs/abi` | System call numbers and the `#[repr(C)]` structures shared by kernel and apps |
+| `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings |
+| `libs/ui` | Widgets, dialogs, theme, the `App::run` event loop |
+| `libs/gfx` | 64-bit canvas, blending, glass, shapes, icons, wallpapers, software 3D (`g3d`) |
+| `libs/text` | Font rendering with fallback, Thai shaping, dictionary word break |
+| `libs/image` | PNG (8/16-bit, interlaced) and BMP decoders, PNG encoders, scaling |
+| `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
+| `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer |
+| `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
+| `libs/sha256` | SHA-256 (system file manifest) |
+| `apps/` | One crate per program (desktop shell, Files, Terminal, Browser, ..., `selftest`) |
+| `gom/` | Build, run and test tool (`cargo gom`) |
+| `tools/hostcmd` | Runs the Linux image tools natively, or through WSL on Windows |
+| `tools/boot`, `tools/icons` | Generators for the boot artwork and the icon PNGs (Python) |
+| `tests/` | Boot test cases and their fixtures |
+| `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
+
+The `libs/*` crates are `no_std` (+ `alloc`) and do not depend on each other except
+`ui → rt, gfx, text, image`, `text → gfx`, `rt → abi, tls`. The file system and image
+libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
 
-Limine (v10, protocol revision 3) loads the kernel and an `initrd.tar` and hands over:
-higher-half direct map (HHDM), memory map, framebuffer (GOP), RSDP / DTB, the modules and,
-on SMP machines, the other CPUs. Requests live in `kernel/src/boot/limine.rs`.
+Limine (protocol revision 3) loads `kernel` and `initrd.tar` and hands over the
+higher-half direct map, the memory map, the framebuffer, RSDP or device tree, the
+modules and the other CPUs (`kernel/src/boot/limine.rs`).
 
-`kernel/src/main.rs` (`kmain`) then runs, in order: console and log ring (`dmesg`), frame
-allocator, heap, paging and the kernel virtual area, architecture setup (GDT/IDT/APIC or
-VBAR/GIC), timers, ACPI, PCI, drivers, VFS mounts, the scheduler, the other cores, the
-window server, and finally spawns `init` (the self-test, then the desktop).
+`kmain` (`kernel/src/main.rs`) then sets up, in order: console and log ring, frame
+allocator, heap, kernel page tables (W^X per section), architecture (GDT/IDT/APIC or
+VBAR/GIC), timers, ACPI or device tree, PCI and drivers, the VFS mounts, the scheduler,
+the other CPUs, the window server, and finally `init`: the self-test, then the desktop
+(or, with the `recovery` boot entry, the Repair & Recovery app).
 
-## Hardware abstraction (`kernel/src/hal.rs`)
+The boot menu (press a key within 2 s) offers verbose, safe mode (one CPU) and
+recovery. `gom` writes the Limine configuration (`gom/src/image.rs`).
 
-Everything architecture-specific sits behind small traits (`Cpu`, `Mmu`, `Timer`,
-`IrqController`, `Context`, `Platform`) with an implementation per architecture:
+## Hardware abstraction
+
+Architecture code sits behind small traits in `kernel/src/hal.rs` (`Cpu`, `Mmu`,
+`Timer`, `IrqController`, `Context`, `Platform`), one implementation per architecture:
 
 | | x86_64 (`arch/x86_64`) | AArch64 (`arch/aarch64`) |
 |---|---|---|
-| Interrupts | xAPIC + IOAPIC, MSI / MSI-X | GICv3 (GICv2 path), SPI/PPI |
-| Timer | TSC (calibrated with HPET/PIT), LAPIC timer | generic timer (virtual, PPI 27) |
+| Interrupts | xAPIC + IOAPIC, MSI / MSI-X | GICv3 or GICv2, legacy INTx for PCI |
+| Timer | TSC (calibrated), LAPIC timer | generic timer |
 | System calls | `syscall` / `sysret` | `svc #0` |
 | Per-CPU data | `gs` base | `tpidr_el1` |
-| Power | ACPI S5 / reset | PSCI (`hvc`) |
+| Power | ACPI S5, reset | PSCI |
 | Protection | NX, SMEP, SMAP, UMIP | PXN, UXN, PAN, WXN |
+| Platform discovery | ACPI | ACPI or device tree (`dtb.rs`, AArch64 only) |
 
-The 4-level page-table walker is shared by both (`kernel/src/mm/paging.rs`).
+The four-level page-table walker is shared (`kernel/src/mm/paging.rs`).
 
-## Memory (`kernel/src/mm`)
+## Memory
 
-- **Frames**: a bitmap allocator over the usable memory map.
-- **Heap**: a global allocator with per-CPU slab caches in front of a multi-region heap.
-- **Kernel virtual area** (`0xffff_c000_0000_0000`): guard-paged kernel stacks, MMIO mappings,
-  shared window buffers.
-- **User address spaces** (`vmm.rs`): lazy anonymous mappings, W^X enforced, `mmap`/`munmap`.
-  Kernel access to user memory goes through `copy_from_user` / `copy_to_user`, which translate
-  pages explicitly — SMAP / PAN stay enabled at all times.
+- **Frames** (`mm/frame.rs`): a bitmap over the usable memory map.
+- **Heap** (`mm/heap.rs`): per-CPU slab caches in front of a multi-region allocator.
+- **Kernel virtual area** (`mm/kvm.rs`, from `0xffff_c000_0000_0000`): guard-paged kernel
+  stacks, MMIO, window buffers.
+- **User address spaces** (`mm/vmm.rs`): areas (`Vma`) are anonymous (zero-filled on
+  first touch) or shared (window buffers). Every page is writable or executable, never
+  both. `munmap` and `mprotect` act on exactly the pages they name, splitting areas;
+  lengths are checked for overflow before any arithmetic.
+- **User memory access** (`mm/user.rs`): the kernel never dereferences a user pointer.
+  Each page is checked against the areas, faulted in if needed, translated and copied
+  through the direct map; SMAP/PAN stay on. A bad pointer is `EFAULT` and kills the
+  caller; a string that is not UTF-8 or too long is `EINVAL` and does not.
 
-## Scheduling (`kernel/src/sched.rs`)
+User layout (`libs/abi`, `layout`): programs from `0x40_0000`, `mmap` area from
+`0x1000_0000_0000`, stacks below `0x7fff_ff00_0000`, user space ends at
+`0x8000_0000_0000`.
 
-Preemptive, with a run queue per CPU (high / normal priority), a boost for the focused
-application and for threads woken by input, wake-up IPIs and work stealing. Primitives:
-wait queues, a sleeping mutex, futexes (`futex.rs`). Processes own threads; a reaper thread
-frees exited processes. A crashing app produces a dialog in the window server and a log entry
-instead of taking the system down.
+## Processes and scheduling
 
-## Syscall ABI (`libs/abi`)
+- `kernel/src/proc.rs`: processes own an address space, file descriptors (up to 64:
+  files, sockets, pipes, audio streams), a working directory and threads. A reaper
+  thread finalises exited processes: descriptors, windows, timers, audio streams and
+  futex state are released there.
+- `kernel/src/sched.rs`: preemptive, a run queue per CPU (high / normal), a boost for
+  the focused app and input wake-ups, wake-up IPIs and work stealing. Wait queues, a
+  sleeping mutex, timed sleeps (deadlines saturate instead of overflowing).
+- `kernel/src/futex.rs`: futexes keyed by (pid, address), dropped when the process ends.
+- `kernel/src/pipe.rs`: 64 KiB pipes with end-of-file and broken-pipe semantics.
+- A crashing app (fault or Rust panic) gets a crash dialog and a report in
+  `/home/logs`; the rest of the system continues (`kernel/src/recovery.rs`).
 
-Shared verbatim by kernel and apps. Convention: x86_64 `syscall` with number in `rax`,
-arguments in `rdi rsi rdx r10 r8 r9`; AArch64 `svc #0` with number in `x8`, arguments in
-`x0..x5`. Results are `isize`; negative values are `-errno`.
+## System call interface
 
-| Group | Calls (number) |
+Defined once in `libs/abi` and used verbatim by both sides. x86_64: `syscall`, number in
+`rax`, arguments in `rdi rsi rdx r10 r8 r9`. AArch64: `svc #0`, number in `x8`, arguments
+in `x0..x5`. Results are `isize`; negative values are `-errno`. Dispatch is in
+`kernel/src/syscall.rs`, with the window, network and audio groups delegated to their
+subsystems.
+
+| Group | Calls |
 |---|---|
 | process | `EXIT` 1, `SPAWN` 2, `KILL` 3, `WAIT` 4, `GETPID` 5, `YIELD` 6, `SLEEP` 7, `THREAD_CREATE` 8, `THREAD_EXIT` 9, `PS` 10, `FUTEX_WAIT` 11, `FUTEX_WAKE` 12, `GETARGS` 13, `GETTID` 14, `PROC_FLAGS` 15, `SPAWN_EX` 16 |
 | memory | `MMAP` 20, `MUNMAP` 21, `MPROTECT` 22 |
 | files | `OPEN` 30, `READ` 31, `WRITE` 32, `CLOSE` 33, `SEEK` 34, `READDIR` 35, `MKDIR` 36, `UNLINK` 37, `RENAME` 38, `STAT` 39, `FSYNC` 40, `MOUNTS` 41, `PIPE` 42, `DUP2` 43 |
-| windows | `WIN_CREATE` 50, `WIN_PRESENT` 51, `WIN_DESTROY` 52, `EVENT_WAIT` 53, `WIN_SET_TITLE` 54, `WIN_MOVE` 55, `CLIP_SET` 56, `CLIP_GET` 57, `SCREEN_INFO` 58, `SCREEN_CAPTURE` 59, `WIN_RESIZE` 60, `WM_CONFIG` 61, `WIN_INFO` 62, `TIMER_SET` 63 |
-| network | `SOCKET` 70, `CONNECT` 71, `SEND` 72, `RECV` 73, `RESOLVE` 74, `NET_INFO` 75, `PING` 76, `PING6` 77, `NET_INFO6` 78 |
-| audio | `AUDIO_OPEN` 80, `AUDIO_WRITE` 81, `AUDIO_INFO` 82, `AUDIO_VOLUME` 83 |
-| system | `TIME` 90, `UPTIME` 91, `SYSINFO` 92, `SHUTDOWN` 93, `REBOOT` 94, `DMESG` 95, `LOG` 96, `SET_TIME` 97, `CONFIG_GET` 98, `CONFIG_SET` 99, `CPU_STATS` 100, `GETRANDOM` 101, `DISK_CHECK` 102, `BOOT_MODE` 103 |
+| windows | `WIN_CREATE` 50 … `TIMER_SET` 63 |
+| network | `SOCKET` 70 … `NET_INFO6` 78 |
+| audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
+| system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check) |
 
-Files, sockets and audio streams are file descriptors, so `READ` / `WRITE` / `CLOSE` work on
-all of them. `CONFIG_GET/SET` carries the system settings (language, theme and accent,
-wallpaper, resolution, time zone, keyboard layout, volume, mouse speed, effects); the
-Settings app persists them in `/home/settings.ini`, which the desktop re-applies at login.
+Structures copied to user space have no hidden padding (every byte is a named field;
+`libs/abi` tests check the sizes), so no kernel memory leaks through them.
 
-Pipes (`kernel/src/pipe.rs`) are descriptors too: a 64 KiB queue whose read end blocks until
-data arrives or every write end is closed (end of file); either end can be non-blocking.
-`SPAWN_EX` starts a program with three of the caller's descriptors as its 0, 1 and 2 and a
-working directory; `DUP2` copies a descriptor to a chosen number. A program started with a
-descriptor 1 has its `rt::println!` output written there instead of the kernel log. The
-Terminal uses this for the program typed at its prompt (the foreground job): it polls the
-output pipe and shows the text as it arrives, sends typed lines to the input pipe, closes it on
-<kbd>Ctrl</kbd>+<kbd>D</kbd> and kills the program on <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+Ochre is a single-user desktop: any process may kill another, change settings, shut
+down or capture the screen. There is no permission model between processes beyond
+address-space isolation.
 
-## Filesystems (`kernel/src/fs`)
+## File systems
 
-A small VFS with mount points:
+A small VFS (`kernel/src/fs/mod.rs`) with mount points:
 
 | Mount | Contents |
 |---|---|
-| `/sys` | read-only initrd (tar): apps, fonts, dictionary, translations, icons, wallpapers |
-| `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed fallback if none) |
-| `/usb` | FAT32 (or ext4) on removable USB storage, mounted and unmounted on hot-plug |
-| `/tmp` | RAM filesystem |
+| `/sys` | read-only initrd (tar): apps, fonts, dictionary, translations, icons, wallpapers, `manifest.txt` |
+| `/home` | ext4 volume labelled `OCHRE HOME` on a fixed disk (RAM-backed if there is none) |
+| `/usb` | FAT32 or ext4 on removable USB storage, mounted and unmounted on hot-plug |
+| `/tmp` | RAM file system |
 
-Partitions are probed by content, not partition type: an ext4 superblock (magic `0xEF53` at
-byte 1080) first, then a FAT boot sector. The data disk made by `cargo gom disk` has one MBR
-partition (type 0x83) at 1 MiB, formatted by the host's `mkfs.ext4 -d` from a staging directory;
-`cargo gom put` / `cat` copy files in and out with debugfs. FAT32 stays for the boot / EFI
-volume and USB sticks.
+Partitions (MBR or GPT) are probed by content: an ext4 superblock first, then a FAT boot
+sector.
 
-The ext4 implementation (`libs/ext4`, `no_std` + `alloc`, adapted to the VFS in
-`kernel/src/fs/ext4.rs`) reads and writes the features `mke2fs` enables by default: extent
-trees of any depth (leaf and index splits, tree growth, unwritten extents read as zeros),
-64bit, flex_bg and uninitialised groups, sparse_super, filetype, huge_file, dir_nlink,
-extra_isize timestamps and metadata_csum (superblock, group descriptors, bitmaps, inodes, extent
-blocks, directory blocks; also metadata_csum_seed, gdt_csum). htree (`dir_index`) directories
-are read by a linear scan; the first change to one turns it into a valid linear directory and
-clears its index flag, as Linux allows. Volumes with other incompatible or read-only-compatible
-features (inline_data, quota, bigalloc, ...) are mounted read-only with the reason in the log.
+- **ext4** (`libs/ext4`, adapted in `kernel/src/fs/ext4.rs`): extent trees of any depth,
+  64bit, flex_bg, sparse_super, `metadata_csum`; htree folders are read linearly and
+  turned into linear folders on first change. Writes are jbd2 transactions in ordered
+  mode: the flusher syncs every 3 s, the journal is replayed at mount, and a volume with
+  recorded errors is checked and repaired before it is mounted. Volumes with features
+  the crate does not support are mounted read-only.
+- **FAT** (`libs/fat`, `kernel/src/fs/fat.rs`): FAT12/16/32 with long names, a
+  write-back cache and the "in use" mark; a volume that was not unmounted cleanly is
+  checked and repaired at mount.
+- The **Repair & Recovery** app checks and repairs volumes (`DISK_CHECK`), verifies
+  `/sys` against the SHA-256 manifest, resets settings and shows crash reports.
 
-Journal: on mount a dirty jbd2 log is replayed (descriptor, commit and revoke blocks, 32/64-bit
-tags, checksum v2/v3, escaped blocks). Writes are real jbd2 transactions in ordered mode: on each
-sync (the flusher runs every 3 s, and early when many metadata blocks are dirty) file data is
-written first, then all dirty metadata blocks as one transaction (descriptor + copies + commit
-block, with `needs_recovery` set), then the blocks are checkpointed to their home locations and
-the log is marked empty again. Blocks freed in a transaction are not reused before it commits.
-Between syncs the volume is therefore clean; a crash during a sync is recovered by the next
-mount (or by Linux / `e2fsck`). Each transaction is checkpointed before the next one starts, so
-no revoke records are needed for our own logs.
+## Drivers
 
-The FAT implementation (`libs/fat`) supports FAT12/16/32 with long names and a write-back
-cache; a flusher thread syncs dirty volumes.
+PCI via ECAM (ACPI MCFG or device tree), MSI/MSI-X on x86, INTx through the GIC on ARM.
+A device whose interrupt cannot be set up is polled.
 
-## Drivers (`kernel/src/drivers`)
-
-PCI via ACPI MCFG (ECAM) with MSI / MSI-X (x86) and INTx through the GIC (ARM). Block devices
-register with the block layer, which reads MBR / GPT and mounts ext4 and FAT volumes. Network cards
-register with `net`, audio devices with `audio`.
-
-| Area | Drivers |
+| Area | Drivers (`kernel/src/drivers`) |
 |---|---|
-| Storage | virtio-blk, AHCI (SATA), NVMe, USB mass storage |
-| USB | xHCI controller, HID (keyboard / mouse / tablet, report-descriptor driven), mass storage |
+| Storage | virtio-blk, AHCI, NVMe, USB mass storage |
+| USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting) or the firmware framebuffer |
-| Network | e1000 (82540EM and relatives), virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP) |
+| Network | e1000, virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC) |
 | Audio | Intel HDA, virtio-sound; a mixer thread resamples and mixes up to 16 streams |
 
-## Window server (`kernel/src/wm`)
+## Window server
 
-Runs inside the kernel as a thread. Apps create windows (`WIN_CREATE`) and draw into a shared
-64-bit-per-pixel buffer, then call `WIN_PRESENT` for the changed rectangle.
+Runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
+draw into a shared 64-bit-per-pixel buffer and call `WIN_PRESENT` for the changed
+rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something
+changes. Application rectangles are clipped with saturating arithmetic; window sizes
+are clamped to 4096 pixels per side; a process has at most 64 timers.
 
-- `mod.rs` — windows, focus, input routing, timers, dock and tray state, the compositor.
-- `draw.rs` — window frames, the floating dock and tray, the pointer.
-- `anim.rs` — open / close / minimise / restore / maximise transitions as perspective cards
-  (`gfx::g3d::textured_quad`), dock magnification and launch bounce.
-- `switcher.rs` — the 3D Alt+Tab carousel.
-- `display.rs` — the `Display` trait (firmware framebuffer, virtio-gpu); 64-bit pixels are
-  dithered down to the scan-out format.
-- `wallpaper.rs` — loads wallpaper images (16-bit PNG), builds the blurred "mica" backdrop
-  that glass panels sample.
-
-Frames are composed from damage rectangles at up to 60 Hz and only while something changes.
-Apps double-buffer privately (`libs/ui`), so the compositor never shows half-drawn frames.
-
-## Libraries
-
-| Crate | Role |
+| File | Role |
 |---|---|
-| `abi` | syscall numbers, structs, window flags, events, key codes, config keys |
-| `rt` | app runtime: entry macro, heap, threads, files, windows, sockets, audio, settings |
-| `ui` | `Window`, `App::run` event loop, widgets (buttons, text boxes, lists, menus, sliders…), dialogs, theme |
-| `gfx` | 64-bit `Canvas`, SIMD blending, glass, shadows, SDF shapes, icon registry, wallpapers, `g3d` |
-| `text` | font fallback (Noto Sans / Thai / Mono), Thai shaping, dictionary word-break |
-| `image` | PNG (8 / 16-bit, interlaced) and BMP decoders, PNG encoders |
-| `fat` | FAT filesystem |
-| `ext4` | ext4 filesystem with jbd2 journal (host tests run mkfs.ext4 / e2fsck / debugfs) |
-| `tls` | TLS 1.3 / 1.2 client: rustls with a pure-Rust (RustCrypto) crypto provider, Mozilla roots from `webpki-roots` |
+| `mod.rs` | windows, focus, input routing, timers, dock and tray state, compositor, system calls |
+| `draw.rs` | frames, dock, tray, pointer |
+| `anim.rs`, `switcher.rs` | 3D open/close/minimise transitions, Alt+Tab carousel |
+| `display.rs` | firmware framebuffer / virtio-gpu, dithering to the scan-out format |
+| `wallpaper.rs`, `bootscreen.rs` | wallpapers and the blurred backdrop; boot and power screens |
 
-### HTTPS
+Colour is `0xAAAA_RRRR_GGGG_BBBB` (16 bits per channel, straight alpha) everywhere;
+only the final step to the display reduces depth, with 4×4 ordered dithering.
 
-`libs/tls` is OS-independent (`no_std` + `alloc`): the caller passes random bytes and the wall
-clock (`tls::Platform`) and a byte stream (`tls::Transport`). `rt::net::tls_connect` runs it
-over a kernel TCP socket and `rt::http::get` adds HTTP/1.1 (redirects, including http → https,
-`Content-Length`, chunked, gzip). Certificates are always verified: the chain must end at a
-trusted root, the leaf must match the host name or IP address, and every certificate must be
-valid at the current time (`rt::time`). The trusted roots are Mozilla's set plus every `*.pem`
-/ `*.crt` file in `/sys/certs` and `/home/certs` (to trust a private CA, copy its certificate
-there). Supported: TLS 1.3 (AES-GCM, ChaCha20-Poly1305), TLS 1.2 ECDHE-ECDSA / ECDHE-RSA with
-the same ciphers, X25519 / P-256 / P-384, ECDSA, Ed25519, RSA PKCS#1 and PSS signatures.
+## Networking and HTTPS
 
-### Colour
+`kernel/src/net` runs smoltcp in a thread and exposes sockets as descriptors. In user
+space, `rt::http` speaks HTTP/1.1 (redirects, `Content-Length`, chunked, gzip; bodies
+are capped at 16 MiB and every size from the server is checked before arithmetic) and
+`rt::net::tls_connect` runs `libs/tls` over a socket. Certificates are always
+verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
+`/home/certs`.
 
-`Px = u64` laid out as `0xAAAA_RRRR_GGGG_BBBB` with straight alpha. All compositing is done in
-16 bits per channel; only the final step to the display reduces depth, using ordered 4×4
-Bayer dithering. Screenshots are written as 16-bit-per-channel PNG.
+## Build tool
 
-### Icons and wallpapers
+`gom` (`cargo gom ...`, see `gom/src/main.rs` for every command and variable):
 
-Static artwork is stored as images, not drawn by code: icons are designed as SVG
-(`art/icons`), rendered by `tools/icons/gen.py` to `assets/icons/<name>-<size>.png`, and
-blitted from a cache (`gfx::icons`). Wallpapers are rendered offline by
-`cargo run --release -p gfx --example wallpapers` into `assets/wallpapers/*.png` (16-bit).
+| Module | Role |
+|---|---|
+| `main.rs` | command line, `Opts`, locating the repository and Cargo's target directory |
+| `image.rs` | kernel, apps, initrd (with SHA-256 manifest), boot images (ISO for x86_64, GPT+FAT for AArch64, SD image for the Raspberry Pi 4), ext4 data disk, `put` / `cat` |
+| `qemu.rs` | QEMU and firmware discovery, the `Machine` and `Check` descriptions, `run`, the boot test |
+| `qmp.rs` | QMP client over TCP and the UI script language |
+| `suite.rs` | the test suite runner |
+| `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
+| `tar.rs` | ustar writer |
 
-### Thai text
+Image tools go through `tools/hostcmd`: on Linux and macOS they run directly, on
+Windows inside WSL with paths translated (`D:\x` → `/mnt/d/x`). Cargo, QEMU and Python
+always run natively.
 
-`text/thai.rs` selects the right Noto Sans Thai glyph variants (narrow / small / low forms
-of vowels and tone marks), decomposes SARA AM, and positions combining marks;
-`text/wordbreak.rs` does dictionary-based maximal matching for line breaking.
+## Known technical debt
 
-## Security
+Recorded, not yet acted on (each needs its own change):
 
-W^X on all mappings, NX stacks and heap, SMEP / SMAP (x86) or PXN / UXN / PAN (ARM), guard
-pages under kernel stacks, user pointers only through checked copies, per-process address
-spaces with ASIDs on ARM.
-
-## Testing
-
-- Host unit tests: `cargo test -p abi -p gfx -p text -p image -p fat -p ext4` (the ext4 tests
-  need e2fsprogs: they format images with mkfs.ext4, change them through the crate, require
-  `e2fsck -fn` to be clean and compare contents with `debugfs cat`; journal replay is tested
-  against logs written by debugfs and by a simulated crash, cross-checked with e2fsck).
-- `cargo gom test --arch all`: boots QEMU headless, waits for the serial markers
-  (`Ochre boot OK`, `desktop: ready`, `selftest: PASS`, plus `OCHRE_TEST_MARKERS`), takes a
-  screenshot through QMP and fails on a kernel panic or blank screen.
-- `apps/selftest` checks preemption, NX, bad pointers, W^X, FPU isolation, threads, futexes,
-  `mprotect`, `getrandom`, a pipe round trip through a child's stdio and (if a sound device
-  exists) audio output.
-- `selftest stress [seconds]` runs 8 worker threads (heap churn with verification, mmap, futex
-  contention, FP, file I/O) while spawning and killing child processes; `tests/stress-*.txt`
-  start it from the Terminal and CI requires `stress: PASS`. `tests/terminal-job.txt` checks
-  the Terminal's foreground job (live output, stdin, Ctrl+D, Ctrl+C).
-- HTTPS: `tests/tls/make-certs.sh <dir>` creates a test CA and good / expired / wrong-name /
-  self-signed server certificates, `tests/tls/server.py` serves them on 127.0.0.1 (TLS 1.2 only,
-  1.3 only or both); copy `ca.pem` to `/home/certs` on the data disk (`cargo gom put`) and run
-  `tests/tls-terminal.txt` / `tests/tls-browser.txt` (see the comments in those scripts).
-- Scripted UI tests (`OCHRE_TEST_SCRIPT`) drive the mouse and keyboard through QMP and take
-  screenshots; CI runs the smoke test on both architectures (`.github/workflows/ci.yml`).
+| Item | Evidence | Impact | Direction |
+|---|---|---|---|
+| Large modules | `kernel/src/wm/mod.rs` (~2 100 lines: windows, input, dock, timers, compositor, syscalls), `libs/ext4/src/check.rs` (~2 650), `kernel/src/drivers/usb/xhci.rs` (~1 600), `libs/ui/src/widgets.rs` (~1 430) | every change touches a large file; review is harder | split along the existing responsibilities (e.g. `wm/syscall.rs`, `wm/input.rs`, `wm/dock.rs`), one move at a time, with the suite as the safety net |
+| Window-server lock held across user copies | `kernel/src/wm/mod.rs` `syscall`: `WM.lock()` is held while reading `WinCreate` / titles from user memory | latency for every app while one app's page is faulted in | copy arguments in before taking the lock |
+| Bootloader memory not reclaimed | the kernel never returns Limine's reclaimable regions to the frame allocator | a few MiB unused | reclaim once nothing references Limine's responses |
+| Exit codes kept for the last 128 processes | `kernel/src/proc.rs` `EXITED` | a parent that waits after more than 128 other processes have ended gets `ECHILD` instead of the code | keep the code with the parent until it waits (zombie entry) |
+| DOOM needs clang | `apps/doom/build.rs` | not built on hosts without clang (e.g. plain Windows); `gom` skips it with a note | allow `zig cc` or ship a prebuilt object |

@@ -7,7 +7,6 @@
 //! memory.
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 const FDT_MAGIC: u32 = 0xd00d_feed;
@@ -166,37 +165,12 @@ impl DeviceTree {
         Some(n)
     }
 
-    pub fn path(&self, n: usize) -> String {
-        let mut parts = Vec::new();
-        let mut c = Some(n);
-        while let Some(i) = c {
-            if self.nodes[i].parent.is_some() {
-                parts.push(self.nodes[i].name);
-            }
-            c = self.nodes[i].parent;
-        }
-        let mut s = String::new();
-        for p in parts.iter().rev() {
-            s.push('/');
-            s.push_str(p);
-        }
-        if s.is_empty() {
-            s.push('/');
-        }
-        s
-    }
-
     /// `#address-cells` / `#size-cells` that apply to the children of `n`.
     pub fn address_cells(&self, n: usize) -> usize {
         self.prop_u32(n, "#address-cells").unwrap_or(2) as usize
     }
     pub fn size_cells(&self, n: usize) -> usize {
         self.prop_u32(n, "#size-cells").unwrap_or(1) as usize
-    }
-
-    /// Node by phandle.
-    pub fn by_phandle(&self, ph: u32) -> Option<usize> {
-        (0..self.nodes.len()).find(|&n| self.prop_u32(n, "phandle").or_else(|| self.prop_u32(n, "linux,phandle")) == Some(ph))
     }
 
     /// `reg` entries of `n` as CPU physical addresses (bus addresses are

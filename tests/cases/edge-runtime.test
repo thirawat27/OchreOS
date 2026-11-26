@@ -1,0 +1,16 @@
+about: Syscall edge cases again while the desktop and window server are busy (started from the Terminal)
+markers: selftest: PASS
+after: edge: PASS
+forbidden: edge: FAIL
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest edge
+key ret
+sleep 1500

@@ -7,7 +7,6 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
 use common::*;
 use ext4::{Error, Ext4Fs, Node};
@@ -305,8 +304,8 @@ fn htree_directories_are_read_and_unindexed_on_write() {
     }
     unmount(fs, &img);
     // Let e2fsck build the htree index.
-    let out = Command::new("e2fsck").args(["-fyD"]).arg(&img).output().unwrap();
-    assert!(out.status.code().unwrap_or(8) <= 1, "{}", String::from_utf8_lossy(&out.stdout));
+    let (code, text) = e2fsck(&img, "-fyD");
+    assert!(code <= 1, "{text}");
     fsck_clean(&img);
     let stat = String::from_utf8_lossy(&debugfs(&img, "stat dir")).into_owned();
     assert!(stat.contains("Flags: 0x81000") || stat.contains("Flags: 0x1000"), "dir not indexed:\n{stat}");

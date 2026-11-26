@@ -1,0 +1,39 @@
+about: A file written in /home is still there after a clean reboot, and the ext4 volume is consistent
+fixture: fresh-home
+markers: selftest: PASS
+after: expect: ok /home/Documents/persist.txt
+forbidden: expect: FAIL
+timeout: 300
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type write /home/Documents/persist.txt ochre-persist-42
+key ret
+sleep 1500
+type reboot
+key ret
+sleep 1500
+
+waitn 2 desktop: ready
+sleep 2000
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /home/Documents/persist.txt ochre-persist-42
+key ret
+sleep 1500
+
+post:
+e2fsck-clean
+home-file /Documents/persist.txt ochre-persist-42

@@ -29,7 +29,6 @@ pub struct Stream {
     /// Owning process; 0 once the descriptor is closed and the stream only
     /// drains what is left in its buffer.
     pub pid: u32,
-    pub rate: u32,
     pub channels: u32,
     buf: VecDeque<i16>,
     cap: usize,
@@ -42,7 +41,7 @@ pub struct Stream {
 impl Stream {
     pub fn new(id: u32, pid: u32, rate: u32, channels: u32, dev: Format) -> Stream {
         let cap = (rate * channels * BUFFER_MS / 1000) as usize;
-        Stream { id, pid, rate, channels, buf: VecDeque::with_capacity(cap), cap, pos: 0, step: ((rate as u64) << 32) / dev.rate as u64 }
+        Stream { id, pid, channels, buf: VecDeque::with_capacity(cap), cap, pos: 0, step: ((rate as u64) << 32) / dev.rate as u64 }
     }
 
     /// Free space in samples (always a whole number of frames).

@@ -142,6 +142,11 @@ struct Drag {
     start: Rect,
 }
 
+/// Largest window width or height an application can ask for.
+const MAX_WINDOW_SIDE: u32 = 4096;
+/// Timers one process can have at a time (TIMER_SET).
+const MAX_TIMERS_PER_PROCESS: usize = 64;
+
 struct Timer {
     pid: u32,
     id: u32,
@@ -172,7 +177,6 @@ struct Card {
 
 pub struct DockItem {
     pub app: String,
-    pub pinned: bool,
     pub running: bool,
     pub focused: bool,
     pub rect: Rect,
@@ -369,18 +373,6 @@ pub fn set_resolution(w: u32, h: u32) -> Result<(), isize> {
     Ok(())
 }
 
-pub fn replace_display(d: Box<dyn Display>) {
-    let mut g = WM.lock();
-    if let Some(wm) = g.as_mut() {
-        let (w, h) = d.size();
-        wm.display = d;
-        wm.resize_screen(w as i32, h as i32);
-        wm.setup_cursor();
-    }
-    drop(g);
-    kick();
-}
-
 /// Volumes were mounted or removed: tell every application.
 /// Fade in the splash with a status line before the machine powers off or
 /// restarts (called by the SHUTDOWN / REBOOT system calls).
@@ -419,10 +411,6 @@ pub fn wait_ready() {
         }
         sched::sleep_ms(10);
     }
-}
-
-pub fn frames() -> u64 {
-    WM.lock().as_ref().map(|w| w.frames).unwrap_or(0)
 }
 
 // ---- the WM thread ------------------------------------------------------------------
@@ -582,7 +570,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             }
             if !w.minimized {
                 let c = w.client();
-                let d = Rect::new(c.x + r.x.max(0), c.y + r.y.max(0), r.w, r.h).intersect(&c);
+                let d = Rect::new(c.x.saturating_add(r.x.max(0)), c.y.saturating_add(r.y.max(0)), r.w, r.h).intersect(&c);
                 wm.add_damage(d);
             }
             Ok(0)
@@ -637,8 +625,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let id = a[0] as u32;
             wm.timers.retain(|t| !(t.pid == p.pid && t.id == id));
             if a[1] > 0 {
-                let iv = (a[1] as u64).max(1) * 1_000_000;
-                wm.timers.push(Timer { pid: p.pid, id, interval: iv, next: crate::hal::now_ns() + iv });
+                if wm.timers.iter().filter(|t| t.pid == p.pid).count() >= MAX_TIMERS_PER_PROCESS {
+                    return Err(-err::EAGAIN);
+                }
+                let iv = (a[1] as u64).saturating_mul(1_000_000);
+                wm.timers.push(Timer { pid: p.pid, id, interval: iv, next: crate::hal::now_ns().saturating_add(iv) });
             }
             Ok(0)
         }
@@ -664,7 +655,7 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
 }
 
 fn event_wait(p: &alloc::sync::Arc<proc::Process>, out: usize, timeout: usize) -> Result<isize, isize> {
-    let deadline = if timeout == usize::MAX { None } else { Some(crate::hal::now_ns() + timeout as u64 * 1_000_000) };
+    let deadline = if timeout == usize::MAX { None } else { Some(crate::hal::now_ns().saturating_add((timeout as u64).saturating_mul(1_000_000))) };
     let mut ev = None;
     p.event_wq.wait_until_timeout(deadline, || {
         ev = p.events.lock().pop_front();
@@ -839,16 +830,10 @@ impl Wm {
     ) -> Result<(u32, usize, i32, usize), isize> {
         let wa = self.work_area();
         let mut flags = wc.flags;
-        let (cw, ch) = if flags & win::DESKTOP != 0 {
-            if self.windows.iter().any(|w| w.flags & win::DESKTOP != 0) {
-                flags &= !win::DESKTOP;
-                (wc.w as i32, wc.h as i32)
-            } else {
-                (wa.w, wa.h)
-            }
-        } else {
-            (wc.w.clamp(1, 4096) as i32, wc.h.clamp(1, 4096) as i32)
-        };
+        if flags & win::DESKTOP != 0 && self.windows.iter().any(|w| w.flags & win::DESKTOP != 0) {
+            flags &= !win::DESKTOP; // there is only one desktop
+        }
+        let (cw, ch) = if flags & win::DESKTOP != 0 { (wa.w, wa.h) } else { (wc.w.clamp(1, MAX_WINDOW_SIDE) as i32, wc.h.clamp(1, MAX_WINDOW_SIDE) as i32) };
         let resizable = flags & win::RESIZABLE != 0;
         let (stride, rows) = if resizable { (cw.max(self.w), ch.max(self.h)) } else { (cw, ch) };
         let bytes = (stride * rows) as usize * 8;
@@ -1199,7 +1184,7 @@ impl Wm {
         let mut items: Vec<DockItem> = Vec::new();
         let focus_app = self.focus.and_then(|f| self.get(f)).filter(|w| w.on_dock()).map(|w| w.app.clone());
         for p in PINNED {
-            items.push(DockItem { app: String::from(p), pinned: true, running: false, focused: false, rect: Rect::default() });
+            items.push(DockItem { app: String::from(p), running: false, focused: false, rect: Rect::default() });
         }
         let mut wins: Vec<&Window> = self.windows.iter().filter(|w| w.on_dock()).collect();
         wins.sort_by_key(|w| w.id);
@@ -1207,7 +1192,7 @@ impl Wm {
             if let Some(it) = items.iter_mut().find(|i| i.app == w.app) {
                 it.running = true;
             } else {
-                items.push(DockItem { app: w.app.clone(), pinned: false, running: true, focused: false, rect: Rect::default() });
+                items.push(DockItem { app: w.app.clone(), running: true, focused: false, rect: Rect::default() });
             }
         }
         for it in items.iter_mut() {
@@ -1704,9 +1689,9 @@ impl Wm {
         for t in self.timers.iter_mut() {
             if now >= t.next {
                 fire.push((t.pid, t.id));
-                t.next += t.interval;
+                t.next = t.next.saturating_add(t.interval);
                 if t.next <= now {
-                    t.next = now + t.interval;
+                    t.next = now.saturating_add(t.interval);
                 }
             }
         }

@@ -1,0 +1,17 @@
+about: Keyboard, tablet and stick behind two nested USB hubs: typing works and the stick mounts
+fixture: usb-stick
+machine: usb-hub
+markers: selftest: PASS | on /usb
+after: expect: ok /usb/hello.txt
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /usb/hello.txt hello-from-usb
+key ret
+sleep 1500

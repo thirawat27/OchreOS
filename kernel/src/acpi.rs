@@ -6,31 +6,14 @@ use alloc::vec::Vec;
 use crate::mm::kvm;
 use crate::sync::Once;
 
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-pub struct SdtHeader {
-    pub signature: [u8; 4],
-    pub length: u32,
-    pub revision: u8,
-    pub checksum: u8,
-    pub oem_id: [u8; 6],
-    pub oem_table_id: [u8; 8],
-    pub oem_revision: u32,
-    pub creator_id: u32,
-    pub creator_revision: u32,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct GenericAddress {
     pub space: u8,
-    pub width: u8,
-    pub offset: u8,
-    pub access: u8,
     pub address: u64,
 }
 
 fn rd_gas(b: &[u8], off: usize) -> GenericAddress {
-    GenericAddress { space: b[off], width: b[off + 1], offset: b[off + 2], access: b[off + 3], address: rd64(b, off + 4) }
+    GenericAddress { space: b[off], address: rd64(b, off + 4) }
 }
 
 pub fn rd16(b: &[u8], o: usize) -> u16 {
@@ -265,10 +248,4 @@ fn find_s5(d: &[u8]) -> Option<(u8, u8)> {
     let a = val(&mut i)?;
     let b = val(&mut i).unwrap_or(0);
     Some((a, b))
-}
-
-pub fn find_table(sig: &[u8; 4]) -> Option<&'static [u8]> {
-    let i = info()?;
-    let (_, pa) = i.tables.iter().find(|(s, _)| s == sig)?;
-    Some(map_table(*pa))
 }

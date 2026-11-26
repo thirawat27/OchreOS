@@ -2,17 +2,13 @@
 //! (MSI/MSI-X on x86, legacy INTx through the GIC on ARM).
 
 use alloc::vec::Vec;
-#[allow(unused_imports)] // Ordering is only used by the INTx path (AArch64)
-use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::mm::kvm;
 use crate::sync::SpinLock;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Ecam {
-    pub base: usize, // virtual
     pub phys: usize,
-    pub segment: u16,
     pub bus_start: u8,
     pub bus_end: u8,
 }
@@ -30,6 +26,8 @@ pub struct PciDevice {
     pub class: u8,
     pub subclass: u8,
     pub prog_if: u8,
+    /// Legacy interrupt pin (1 = INTA .. 4 = INTD, 0 = none); routed only on AArch64.
+    #[cfg(target_arch = "aarch64")]
     pub irq_pin: u8,
     cfg: usize, // virtual address of config space
 }
@@ -179,25 +177,20 @@ impl PciDevice {
             }
             let intid = intx_irq(self)?;
             crate::irq::register(intid, h, ctx);
-            <crate::hal::Arch as crate::hal::IrqController>::enable_irq(intid, true);
+            crate::arch::gic::enable_spi(intid, true);
             self.enable(false);
             Some("INTx")
         }
-    }
-
-    pub fn location(&self) -> (u8, u8, u8) {
-        (self.bus, self.dev, self.func)
     }
 }
 
 /// QEMU virt routes INTA..INTD of bus 0 slot S to SPI 3 + ((S + pin - 1) % 4).
 #[cfg(target_arch = "aarch64")]
 fn intx_irq(d: &PciDevice) -> Option<u32> {
-    let base = INTX_BASE.load(Ordering::Relaxed) as u32;
-    Some(base + ((d.dev as u32 + d.irq_pin as u32 - 1) % 4))
+    /// GIC interrupt ID of INTA on slot 0: SPI 3.
+    const INTX_SPI_BASE: u32 = 32 + 3;
+    Some(INTX_SPI_BASE + ((d.dev as u32 + d.irq_pin as u32 - 1) % 4))
 }
-
-static INTX_BASE: AtomicUsize = AtomicUsize::new(32 + 3);
 
 pub fn init() {
     // AArch64: the platform layer merges ACPI MCFG, DT `pci-host-ecam-generic`
@@ -206,13 +199,13 @@ pub fn init() {
     #[cfg(target_arch = "aarch64")]
     if let Some(p) = crate::arch::platform::get() {
         for &(base, s, e) in &p.ecam {
-            add_ecam(base as usize, 0, s, e);
+            add_ecam(base as usize, s, e);
         }
     }
     #[cfg(not(target_arch = "aarch64"))]
     if let Some(info) = crate::acpi::info() {
-        for &(base, seg, s, e) in &info.ecam {
-            add_ecam(base as usize, seg, s, e);
+        for &(base, _segment, s, e) in &info.ecam {
+            add_ecam(base as usize, s, e);
         }
     }
     if ECAMS.lock().is_empty() {
@@ -222,9 +215,9 @@ pub fn init() {
     scan();
 }
 
-fn add_ecam(phys: usize, segment: u16, bus_start: u8, bus_end: u8) {
+fn add_ecam(phys: usize, bus_start: u8, bus_end: u8) {
     // Map lazily per bus when scanning (1 MiB per bus).
-    ECAMS.lock().push(Ecam { base: 0, phys, segment, bus_start, bus_end });
+    ECAMS.lock().push(Ecam { phys, bus_start, bus_end });
 }
 
 fn cfg_addr(e: &Ecam, bus: u8, dev: u8, func: u8) -> usize {
@@ -264,6 +257,7 @@ fn scan() {
                         class: (class >> 24) as u8,
                         subclass: (class >> 16) as u8,
                         prog_if: (class >> 8) as u8,
+                        #[cfg(target_arch = "aarch64")]
                         irq_pin: unsafe { ((cfg + 0x3d) as *const u8).read_volatile() },
                         cfg,
                     };
@@ -315,10 +309,6 @@ pub fn describe(d: &PciDevice) -> &'static str {
         (_, _, 0x06, _) => "bridge",
         _ => "",
     }
-}
-
-pub fn devices() -> Vec<PciDevice> {
-    DEVICES.lock().clone()
 }
 
 /// Find devices matching a predicate.

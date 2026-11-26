@@ -55,10 +55,8 @@ pub struct HhdmResponse {
 }
 
 pub const MEMMAP_USABLE: u64 = 0;
-pub const MEMMAP_RESERVED: u64 = 1;
 pub const MEMMAP_ACPI_RECLAIMABLE: u64 = 2;
 pub const MEMMAP_ACPI_NVS: u64 = 3;
-pub const MEMMAP_BAD_MEMORY: u64 = 4;
 pub const MEMMAP_BOOTLOADER_RECLAIMABLE: u64 = 5;
 pub const MEMMAP_EXECUTABLE_AND_MODULES: u64 = 6;
 pub const MEMMAP_FRAMEBUFFER: u64 = 7;
@@ -163,18 +161,13 @@ impl ModuleResponse {
 }
 
 #[repr(C)]
-pub struct ExecutableFileResponse {
-    pub revision: u64,
-    pub file: *const File,
-}
-
-#[repr(C)]
 pub struct RsdpResponse {
     pub revision: u64,
     /// Physical address in base revision 3.
     pub address: u64,
 }
 
+#[cfg(target_arch = "aarch64")]
 #[repr(C)]
 pub struct DtbResponse {
     pub revision: u64,
@@ -259,9 +252,6 @@ impl MpResponse {
         let c = self.cpus;
         (0..n).map(move |i| unsafe { &**c.add(i) })
     }
-    pub fn count(&self) -> usize {
-        self.count as usize
-    }
 }
 
 impl MpInfo {
@@ -312,6 +302,7 @@ pub static RSDP: Request<RsdpResponse> = Request::new([0xc5e77b6b397e7b43, 0x276
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
+#[cfg(target_arch = "aarch64")]
 pub static DTB: Request<DtbResponse> = Request::new([0xb40ddb48fb54bac7, 0x545081493f81ffb7], 0, ());
 
 #[used]

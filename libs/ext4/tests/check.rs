@@ -9,7 +9,6 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use common::*;
 use ext4::{CheckOptions, Ext4Fs, IssueKind, Report, check_device};
@@ -29,9 +28,8 @@ fn check_img(img: &Path, repair: bool) -> Report {
 }
 
 /// `e2fsck -fn`: (exit code, output).
-fn e2fsck(img: &Path) -> (i32, String) {
-    let out = Command::new("e2fsck").args(["-fn"]).arg(img).output().unwrap();
-    (out.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+fn e2fsck_n(img: &Path) -> (i32, String) {
+    e2fsck(img, "-fn")
 }
 
 /// Whether `e2fsck -fn` found something: a non-zero exit code, or a
@@ -44,8 +42,7 @@ fn e2fsck_complains(code: i32, text: &str) -> bool {
 fn debugfs_w(img: &Path, cmds: &[String]) {
     let f = img.with_extension("cmds");
     std::fs::write(&f, cmds.join("\n") + "\n").unwrap();
-    let out = Command::new("debugfs").arg("-w").arg("-f").arg(&f).arg(img).output().unwrap();
-    assert!(out.status.success(), "debugfs failed: {}", String::from_utf8_lossy(&out.stderr));
+    debugfs_script(img, &f);
 }
 
 fn debugfs_text(img: &Path, req: &str) -> String {
@@ -153,7 +150,7 @@ fn fixture(name: &str, extra: &[&str]) -> Fixture {
         std::fs::write(st.join(&p), &d).unwrap();
         files.insert(p, d);
     }
-    std::os::unix::fs::symlink("Documents/welcome.txt", st.join("link")).unwrap();
+    symlink("Documents/welcome.txt", &st.join("link"));
     let img = t.path("pristine.img");
     mkfs(&img, 64, extra, Some(&st));
     if extra.iter().any(|a| a.contains("^extent")) {
@@ -196,7 +193,7 @@ fn scenario(fx: &Fixture, name: &str, touched: &[&str], e2fsck_dirty: bool, dama
     let img = fx.copy(name);
     damage(&img);
     let damaged = std::fs::read(&img).unwrap();
-    let (code, text) = e2fsck(&img);
+    let (code, text) = e2fsck_n(&img);
     if e2fsck_dirty {
         assert!(e2fsck_complains(code, &text), "{name}: e2fsck found nothing:\n{text}");
     }
@@ -207,7 +204,7 @@ fn scenario(fx: &Fixture, name: &str, touched: &[&str], e2fsck_dirty: bool, dama
     let rr = check_img(&img, true);
     assert_eq!(rr.problems(), r.problems(), "{name}: check and repair disagree:\n{}\n{}", r.to_text(), rr.to_text());
     assert_eq!(rr.fixed(), rr.problems(), "{name}: not everything was repaired:\n{}", rr.to_text());
-    let (code, text) = e2fsck(&img);
+    let (code, text) = e2fsck_n(&img);
     assert!(!e2fsck_complains(code, &text), "{name}: e2fsck after our repair:\n{text}\nour report:\n{}", rr.to_text());
     let again = check_img(&img, false);
     assert!(again.is_clean(), "{name}: second check is not clean:\n{}", again.to_text());
@@ -269,8 +266,8 @@ fn indexed_directories_check_clean() {
     for args in [vec![], vec!["-O", "^metadata_csum"]] {
         let fx = fixture("htree", &args);
         // e2fsck -D builds htree indexes for the multi-block folders.
-        let out = Command::new("e2fsck").args(["-fyD"]).arg(&fx.pristine).output().unwrap();
-        assert!(out.status.code().unwrap_or(8) <= 1, "{}", String::from_utf8_lossy(&out.stdout));
+        let (code, text) = e2fsck(&fx.pristine, "-fyD");
+        assert!(code <= 1, "{text}");
         fsck_clean(&fx.pristine);
         assert!(debugfs_text(&fx.pristine, "htree /many").contains("Root node dump"), "no htree made");
         let r = check_img(&fx.pristine, false);
@@ -419,6 +416,15 @@ fn checksums() {
         flip(img, b * bs + 12 + max * 12);
     });
     assert!(has(&r, IssueKind::ExtentTree));
+    // The orphan file (mkfs.ext4 makes one with 4 KiB blocks): a stray entry,
+    // then a broken block checksum.
+    let compat = u32::from_le_bytes(read_at(&fx.pristine, 1024 + 0x5C, 4).try_into().unwrap());
+    if compat & 0x1000 != 0 {
+        let r = scenario(&fx, "orphan-file-entry", &[], true, |img| write_at(img, bmap(img, "<12>", 1) * block_size(img), &[5, 0, 0, 0]));
+        assert!(has(&r, IssueKind::Orphans));
+        let r = scenario(&fx, "orphan-file-csum", &[], true, |img| flip(img, (bmap(img, "<12>", 0) + 1) * block_size(img) - 1));
+        assert!(has(&r, IssueKind::Orphans));
+    }
 }
 
 #[test]
@@ -632,10 +638,10 @@ fn random_damage_never_panics() {
                 repaired += 1;
                 let img = fx.t.path("round.img");
                 dev.save(&img);
-                if e2fsck(&img).0 == 0 {
+                if e2fsck_n(&img).0 == 0 {
                     clean_after += 1;
                 } else if std::env::var_os("EXT4_TEST_VERBOSE").is_some() {
-                    eprintln!("round {round}: e2fsck not clean after repair:\n{}\n{}", rr.to_text(), e2fsck(&img).1);
+                    eprintln!("round {round}: e2fsck not clean after repair:\n{}\n{}", rr.to_text(), e2fsck_n(&img).1);
                 }
                 // The repaired volume checks clean (or at least does not panic).
                 let _ = check_device(MemDev::load(&img), &opts(false));

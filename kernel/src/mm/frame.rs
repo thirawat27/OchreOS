@@ -159,20 +159,6 @@ pub fn free_contig(pa: usize, n: usize) {
     }
 }
 
-/// Add a region (e.g. reclaimed bootloader memory) to the free pool.
-pub fn add_region(r: Region) {
-    let mut g = FRAMES.lock();
-    let b = g.as_mut().unwrap();
-    let s = align_up(r.base, PAGE_SIZE) / PAGE_SIZE;
-    let e = (align_down(r.base + r.len, PAGE_SIZE) / PAGE_SIZE).min(b.nframes);
-    for f in s..e {
-        if b.test(f) {
-            b.clear(f);
-            b.total += 1;
-        }
-    }
-}
-
 /// (total, free) in bytes.
 pub fn stats() -> (usize, usize) {
     let g = FRAMES.lock();

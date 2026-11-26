@@ -1,0 +1,3 @@
+about: The safe-mode boot entry runs on one CPU and still passes the self-test
+machine: boot=safe
+markers: running on 1 CPUs | selftest: PASS

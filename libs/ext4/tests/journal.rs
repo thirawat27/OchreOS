@@ -5,13 +5,12 @@
 mod common;
 
 use std::path::Path;
-use std::process::Command;
 
 use common::*;
 use ext4::Ext4Fs;
 
 fn features(img: &Path) -> String {
-    let out = Command::new("dumpe2fs").arg("-h").arg(img).output().unwrap();
+    let out = tool("dumpe2fs").arg("-h").arg(hp(img)).output().unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -21,8 +20,8 @@ fn needs_recovery(img: &Path) -> bool {
 
 /// Let e2fsck replay the journal (exit code 0 or 1 = fixed).
 fn e2fsck_replay(img: &Path) {
-    let out = Command::new("e2fsck").args(["-fy"]).arg(img).output().unwrap();
-    assert!(out.status.code().unwrap_or(8) <= 1, "e2fsck -fy: {}", String::from_utf8_lossy(&out.stdout));
+    let (code, text) = e2fsck(img, "-fy");
+    assert!(code <= 1, "e2fsck -fy: {text}");
 }
 
 fn block_of(img: &Path, path: &str) -> u64 {
@@ -50,10 +49,9 @@ fn replays_debugfs_journal_with_revokes_and_csum_v3() {
     std::fs::write(t.path("X"), &x).unwrap();
     std::fs::write(t.path("Y"), vec![b'Y'; 4096]).unwrap();
     // T1 writes a and b, T2 revokes b, T3 writes c (escaped).
-    let cmds = format!("jo -c\njw -b {a},{b} {z}\njw -r {b}\njw -b {c} {x}\njc\n", z = t.path("Z").display(), x = t.path("X").display());
+    let cmds = format!("jo -c\njw -b {a},{b} {z}\njw -r {b}\njw -b {c} {x}\njc\n", z = hp(&t.path("Z")), x = hp(&t.path("X")));
     std::fs::write(t.path("cmds"), cmds).unwrap();
-    let out = Command::new("debugfs").arg("-w").arg("-f").arg(t.path("cmds")).arg(&img).output().unwrap();
-    assert!(out.status.success());
+    debugfs_script(&img, &t.path("cmds"));
     assert!(needs_recovery(&img), "debugfs did not leave a dirty journal");
     assert!(features(&img).contains("journal_checksum_v3"));
 

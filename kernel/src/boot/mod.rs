@@ -2,14 +2,11 @@
 
 pub mod limine;
 
-use alloc::vec::Vec;
-
 use crate::mm::frame::Region;
 use crate::mm::paging::{PageTable, flags};
 use crate::mm::{self, PAGE_SIZE, align_down, align_up};
 
 pub struct Framebuffer {
-    pub phys: usize,
     pub virt: usize,
     pub width: usize,
     pub height: usize,
@@ -21,12 +18,12 @@ pub struct Framebuffer {
 pub struct BootInfo {
     pub fb: Option<Framebuffer>,
     pub rsdp: Option<usize>,
+    /// Device tree blob (physical address), used by the AArch64 platform layer.
+    #[cfg(target_arch = "aarch64")]
     pub dtb: Option<usize>,
     pub initrd: Option<&'static [u8]>,
     pub boot_unix: i64,
     pub cmdline: &'static str,
-    pub total_mem: usize,
-    pub reclaimable: Vec<Region>,
 }
 
 const MAX_REGIONS: usize = 256;
@@ -103,7 +100,6 @@ pub fn init() -> BootInfo {
         let size = f.pitch as usize * f.height as usize;
         mm::kvm::map_wc(phys, size);
         Framebuffer {
-            phys,
             virt,
             width: f.width as usize,
             height: f.height as usize,
@@ -115,21 +111,13 @@ pub fn init() -> BootInfo {
 
     let initrd = limine::MODULES.response().and_then(|r| r.modules().find(|m| m.path().ends_with("initrd.tar") || m.cmdline() == "initrd")).map(|m| m.data());
 
-    let mut reclaimable = Vec::new();
-    for &(base, len, kind) in &all[..na] {
-        if kind == limine::MEMMAP_BOOTLOADER_RECLAIMABLE {
-            reclaimable.push(Region { base, len });
-        }
-    }
-
     BootInfo {
         fb,
         rsdp: limine::RSDP.response().map(|r| r.address as usize).filter(|&a| a != 0).map(|a| if a >= hhdm { a - hhdm } else { a }),
+        #[cfg(target_arch = "aarch64")]
         dtb: limine::DTB.response().map(|r| r.address as usize).filter(|&a| a != 0),
         initrd,
         boot_unix: limine::DATE_AT_BOOT.response().map(|r| r.timestamp).unwrap_or(0),
         cmdline: limine::EXECUTABLE_CMDLINE.response().map(|r| r.cmdline()).unwrap_or(""),
-        total_mem: total,
-        reclaimable,
     }
 }

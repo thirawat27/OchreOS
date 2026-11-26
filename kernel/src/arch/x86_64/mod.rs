@@ -76,9 +76,6 @@ impl Cpu for Arch {
     fn wait_for_interrupt() {
         unsafe { asm!("sti; hlt", options(nomem, nostack)) };
     }
-    fn timestamp() -> u64 {
-        rdtsc()
-    }
 }
 
 impl Mmu for Arch {
@@ -111,9 +108,6 @@ impl Mmu for Arch {
         paging::flush_page(va)
     }
     fn flush_user_asid(_asid: u16) {}
-    fn flush_all() {
-        paging::flush_all()
-    }
 }
 
 impl Timer for Arch {
@@ -126,7 +120,6 @@ impl Timer for Arch {
 }
 
 impl IrqController for Arch {
-    fn enable_irq(_irq: u32, _level: bool) {}
     fn send_ipi(cpu: usize, kind: Ipi) {
         let id = percpu::get(cpu).hw_id.load(Ordering::Relaxed) as u32;
         apic::send_ipi(id, ipi_vector(kind));
@@ -139,7 +132,6 @@ impl IrqController for Arch {
 fn ipi_vector(k: Ipi) -> u8 {
     match k {
         Ipi::Reschedule => apic::IPI_RESCHED,
-        Ipi::TlbShootdown => apic::IPI_TLB,
         Ipi::Halt => apic::IPI_HALT,
     }
 }
@@ -174,17 +166,11 @@ impl Platform for Arch {
     fn serial_write(b: &[u8]) {
         serial::write(b)
     }
-    fn serial_read() -> Option<u8> {
-        serial::read()
-    }
     fn shutdown() -> ! {
         shutdown()
     }
     fn reboot() -> ! {
         reboot()
-    }
-    fn name() -> &'static str {
-        "PC (x86_64)"
     }
 }
 
@@ -368,9 +354,9 @@ fn shootdown() {
     let me = hal::cpu_id();
     let _g = TLB_LOCK.lock();
     let mut targets = 0;
-    for c in 0..n {
+    for (c, pending) in TLB_PENDING.iter().enumerate().take(n) {
         if c != me && percpu::get(c).online.load(Ordering::Relaxed) {
-            TLB_PENDING[c].store(true, Ordering::Release);
+            pending.store(true, Ordering::Release);
             targets += 1;
         }
     }
@@ -434,7 +420,7 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
     let v = f.vector as u8;
     if f.vector < 32 {
         exception(f);
-        if f.from_user() {
+        if f.is_user() {
             crate::proc::on_return_to_user();
         }
         return;
@@ -467,9 +453,9 @@ extern "C" fn x86_trap(f: &mut TrapFrame) {
     cpu.irq_depth.fetch_sub(1, Ordering::Relaxed);
     // Preempt if the interrupted context had interrupts enabled.
     if f.rflags & 0x200 != 0 {
-        crate::sched::preempt_point(f.from_user());
+        crate::sched::preempt_point(f.is_user());
     }
-    if f.from_user() {
+    if f.is_user() {
         crate::proc::on_return_to_user();
     }
 }
@@ -503,7 +489,7 @@ fn exception(f: &mut TrapFrame) {
         }
         crate::panic::kernel_fault("page fault", addr, f);
     }
-    if f.from_user() {
+    if f.is_user() {
         let kind = match v {
             0 => abi::fault::DIVIDE,
             6 => abi::fault::ILLEGAL_INSTRUCTION,
@@ -603,10 +589,6 @@ pub fn reboot() -> ! {
         asm!("lidt [{}]", "int3", in(reg) &null);
     }
     hal::halt_forever()
-}
-
-pub fn pci_config_ports() -> bool {
-    true
 }
 
 /// Switch to a new stack and call `f(arg)`.

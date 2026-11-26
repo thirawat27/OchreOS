@@ -1,0 +1,21 @@
+about: A FAT32 USB stick on xHCI mounts on /usb and its file reads back
+fixture: usb-stick
+machine: usb-hid
+markers: selftest: PASS | on /usb
+after: expect: ok /usb/hello.txt
+forbidden: expect: FAIL
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /usb/hello.txt hello-from-usb
+key ret
+sleep 1500
+
+post:
+usb-fsck-clean

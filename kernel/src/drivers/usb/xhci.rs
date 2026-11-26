@@ -410,6 +410,12 @@ pub struct Device {
     pub hub: SpinLock<Option<HubState>>,
 }
 
+/// A USB SETUP packet (request type, request, value, index, length) as the
+/// immediate data of a Setup TRB.
+fn setup_packet(rt: u8, req: u8, value: u16, index: u16, len: usize) -> u64 {
+    rt as u64 | (req as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (len as u64) << 48
+}
+
 impl Device {
     pub fn descriptor(&self) -> DeviceDesc {
         *self.desc.lock()
@@ -434,7 +440,7 @@ impl Device {
         let ep0 = self.ep(1).ok_or(UsbError::Gone)?;
         let _g = ep0.lock.lock();
         let len = buf.len().min(CTRL_BUF);
-        let n = self.control_locked(&ep0, rt, req, value, index, len, true)?.min(len);
+        let n = self.control_locked(&ep0, setup_packet(rt, req, value, index, len), len, true)?.min(len);
         buf[..n].copy_from_slice(&self.ctrl_buf.as_slice()[..n]);
         Ok(n)
     }
@@ -445,11 +451,12 @@ impl Device {
         let _g = ep0.lock.lock();
         let len = data.len().min(CTRL_BUF);
         self.ctrl_buf.as_mut_slice()[..len].copy_from_slice(&data[..len]);
-        self.control_locked(&ep0, rt, req, value, index, len, false).map(|_| ())
+        self.control_locked(&ep0, setup_packet(rt, req, value, index, len), len, false).map(|_| ())
     }
 
-    fn control_locked(&self, ep0: &Endpoint, rt: u8, req: u8, value: u16, index: u16, len: usize, dir_in: bool) -> Result<usize, UsbError> {
-        let setup = rt as u64 | (req as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (len as u64) << 48;
+    /// A control transfer with the 8-byte `setup` packet and `len` bytes of
+    /// data in `ctrl_buf` (in or out).
+    fn control_locked(&self, ep0: &Endpoint, setup: u64, len: usize, dir_in: bool) -> Result<usize, UsbError> {
         let trt = if len == 0 {
             0
         } else if dir_in {

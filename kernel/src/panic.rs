@@ -21,6 +21,9 @@ fn begin() {
     crate::log::CONSOLE_ECHO.store(true, Ordering::Relaxed);
     crate::console::panic_screen();
     kprintln!("*** OCHRE KERNEL PANIC on CPU {} ***", hal::cpu_id());
+    if let Some(t) = crate::sched::current() {
+        kprintln!("thread '{}' (tid {})", t.name, t.tid);
+    }
 }
 
 fn backtrace(fp: usize) {

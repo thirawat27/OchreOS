@@ -1,0 +1,6 @@
+about: Incident: /home was left with errors and a wrong block bitmap; the kernel checks and repairs it before mounting
+fixture: home-errors
+markers: problems, repaired | on /home | selftest: PASS
+post:
+e2fsck-clean
+home-file /Documents/welcome.txt Welcome to Ochre OS

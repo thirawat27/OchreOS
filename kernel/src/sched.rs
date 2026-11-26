@@ -265,26 +265,12 @@ fn pick_cpu_for(t: &Thread) -> usize {
     if CPUS[last].in_idle.load(Ordering::Relaxed) {
         return last;
     }
-    for i in 0..n {
-        if percpu::get(i).online.load(Ordering::Relaxed) && CPUS[i].in_idle.load(Ordering::Relaxed) {
-            return i;
-        }
+    let online = |i: &usize| percpu::get(*i).online.load(Ordering::Relaxed);
+    if let Some(i) = (0..n).filter(online).find(|&i| CPUS[i].in_idle.load(Ordering::Relaxed)) {
+        return i;
     }
-    // Least loaded
-    let mut best = last;
-    let mut best_len = usize::MAX;
-    for i in 0..n {
-        if !percpu::get(i).online.load(Ordering::Relaxed) {
-            continue;
-        }
-        if let Some(rq) = CPUS[i].rq.try_lock()
-            && rq.len() < best_len
-        {
-            best_len = rq.len();
-            best = i;
-        }
-    }
-    best
+    // Least loaded (CPUs whose queue is busy right now are skipped).
+    (0..n).filter(online).filter_map(|i| CPUS[i].rq.try_lock().map(|rq| (rq.len(), i))).min().map_or(last, |(_, i)| i)
 }
 
 fn make_runnable(t: Arc<Thread>) {
@@ -564,13 +550,7 @@ pub fn sleep_until(deadline: u64) {
 }
 
 pub fn sleep_ms(ms: u64) {
-    sleep_until(hal::now_ns() + ms * 1_000_000);
-}
-
-/// Register a timeout wake-up for the current thread without blocking.
-pub fn add_timeout(deadline: u64) {
-    let t = current().unwrap();
-    SLEEPERS.lock().push(Sleeper { deadline, t });
+    sleep_until(hal::now_ns().saturating_add(ms.saturating_mul(1_000_000)));
 }
 
 pub fn cancel_timeouts(t: &Arc<Thread>) {
@@ -774,12 +754,4 @@ impl<T> core::ops::DerefMut for MutexGuard<'_, T> {
 
 pub fn runnable_on(cpu: usize) -> usize {
     CPUS[cpu].rq.lock().len()
-}
-
-pub fn threads() -> Vec<Arc<Thread>> {
-    ALL_THREADS.lock().iter().filter_map(|w| w.upgrade()).collect()
-}
-
-pub fn current_kstack_top() -> usize {
-    current().map(|t| t.kstack.top()).unwrap_or(0)
 }

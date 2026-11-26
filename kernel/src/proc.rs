@@ -39,7 +39,6 @@ pub struct Process {
     pub pid: u32,
     pub ppid: u32,
     pub name: String,
-    pub path: String,
     pub args: Vec<String>,
     pub aspace: SpinLock<AddressSpace>,
     pub fds: SpinLock<Vec<Option<FdObj>>>,
@@ -53,7 +52,6 @@ pub struct Process {
     pub cpu_ns: AtomicU64,
     pub events: SpinLock<VecDeque<Event>>,
     pub event_wq: WaitQueue,
-    pub created_ns: u64,
 }
 
 impl Process {
@@ -117,10 +115,6 @@ impl Process {
             close_obj(self.pid, o);
         }
         Ok(())
-    }
-
-    pub fn is_alive(&self) -> bool {
-        self.live_threads.load(Ordering::Acquire) > 0
     }
 }
 
@@ -187,7 +181,6 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         pid,
         ppid,
         name: name.clone(),
-        path: String::from(path),
         args: args.to_vec(),
         aspace: SpinLock::named("aspace", aspace),
         fds: SpinLock::new(fds),
@@ -201,7 +194,6 @@ pub fn spawn_image_ex(path: &str, image: &[u8], args: &[String], ppid: u32, opts
         cpu_ns: AtomicU64::new(0),
         events: SpinLock::new(VecDeque::new()),
         event_wq: WaitQueue::new(),
-        created_ns: crate::hal::now_ns(),
     });
     let t = sched::spawn_user(p.clone(), &name, frame).ok_or(-err::ENOMEM)?;
     p.threads.lock().push(t.clone());
@@ -264,7 +256,9 @@ fn finalize(p: Arc<Process>) {
     }
     crate::wm::process_exited(p.pid);
     crate::audio::process_exited(p.pid);
-    PROCS.lock().remove(&p.pid);
+    crate::futex::process_exited(p.pid);
+    // Record the exit code before the process leaves the table: `wait` treats
+    // "not in the table and no exit code" as "no such child".
     {
         let mut e = EXITED.lock();
         if e.len() > 128 {
@@ -272,6 +266,7 @@ fn finalize(p: Arc<Process>) {
         }
         e.push_back((p.pid, code));
     }
+    PROCS.lock().remove(&p.pid);
     klog!("proc: pid {} ({}) exited with {}", p.pid, p.name, code);
     // Tell the parent and the desktop.
     if let Some(parent) = get(p.ppid) {
@@ -332,14 +327,18 @@ pub fn kill(pid: u32) -> Result<(), isize> {
 }
 
 pub fn wait(pid: u32, timeout_ms: Option<u64>) -> Result<i32, isize> {
-    let deadline = timeout_ms.map(|ms| crate::hal::now_ns() + ms * 1_000_000);
+    let deadline = timeout_ms.map(|ms| crate::hal::now_ns().saturating_add(ms.saturating_mul(1_000_000)));
     let mut code = None;
     let ok = EXIT_WQ.wait_until_timeout(deadline, || {
+        // Look at the table first: `finalize` records the exit code before it
+        // removes the process, so a process gone from the table has its code
+        // recorded (checking in the other order races with `finalize`).
+        let alive = get(pid).is_some();
         if let Some(&(_, c)) = EXITED.lock().iter().rev().find(|(p, _)| *p == pid) {
             code = Some(c);
             return true;
         }
-        if get(pid).is_none() {
+        if !alive {
             code = None;
             return true;
         }

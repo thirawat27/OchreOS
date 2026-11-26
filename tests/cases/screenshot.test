@@ -1,0 +1,7 @@
+about: PrintScreen saves a 16-bit PNG to /home/Pictures
+markers: selftest: PASS
+after: shot: saved /home/Pictures/
+script:
+sleep 1000
+key print
+sleep 5000

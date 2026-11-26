@@ -440,8 +440,3 @@ pub fn ensure_home() {
         }
     }
 }
-
-/// Format a removable device as FAT32 (used by the Files app).
-pub fn format(d: &Arc<dyn BlockDevice>, label: &str) -> FsResult<()> {
-    fat::format(&Dev(d.clone()), label).map_err(map_err)
-}

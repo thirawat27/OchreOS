@@ -1,0 +1,6 @@
+about: Incident: a USB stick pulled while in use (dirty, lost cluster) is repaired when it is mounted
+fixture: usb-stick-dirty
+machine: usb-hid
+markers: not shut down cleanly | on /usb | selftest: PASS
+post:
+usb-fsck-clean

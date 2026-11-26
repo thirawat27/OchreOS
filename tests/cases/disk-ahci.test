@@ -1,0 +1,3 @@
+about: /home on a SATA (AHCI) disk, firmware framebuffer instead of virtio-gpu
+machine: disk=ahci, gpu=std
+markers: selftest: PASS | on /home | ahci

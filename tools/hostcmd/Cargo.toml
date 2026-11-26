@@ -1,0 +1,9 @@
+[package]
+name = "hostcmd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Run Linux host tools (mtools, e2fsprogs, xorriso, sh) natively or through WSL"
+
+[dependencies]

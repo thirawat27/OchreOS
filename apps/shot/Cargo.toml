@@ -14,6 +14,5 @@ bench = false
 abi = { workspace = true }
 rt = { path = "../../libs/rt" }
 ui = { path = "../../libs/ui" }
-gfx = { path = "../../libs/gfx" }
 image = { path = "../../libs/image" }
 text = { path = "../../libs/text" }

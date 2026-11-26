@@ -1,0 +1,17 @@
+about: 25 s of 8 threads (heap, mmap, futexes, FP, files) while children are spawned and killed, on all CPUs
+markers: selftest: PASS
+after: stress: PASS
+forbidden: stress: FAIL
+timeout: 300
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest stress 25
+key ret
+sleep 1500

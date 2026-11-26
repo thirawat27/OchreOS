@@ -10,20 +10,22 @@ env:
 
 jobs:
   host-tests:
-    name: Library unit tests
+    name: Host tests (libraries, build tool)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install host tools
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools
+      - name: Install host tools (mtools, dosfstools, e2fsprogs)
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools e2fsprogs
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - name: Test libraries
-        run: cargo test -p abi -p gfx -p text -p image -p fat
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Unit and interoperability tests
+        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p sha256 -p tls -p hostcmd -p gom
 
-  build-and-smoke:
-    name: Build and boot (${{ matrix.arch }})
+  boot:
+    name: Boot cases (${{ matrix.arch }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -34,33 +36,25 @@ jobs:
       - name: Install QEMU, firmware and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 xorriso mtools dosfstools clang lld
+          sudo apt-get install -y qemu-system-x86 qemu-system-arm qemu-utils ovmf qemu-efi-aarch64 \
+                                  xorriso mtools dosfstools e2fsprogs clang lld python3-cryptography
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - name: Build kernel, apps and boot image
-        run: cargo gom build --arch ${{ matrix.arch }}
-      - name: Smoke test (boots, self-test, desktop up, screenshot)
-        env:
-          OCHRE_TEST_MARKERS: "selftest: PASS"
-        run: cargo gom test --arch ${{ matrix.arch }} --timeout 180
-      - name: Stress test (threads, futexes, mmap, process spawn/kill for 25 s)
-        env:
-          OCHRE_TEST_MARKERS: "selftest: PASS"
-          OCHRE_TEST_MARKERS_AFTER: "stress: PASS"
-          OCHRE_TEST_SCRIPT: tests/stress-${{ matrix.arch }}.txt
-        run: cargo gom test --arch ${{ matrix.arch }} --timeout 240
-      - name: Convert screenshot
-        if: always()
-        run: |
-          sudo apt-get install -y imagemagick
-          for f in build/screen-${{ matrix.arch }}.ppm; do [ -f "$f" ] && convert "$f" "${f%.ppm}.png"; done
-      - name: Upload screenshot and serial log
+      - name: Clippy (kernel)
+        run: cargo clippy -p kernel --target ${{ matrix.arch == 'x86_64' && 'x86_64-unknown-none' || 'aarch64-unknown-none-softfloat' }} --release -- -D warnings
+      - name: Suite (core, incident and security cases)
+        run: >
+          cargo gom suite --arch ${{ matrix.arch }} --timeout 240
+          --skip host-unit-tests
+          --only boot,edge-runtime,stress,power-cut,home-repair,usb-repair,app-crash,http-hostile,tls,recovery-boot
+      - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: boot-${{ matrix.arch }}
+          name: suite-${{ matrix.arch }}
           path: |
-            build/screen-${{ matrix.arch }}.png
-            build/serial-${{ matrix.arch }}.log
+            build/suite-report.txt
+            build/suite-*.log
+            build/screen-*.ppm
           if-no-files-found: warn

@@ -135,9 +135,3 @@ pub fn fill(buf: &mut [u8]) {
         st.key[i] = u32::from_le_bytes([nk[i * 4], nk[i * 4 + 1], nk[i * 4 + 2], nk[i * 4 + 3]]);
     }
 }
-
-pub fn u64() -> u64 {
-    let mut b = [0u8; 8];
-    fill(&mut b);
-    u64::from_le_bytes(b)
-}

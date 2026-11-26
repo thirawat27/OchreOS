@@ -33,14 +33,12 @@ pub struct TrapFrame {
 }
 
 impl TrapFrame {
-    pub fn from_user(&self) -> bool {
+    /// Whether the trap was taken from user mode.
+    pub fn is_user(&self) -> bool {
         self.cs & 3 != 0
     }
     pub fn pc(&self) -> usize {
         self.rip as usize
-    }
-    pub fn sp(&self) -> usize {
-        self.rsp as usize
     }
     pub fn set_return(&mut self, v: usize) {
         self.rax = v as u64;
@@ -49,8 +47,6 @@ impl TrapFrame {
         (self.rax as usize, [self.rdi as usize, self.rsi as usize, self.rdx as usize, self.r10 as usize, self.r8 as usize, self.r9 as usize])
     }
 }
-
-pub const SYSCALL_VECTOR: u64 = 0x100;
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
@@ -146,6 +142,8 @@ global_asm!(
 
 pub fn init_table() {
     unsafe {
+        // Indexing (not iterating) keeps references to the `static mut` table out.
+        #[allow(clippy::needless_range_loop)]
         for i in 0..256 {
             let addr = (&isr_base as *const u8 as u64) + 16 * i as u64;
             let ist = match i {

@@ -34,7 +34,3 @@ pub fn write(bytes: &[u8]) {
         }
     }
 }
-
-pub fn read() -> Option<u8> {
-    unsafe { if inb(COM1 + 5) & 1 != 0 { Some(inb(COM1)) } else { None } }
-}

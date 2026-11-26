@@ -16,8 +16,6 @@ pub trait Cpu {
     fn irqs_enabled() -> bool;
     /// Wait for the next interrupt (interrupts must be enabled to wake up).
     fn wait_for_interrupt();
-    /// Monotonic cycle-ish counter used for short delays/profiling.
-    fn timestamp() -> u64;
 }
 
 /// Page table entry encoding and address-space switching.
@@ -40,7 +38,6 @@ pub trait Mmu {
     fn kernel_root() -> usize;
     fn flush_page(va: usize);
     fn flush_user_asid(asid: u16);
-    fn flush_all();
 }
 
 /// Per-CPU periodic timer and monotonic clock.
@@ -52,7 +49,6 @@ pub trait Timer {
 
 /// Interrupt controller.
 pub trait IrqController {
-    fn enable_irq(irq: u32, level_triggered: bool);
     fn send_ipi(cpu: usize, kind: Ipi);
     fn send_ipi_all_others(kind: Ipi);
 }
@@ -76,16 +72,13 @@ pub trait Context {
 /// Board / platform services.
 pub trait Platform {
     fn serial_write(bytes: &[u8]);
-    fn serial_read() -> Option<u8>;
     fn shutdown() -> !;
     fn reboot() -> !;
-    fn name() -> &'static str;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ipi {
     Reschedule,
-    TlbShootdown,
     Halt,
 }
 
@@ -120,11 +113,6 @@ pub fn irq_enable() {
 #[inline(always)]
 pub fn irq_disable() {
     <Arch as Cpu>::irq_disable()
-}
-
-#[inline(always)]
-pub fn irqs_enabled() -> bool {
-    <Arch as Cpu>::irqs_enabled()
 }
 
 #[inline(always)]

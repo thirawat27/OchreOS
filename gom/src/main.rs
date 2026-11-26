@@ -1,29 +1,34 @@
 //! Build tooling for Ochre: `cargo gom <command>`.
 //!
 //! Commands:
-//!   build   [--arch A] [--debug]            kernel + apps + initrd + boot image
-//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme]
-//!           (--gpu defaults to virtio on aarch64, std on x86_64)
-//!   debug   [--arch A]                      like run, with a GDB stub on :1234, CPU halted
-//!   test    [--arch A|all] [--gpu ...]      headless smoke test (serial markers + screenshot)
-//!           [--board rpi4]                  ...or boot the RPi4 SD image on an RPi4-like QEMU virt
-//!   image   [--arch A] [--board rpi4]       only (re)build the boot image; `--board rpi4`
-//!                                           makes a Raspberry Pi 4 SD-card image (build/ochre-rpi4.img)
-//!   disk    [--arch A] [--force]            create the ext4 /home data disk
-//!   put     [--arch A] FILE... DEST         copy host files into /home on the data disk
-//!                                           (DEST is a path in /home, e.g. /certs/ca.pem)
-//!   cat     [--arch A] PATH                 print a file from /home on the data disk
-//!   new-app NAME                            scaffold an application crate
+//!   build   [--arch A|all] [--debug]         kernel + apps + initrd + boot image
+//!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme] [--net e1000|virtio|none]
+//!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
+//!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
+//!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
+//!                                            the full test suite (host tests + every boot case)
+//!   image   [--arch A] [--board rpi4]        only (re)build the boot image
+//!   disk    [--arch A] [--force]             create the ext4 /home data disk
+//!   put     [--arch A] FILE... DEST          copy host files into /home on the data disk
+//!   cat     [--arch A] PATH                  print a file from /home on the data disk
+//!   new-app NAME                             scaffold an application crate
 //!   clean
 //!
-//! Environment: OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU=<model> (aarch64 QEMU machine),
-//! OCHRE_USB_HID=1, OCHRE_AUDIO=<backend>, OCHRE_AUDIO_DEV=hda|virtio|none,
-//! OCHRE_AUDIO_WAV=<file>, OCHRE_TEST_MARKERS=a,b, OCHRE_TEST_SCRIPT=<file>,
-//! OCHRE_RPI4_FIRMWARE=<dir with the extracted pftf/RPi4 UEFI release>,
-//! OCHRE_BOOT_ENTRY=normal|verbose|safe|recovery (default Limine menu entry of the boot image).
+//! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
+//! OCHRE_QEMU_DIR, OCHRE_ACCEL, OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU,
+//! OCHRE_USB_HID=1, OCHRE_USB_HUB=1, OCHRE_NETDEV, OCHRE_AUDIO, OCHRE_AUDIO_DEV,
+//! OCHRE_AUDIO_WAV, OCHRE_TEST_MARKERS, OCHRE_TEST_MARKERS_AFTER,
+//! OCHRE_TEST_SCRIPT, OCHRE_BOOT_SHOTS, OCHRE_HANG_DUMP, OCHRE_BOOT_ENTRY
+//! (normal|verbose|safe|recovery), OCHRE_DOOM_WAD, OCHRE_RPI4_FIRMWARE.
+//!
+//! On Windows the Linux image tools (mtools, xorriso, e2fsprogs, cc) run in
+//! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
 
+mod fixtures;
 mod image;
 mod qemu;
+mod qmp;
+mod suite;
 mod tar;
 
 use std::path::PathBuf;
@@ -36,6 +41,8 @@ pub enum Arch {
 }
 
 impl Arch {
+    pub const ALL: [Arch; 2] = [Arch::X86_64, Arch::Aarch64];
+
     pub fn name(self) -> &'static str {
         match self {
             Arch::X86_64 => "x86_64",
@@ -62,7 +69,7 @@ impl Arch {
             "x86_64" | "x86" | "amd64" => Arch::X86_64,
             "aarch64" | "arm64" | "arm" => Arch::Aarch64,
             _ => {
-                eprintln!("unknown arch '{s}' (use x86_64 or aarch64)");
+                eprintln!("unknown arch '{s}' (use x86_64, aarch64 or all)");
                 exit(2)
             }
         }
@@ -83,11 +90,90 @@ pub struct Opts {
     pub board: String,
     pub extra: Vec<String>,
     pub positional: Vec<String>,
+    /// Seconds a boot test waits for its markers.
     pub timeout: u64,
+    /// `suite`: run only / skip these cases (names or prefixes).
+    pub only: Vec<String>,
+    pub skip: Vec<String>,
+    /// `suite`: list the cases instead of running them.
+    pub list: bool,
+    /// `suite`: use the images already in build/.
+    pub no_build: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Opts {
+        Opts {
+            arch: Arch::X86_64,
+            all_arch: false,
+            release: true,
+            smp: 4,
+            mem: "1G".into(),
+            headless: false,
+            gpu: String::new(), // per-arch default, see qemu::qemu_args
+            disk: String::new(),
+            force: false,
+            net: "user".into(),
+            board: String::new(),
+            extra: vec![],
+            positional: vec![],
+            timeout: 120,
+            only: vec![],
+            skip: vec![],
+            list: false,
+            no_build: false,
+        }
+    }
+}
+
+impl Opts {
+    /// The architectures selected with `--arch` (`all` = both).
+    pub fn arches(&self) -> Vec<Arch> {
+        if self.all_arch { Arch::ALL.to_vec() } else { vec![self.arch] }
+    }
 }
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+/// Cargo's target directory, as Cargo itself resolves it (`CARGO_TARGET_DIR`
+/// or `build.target-dir` in any Cargo config file can move it away from
+/// `target/`).
+pub fn target_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let out = Command::new("cargo").args(["metadata", "--format-version", "1", "--no-deps"]).current_dir(root()).output();
+        out.ok()
+            .and_then(|o| json_string_field(&String::from_utf8_lossy(&o.stdout), "target_directory"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root().join("target"))
+    })
+    .clone()
+}
+
+/// The value of the first `"key":"string"` in a JSON text (enough for
+/// `cargo metadata`, without a JSON library).
+fn json_string_field(json: &str, key: &str) -> Option<String> {
+    let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let mut out = String::new();
+    let mut chars = json[start..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                other => out.push(other), // \" \\ \/
+            },
+            c => out.push(c),
+        }
+    }
+    None
 }
 
 pub fn build_dir() -> PathBuf {
@@ -96,34 +182,24 @@ pub fn build_dir() -> PathBuf {
     d
 }
 
+/// Run a command; exit with an error message if it cannot start or fails.
 pub fn run_cmd(cmd: &mut Command) {
     let status = cmd.status().unwrap_or_else(|e| {
         eprintln!("failed to run {:?}: {e}", cmd.get_program());
         exit(1)
     });
     if !status.success() {
-        eprintln!("command failed: {:?}", cmd);
+        eprintln!("command failed: {cmd:?}");
         exit(1);
     }
 }
 
+fn split_list(v: &str) -> Vec<String> {
+    v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
 fn parse_opts(args: &[String]) -> Opts {
-    let mut o = Opts {
-        arch: Arch::X86_64,
-        all_arch: false,
-        release: true,
-        smp: 4,
-        mem: "1G".into(),
-        headless: false,
-        gpu: String::new(), // per-arch default, see qemu_args
-        disk: String::new(),
-        force: false,
-        net: "user".into(),
-        board: String::new(),
-        extra: vec![],
-        positional: vec![],
-        timeout: 120,
-    };
+    let mut o = Opts::default();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -154,6 +230,10 @@ fn parse_opts(args: &[String]) -> Opts {
             "--board" => o.board = val(),
             "--force" => o.force = true,
             "--timeout" => o.timeout = val().parse().unwrap_or(120),
+            "--only" => o.only = split_list(&val()),
+            "--skip" => o.skip = split_list(&val()),
+            "--list" => o.list = true,
+            "--no-build" => o.no_build = true,
             "--" => {
                 o.extra = args[i + 1..].to_vec();
                 break;
@@ -166,20 +246,23 @@ fn parse_opts(args: &[String]) -> Opts {
         }
         i += 1;
     }
+    if o.positional.iter().any(|p| p == "all") {
+        o.all_arch = true;
+    }
     o
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo gom <build|run|debug|test|image|disk|put|cat|new-app|clean> [options]");
+        println!("usage: cargo gom <build|run|debug|test|suite|image|disk|put|cat|new-app|clean> [options]");
         println!("see gom/src/main.rs for options");
         exit(0)
     };
     let opts = parse_opts(&args[1..]);
     match cmd.as_str() {
         "build" => {
-            for a in arches(&opts) {
+            for a in opts.arches() {
                 image::build_all(a, &opts);
             }
         }
@@ -191,12 +274,12 @@ fn main() {
                 eprintln!("unknown board '{}' (supported: rpi4)", opts.board);
                 exit(2);
             }
-            for a in arches(&opts) {
-                image::make_boot_image(a);
+            for a in opts.arches() {
+                image::make_boot_image(a, image::boot_entry_from_env());
             }
         }
         "disk" => {
-            for a in arches(&opts) {
+            for a in opts.arches() {
                 image::make_data_disk(a, opts.force);
             }
         }
@@ -206,7 +289,7 @@ fn main() {
                 exit(2)
             };
             let srcs: Vec<PathBuf> = srcs.iter().map(PathBuf::from).collect();
-            for a in arches(&opts) {
+            for a in opts.arches() {
                 image::make_data_disk(a, false);
                 image::put_files(a, &srcs, dst);
             }
@@ -225,31 +308,30 @@ fn main() {
             image::make_rpi4_image(&opts);
             qemu::run(Arch::Aarch64, &opts, false);
         }
-        "run" => {
+        "run" | "debug" => {
             image::build_all(opts.arch, &opts);
             image::make_data_disk(opts.arch, false);
-            qemu::run(opts.arch, &opts, false);
-        }
-        "debug" => {
-            image::build_all(opts.arch, &opts);
-            image::make_data_disk(opts.arch, false);
-            qemu::run(opts.arch, &opts, true);
+            qemu::run(opts.arch, &opts, cmd == "debug");
         }
         "test" => {
             let mut ok = true;
-            let list = if opts.all_arch || opts.positional.iter().any(|p| p == "all") { vec![Arch::X86_64, Arch::Aarch64] } else { vec![opts.arch] };
             if opts.board == "rpi4" {
                 image::build_all(Arch::Aarch64, &opts);
                 image::make_rpi4_image(&opts);
                 ok &= qemu::smoke_test(Arch::Aarch64, &opts);
             } else {
-                for a in list {
+                for a in opts.arches() {
                     image::build_all(a, &opts);
                     image::make_data_disk(a, false);
                     ok &= qemu::smoke_test(a, &opts);
                 }
             }
             if !ok {
+                exit(1);
+            }
+        }
+        "suite" => {
+            if !suite::run(&opts) {
                 exit(1);
             }
         }
@@ -271,6 +353,49 @@ fn main() {
     }
 }
 
-fn arches(o: &Opts) -> Vec<Arch> {
-    if o.all_arch { vec![Arch::X86_64, Arch::Aarch64] } else { vec![o.arch] }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts(args: &[&str]) -> Opts {
+        parse_opts(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn parses_common_options() {
+        let o = opts(&["--arch", "arm64", "--smp", "2", "--mem", "2G", "--headless", "--timeout", "300", "--", "-d", "int"]);
+        assert_eq!(o.arch, Arch::Aarch64);
+        assert_eq!(o.smp, 2);
+        assert_eq!(o.mem, "2G");
+        assert!(o.headless);
+        assert_eq!(o.timeout, 300);
+        assert_eq!(o.extra, ["-d", "int"]);
+    }
+
+    #[test]
+    fn arch_all_and_lists() {
+        let o = opts(&["--arch", "all", "--only", "boot, tls-terminal,", "--skip", "doom"]);
+        assert_eq!(o.arches(), Arch::ALL.to_vec());
+        assert_eq!(o.only, ["boot", "tls-terminal"]);
+        assert_eq!(o.skip, ["doom"]);
+        assert!(opts(&["all"]).all_arch);
+        assert_eq!(opts(&[]).arches(), vec![Arch::X86_64]);
+    }
+
+    #[test]
+    fn json_field() {
+        let j = r#"{"packages":[],"target_directory":"C:\\Users\\a\\cargo-target","version":1}"#;
+        assert_eq!(json_string_field(j, "target_directory").as_deref(), Some(r"C:\Users\a\cargo-target"));
+        assert_eq!(json_string_field(r#"{"k":"a\"b\u0041"}"#, "k").as_deref(), Some("a\"bA"));
+        assert_eq!(json_string_field(r#"{"k":"unterminated"#, "k"), None);
+        assert_eq!(json_string_field("{}", "k"), None);
+        assert!(target_dir().is_absolute());
+    }
+
+    #[test]
+    fn bad_numbers_fall_back_to_defaults() {
+        let o = opts(&["--smp", "many", "--timeout", "-1"]);
+        assert_eq!(o.smp, 4);
+        assert_eq!(o.timeout, 120);
+    }
 }

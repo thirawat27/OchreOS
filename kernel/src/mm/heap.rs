@@ -51,16 +51,14 @@ impl KernelAllocator {
             {
                 let mut r = REGIONS.lock();
                 let n = r.count;
-                for i in 0..n {
-                    if let Some((_, _, h)) = r.heaps[i].as_mut()
-                        && let Ok(p) = h.allocate_first_fit(layout)
-                    {
+                for (_, _, h) in r.heaps[..n].iter_mut().flatten() {
+                    if let Ok(p) = h.allocate_first_fit(layout) {
                         return p.as_ptr();
                     }
                 }
             }
             // Grow: at least 16 MiB or twice the request.
-            let want = (layout.size() + layout.align()).max(16 << 20) * 2 / 2;
+            let want = (layout.size() + layout.align()).saturating_mul(2).max(16 << 20);
             if !grow(want) {
                 return core::ptr::null_mut();
             }
@@ -70,11 +68,8 @@ impl KernelAllocator {
         let mut r = REGIONS.lock();
         let a = ptr as usize;
         let n = r.count;
-        for i in 0..n {
-            if let Some((s, e, h)) = r.heaps[i].as_mut()
-                && a >= *s
-                && a < *e
-            {
+        for (s, e, h) in r.heaps[..n].iter_mut().flatten() {
+            if (*s..*e).contains(&a) {
                 unsafe { h.deallocate(NonNull::new_unchecked(ptr), layout) };
                 return;
             }
@@ -156,11 +151,5 @@ pub fn total_bytes() -> usize {
 
 pub fn used_bytes() -> usize {
     let r = REGIONS.lock();
-    let mut u = 0;
-    for i in 0..r.count {
-        if let Some((_, _, h)) = r.heaps[i].as_ref() {
-            u += h.used();
-        }
-    }
-    u
+    r.heaps[..r.count].iter().flatten().map(|(_, _, h)| h.used()).sum()
 }

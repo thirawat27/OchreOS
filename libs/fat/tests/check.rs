@@ -6,66 +6,16 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use common::{MB, MemDev};
+use common::{MB, MemDev, TempDir, fsck, have_mtools, mput, mt};
 use fat::{CheckOptions, FatFs, IssueKind, LostAction, Node, Report, check_device, format};
 
 // ---------------------------------------------------------------------------
 // Tool helpers
 // ---------------------------------------------------------------------------
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok()
-}
-
 fn tools() -> bool {
-    let ok = ["mformat", "mcopy", "mmd"].iter().all(|t| have(t));
-    if !ok {
-        eprintln!("mtools not installed; skipping");
-    }
-    ok
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("fat-check-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        TempDir(p)
-    }
-    fn path(&self, f: &str) -> PathBuf {
-        self.0.join(f)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn mt(tool: &str, img: &Path, args: &[&str]) {
-    let out =
-        Command::new(tool).env("MTOOLS_SKIP_CHECK", "1").env("LC_ALL", "C.UTF-8").env("MTOOLSRC", "/dev/null").arg("-i").arg(img).args(args).output().unwrap();
-    assert!(out.status.success(), "{tool} {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn mput(img: &Path, tmp: &TempDir, path: &str, data: &[u8]) {
-    let src = tmp.path("put.bin");
-    std::fs::write(&src, data).unwrap();
-    mt("mcopy", img, &["-o", src.to_str().unwrap(), path]);
-}
-
-/// `fsck.fat -n` output and whether it found nothing to complain about.
-fn fsck(img: &Path) -> Option<(bool, String)> {
-    let out = Command::new("fsck.fat").arg("-n").arg(img).output().ok()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    // Apart from the banner and the summary line, any output is a finding.
-    let findings = text.lines().filter(|l| !l.starts_with("fsck.fat ") && !l.contains(" files, ") && !l.trim().is_empty()).count();
-    Some((out.status.success() && findings == 0, text))
+    have_mtools(&["mformat", "mcopy", "mmd"])
 }
 
 fn assert_fsck_clean(img: &Path) {

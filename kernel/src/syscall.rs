@@ -141,8 +141,11 @@ pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
 /// searched in /sys/apps and /home/apps.
 fn spawn_args(path: usize, plen: usize, args: usize, alen: usize) -> Result<(String, Vec<String>), isize> {
     let p = path_arg(path, plen)?;
+    if alen > user::MAX_STR {
+        return Err(-err::E2BIG); // never pass a silently truncated argument list
+    }
     let argv: Vec<String> = if alen > 0 {
-        let s = user::read_str(args, alen.min(4096))?;
+        let s = user::read_str(args, alen)?;
         s.split('\0').filter(|x| !x.is_empty()).map(String::from).collect()
     } else {
         Vec::new()
@@ -273,13 +276,8 @@ fn sys_getrandom(buf: usize, len: usize) -> SysResult {
 fn sys_munmap(addr: usize, len: usize) -> SysResult {
     let p = cur();
     let mut a = p.aspace.lock();
-    // Window buffers must be released with win_destroy.
-    if let Some(v) = a.find(addr)
-        && v.kind != crate::mm::vmm::VmaKind::Anon
-    {
-        return Err(-err::EINVAL);
-    }
-    a.unmap(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
+    // Window buffers (shared areas) are released with WIN_DESTROY only.
+    a.unmap_anon(addr, len).map(|_| 0).map_err(|_| -err::EINVAL)
 }
 
 fn sys_open(path: usize, len: usize, flags: usize) -> SysResult {

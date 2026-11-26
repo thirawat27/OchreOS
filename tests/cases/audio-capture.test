@@ -1,0 +1,5 @@
+about: The boot self-test's 440 Hz tone reaches the sound card (output recorded to a WAV file)
+machine: wav
+markers: selftest: audio stream plays | selftest: PASS
+post:
+wav-sound

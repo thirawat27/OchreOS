@@ -397,8 +397,3 @@ pub fn cursor_image() -> Vec<u32> {
     }
     v
 }
-
-#[allow(dead_code)]
-pub fn icon_for(app: &str) -> Icon {
-    icons::for_app(app)
-}

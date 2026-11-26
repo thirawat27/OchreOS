@@ -41,6 +41,12 @@ pub struct AddressSpace {
 
 static NEXT_ASID: AtomicU16 = AtomicU16::new(1);
 
+/// End of [start, start+len) rounded up to a page boundary, without overflow
+/// (`len` comes from user space).
+fn page_end(start: usize, len: usize) -> Result<usize, VmError> {
+    start.checked_add(len).and_then(|e| e.checked_next_multiple_of(PAGE_SIZE)).ok_or(VmError::Invalid)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum VmError {
     NoMemory,
@@ -89,7 +95,7 @@ impl AddressSpace {
         if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
             return Err(VmError::Invalid);
         }
-        let end = start.checked_add(align_up(len, PAGE_SIZE)).ok_or(VmError::Invalid)?;
+        let end = page_end(start, len)?;
         if !start.is_multiple_of(PAGE_SIZE) || start < layout::USER_MIN || end > layout::USER_MAX {
             return Err(VmError::Invalid);
         }
@@ -155,7 +161,7 @@ impl AddressSpace {
         if !start.is_multiple_of(PAGE_SIZE) || len == 0 {
             return Err(VmError::Invalid);
         }
-        let end = start.checked_add(align_up(len, PAGE_SIZE)).ok_or(VmError::Invalid)?;
+        let end = page_end(start, len)?;
         let v = self.find(start).cloned().ok_or(VmError::Invalid)?;
         if end > v.end || v.kind != VmaKind::Anon {
             return Err(VmError::Invalid);
@@ -182,16 +188,38 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Remove all areas intersecting [start, start+len). Areas are removed whole.
+    /// Unmap [start, start+len) (`len` rounded up to whole pages). Areas that
+    /// stick out of the range are split, so only the pages inside it go away.
+    /// Fails, changing nothing, if the range is malformed or nothing in it is
+    /// mapped.
     pub fn unmap(&mut self, start: usize, len: usize) -> Result<(), VmError> {
-        let end = start + align_up(len, PAGE_SIZE);
-        let keys: Vec<usize> = self.vmas.range(..end).filter(|(_, v)| v.end > start).map(|(&k, _)| k).collect();
-        if keys.is_empty() {
+        self.unmap_range(start, len, false)
+    }
+
+    /// Like [`unmap`](Self::unmap), for `munmap`: also fails if the range
+    /// touches a shared area (window buffers are released by their owner).
+    pub fn unmap_anon(&mut self, start: usize, len: usize) -> Result<(), VmError> {
+        self.unmap_range(start, len, true)
+    }
+
+    fn unmap_range(&mut self, start: usize, len: usize, anon_only: bool) -> Result<(), VmError> {
+        if !start.is_multiple_of(PAGE_SIZE) || len == 0 {
             return Err(VmError::Invalid);
         }
-        for k in keys {
-            let v = self.vmas.remove(&k).unwrap();
-            self.release_pages(&v);
+        let end = page_end(start, len).ok().filter(|&e| e <= layout::USER_MAX).ok_or(VmError::Invalid)?;
+        let hit: Vec<Vma> = self.vmas.range(..end).map(|(_, v)| v).filter(|v| v.end > start).cloned().collect();
+        if hit.is_empty() || (anon_only && hit.iter().any(|v| v.kind != VmaKind::Anon)) {
+            return Err(VmError::Invalid);
+        }
+        for v in hit {
+            self.vmas.remove(&v.start);
+            if v.start < start {
+                self.vmas.insert(v.start, Vma { end: start, ..v.clone() });
+            }
+            if v.end > end {
+                self.vmas.insert(end, Vma { start: end, ..v.clone() });
+            }
+            self.release_pages(&Vma { start: v.start.max(start), end: v.end.min(end), ..v });
         }
         crate::arch::tlb_shootdown_user(self.asid);
         Ok(())

@@ -21,11 +21,6 @@ pub fn configure(cmdline: &str) {
     VERBOSE.store(cmdline.split_whitespace().any(|w| w == "verbose"), Ordering::Relaxed);
 }
 
-/// Whether the boot is quiet (splash shown instead of the text log).
-pub fn quiet() -> bool {
-    QUIET.load(Ordering::Relaxed)
-}
-
 /// Find a file in the (ustar) initrd without mounting it.
 fn tar_find(data: &[u8], want: &str) -> Option<&'static [u8]> {
     let mut off = 0;

@@ -390,7 +390,9 @@ fn read_body(r: &mut Reader, status: u32, head: &str) -> Result<Vec<u8>, Error> 
                 }
                 return Ok(body);
             }
-            if body.len() + n > MAX_BODY {
+            // `n` comes from the server: compare without adding, so a huge
+            // chunk size cannot wrap around the limit.
+            if n > MAX_BODY - body.len() {
                 return Err(Error::TooLarge);
             }
             if r.take(n, &mut body)? < n {

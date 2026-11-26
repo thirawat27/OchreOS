@@ -1,7 +1,11 @@
-//! Shared test helpers: an in-memory block device and a deterministic PRNG.
+//! Shared test helpers: an in-memory block device, a deterministic PRNG, a
+//! temporary folder and wrappers around mtools and fsck.fat. The tools run
+//! through `hostcmd` (in WSL on Windows).
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use fat::BlockDev;
 
@@ -83,3 +87,72 @@ impl Rng {
 }
 
 pub const MB: usize = 1024 * 1024;
+
+/// A temporary folder, removed when dropped.
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("fat-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+    pub fn path(&self, f: &str) -> PathBuf {
+        self.0.join(f)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Whether all the mtools in `tools` are installed (prints why not).
+pub fn have_mtools(tools: &[&str]) -> bool {
+    let ok = tools.iter().all(|t| hostcmd::available(t));
+    if !ok {
+        eprintln!("mtools not installed; skipping");
+    }
+    ok
+}
+
+/// Run an mtools command on `img`; panics if it fails.
+pub fn mt(tool: &str, img: &Path, args: &[&str]) -> Output {
+    let mut c = hostcmd::command(tool);
+    for (k, v) in [("MTOOLS_SKIP_CHECK", "1"), ("LC_ALL", "C.UTF-8"), ("MTOOLSRC", "/dev/null")] {
+        hostcmd::env(&mut c, k, v);
+    }
+    let out = c.arg("-i").arg(hostcmd::path(img)).args(args).output().unwrap();
+    assert!(out.status.success(), "{tool} {args:?} failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    out
+}
+
+/// Copy `data` into the image as `path` with mcopy.
+pub fn mput(img: &Path, tmp: &TempDir, path: &str, data: &[u8]) {
+    let src = tmp.path("mput.in");
+    std::fs::write(&src, data).unwrap();
+    mt("mcopy", img, &["-o", &hostcmd::path(&src), path]);
+}
+
+/// Copy a file out of the image with mcopy and return its contents.
+pub fn mget(img: &Path, tmp: &TempDir, path: &str) -> Vec<u8> {
+    let dst = tmp.path("mget.out");
+    let _ = std::fs::remove_file(&dst);
+    mt("mcopy", img, &["-n", "-o", path, &hostcmd::path(&dst)]);
+    std::fs::read(&dst).unwrap()
+}
+
+/// `fsck.fat -n`: None if fsck.fat is not installed, else whether it found
+/// nothing to complain about, and its output.
+pub fn fsck(img: &Path) -> Option<(bool, String)> {
+    if !hostcmd::available("fsck.fat") {
+        return None;
+    }
+    let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(img)).output().ok()?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // Apart from the banner and the summary line, any output is a finding.
+    let findings = text.lines().filter(|l| !l.starts_with("fsck.fat ") && !l.contains(" files, ") && !l.trim().is_empty()).count();
+    Some((out.status.success() && findings == 0, text))
+}

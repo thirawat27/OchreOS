@@ -5,6 +5,8 @@
 
 extern crate alloc;
 
+mod edge;
+
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use rt::{println, proc};
@@ -42,9 +44,32 @@ fn main() -> i32 {
         },
         Some("cat") => return cat(),
         Some("stress") => return stress(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20)),
+        Some("badutf8") => return edge::bad_utf8_path(),
+        Some("munmaphole") => return edge::touch_unmapped_hole(),
+        Some("edge") => return edge::run_all(),
+        Some("expect") => return expect_file(args.get(1).map(|s| s.as_str()).unwrap_or(""), &args[2.min(args.len())..].join(" ")),
         _ => return orchestrate(),
     }
     0
+}
+
+/// `selftest expect PATH TEXT`: report on the kernel log whether the file
+/// contains the text (for scripted tests, which can only read the log).
+fn expect_file(path: &str, text: &str) -> i32 {
+    match rt::fs::read(path) {
+        Ok(d) if !text.is_empty() && core::str::from_utf8(&d).is_ok_and(|s| s.contains(text)) => {
+            println!("expect: ok {}", path);
+            0
+        }
+        Ok(d) => {
+            println!("expect: FAIL {} ({} bytes, text not found)", path, d.len());
+            1
+        }
+        Err(e) => {
+            println!("expect: FAIL {} (error {})", path, e);
+            1
+        }
+    }
 }
 
 /// Copy standard input to standard output until end of file.
@@ -386,6 +411,9 @@ fn orchestrate() -> i32 {
     rt::random_fill(&mut r2);
     check("getrandom returns fresh bytes", r1 != r2 && r1.iter().any(|&b| b != 0));
     check("pipes as a child's stdio", pipe_roundtrip());
+    for (name, ok) in edge::checks() {
+        check(name, ok);
+    }
     if rt::audio::info().present != 0 {
         check("audio stream plays", audio_tone());
     }

@@ -1,0 +1,30 @@
+about: HTTPS with TLS 1.3 and TLS 1.2 against a test CA in /home/certs; expired, wrong-name and self-signed certificates are refused
+fixture: tls
+markers: selftest: PASS
+after: ${TLS13_PORT}/ -> 200 | ${TLS12_PORT}/ -> 200 | ${EXPIRED_PORT}/: | ${WRONGNAME_PORT}/: | ${SELFSIGNED_PORT}/:
+forbidden: ${EXPIRED_PORT}/ -> | ${WRONGNAME_PORT}/ -> | ${SELFSIGNED_PORT}/ ->
+timeout: 300
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get https://${HOST_IP}:${TLS13_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${TLS12_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${EXPIRED_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${WRONGNAME_PORT}/
+key ret
+sleep 8000
+type http get https://${HOST_IP}:${SELFSIGNED_PORT}/
+key ret
+sleep 8000

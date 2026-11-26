@@ -47,10 +47,6 @@ pub fn dispatch(irq: u32) {
     }
 }
 
-pub fn count(irq: u32) -> u32 {
-    COUNTS[irq as usize].load(Ordering::Relaxed)
-}
-
 /// Allocate an interrupt vector usable for MSI/MSI-X (x86). Returns the
 /// vector, the MSI address and the data value.
 #[cfg(target_arch = "x86_64")]
@@ -62,9 +58,4 @@ pub fn alloc_msi(h: Handler, ctx: usize) -> Option<(u32, u64, u32)> {
     register(v, h, ctx);
     let dest = crate::percpu::get(0).hw_id.load(Ordering::Relaxed);
     Some((v, 0xfee0_0000 | (dest << 12), v))
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn alloc_msi(_h: Handler, _ctx: usize) -> Option<(u32, u64, u32)> {
-    None
 }

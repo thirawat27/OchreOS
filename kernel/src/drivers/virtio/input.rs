@@ -2,6 +2,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::{DmaBuf, Transport, Virtqueue};
 use crate::drivers::pci::PciDevice;
@@ -12,6 +13,8 @@ const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
 const EV_ABS: u16 = 3;
 const NBUF: usize = 64;
+/// Poll interval for devices without a working interrupt.
+const POLL_MS: u64 = 4;
 
 struct Dev {
     t: Transport,
@@ -23,7 +26,9 @@ struct Dev {
     rel: (i32, i32),
 }
 
-static DEVS: SpinLock<Vec<&'static SpinLock<Option<Dev>>>> = SpinLock::named("vinput", Vec::new());
+/// Devices whose interrupt could not be set up; serviced by the poll thread.
+static POLLED: SpinLock<Vec<&'static SpinLock<Option<Dev>>>> = SpinLock::named("vinput", Vec::new());
+static POLLER_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn irq(ctx: usize) {
     let slot = unsafe { &*(ctx as *const SpinLock<Option<Dev>>) };
@@ -131,13 +136,21 @@ pub fn probe(pci: PciDevice) {
     q.kick();
     *slot.lock() = Some(Dev { t, q, bufs, abs: (0, 0, false), abs_max: (mx, my), wheel: 0, rel: (0, 0) });
     klog!("virtio-input: '{}' ({})", nm, if has_irq { "irq" } else { "polled" });
-    DEVS.lock().push(slot);
+    if !has_irq {
+        POLLED.lock().push(slot);
+        if !POLLER_STARTED.swap(true, Ordering::AcqRel) {
+            crate::sched::spawn_kernel("vinput-poll", poll_loop);
+        }
+    }
 }
 
-/// Poll all devices (used when no interrupt could be set up).
-pub fn poll() {
-    let devs: Vec<&'static SpinLock<Option<Dev>>> = DEVS.lock().clone();
-    for d in devs {
-        irq(d as *const _ as usize);
+/// Service the devices that have no interrupt, forever.
+fn poll_loop() {
+    loop {
+        let devs: Vec<&'static SpinLock<Option<Dev>>> = POLLED.lock().clone();
+        for d in devs {
+            irq(d as *const _ as usize);
+        }
+        crate::sched::sleep_ms(POLL_MS);
     }
 }

@@ -78,12 +78,18 @@ pub fn read_bytes(src: usize, len: usize) -> Result<Vec<u8>, Fault> {
     Ok(v)
 }
 
-pub fn read_str(src: usize, len: usize) -> Result<String, Fault> {
-    if len > 4096 {
-        return Err(Fault);
+/// Longest string argument accepted by [`read_str`].
+pub const MAX_STR: usize = 4096;
+
+/// Read a UTF-8 string argument. A bad pointer is a [`Fault`] (`EFAULT`,
+/// which kills the caller); a string that is too long or not UTF-8 is an
+/// ordinary error (`EINVAL`) the program can handle.
+pub fn read_str(src: usize, len: usize) -> Result<String, isize> {
+    if len > MAX_STR {
+        return Err(-abi::err::EINVAL);
     }
     let v = read_bytes(src, len)?;
-    String::from_utf8(v).map_err(|_| Fault)
+    String::from_utf8(v).map_err(|_| -abi::err::EINVAL)
 }
 
 pub fn read_val<T: Copy>(src: usize) -> Result<T, Fault> {

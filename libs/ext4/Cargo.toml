@@ -6,3 +6,6 @@ license.workspace = true
 description = "Self-contained no_std ext4 filesystem library (extents, metadata_csum, jbd2 journal)"
 
 [dependencies]
+
+[dev-dependencies]
+hostcmd = { workspace = true }

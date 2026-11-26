@@ -158,7 +158,3 @@ fn map_phys(pa: usize, size: usize, fl: usize) -> usize {
     }
     p2v(pa)
 }
-
-pub fn translate(va: usize) -> Option<usize> {
-    kernel_pt().translate(va).map(|(pa, _)| pa)
-}

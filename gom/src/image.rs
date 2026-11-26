@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::tar::Tar;
-use crate::{Arch, Opts, build_dir, root, run_cmd};
+use crate::{Arch, Opts, build_dir, root, run_cmd, target_dir};
 
 pub fn profile(release: bool) -> &'static str {
     if release { "release" } else { "debug" }
@@ -20,7 +20,7 @@ pub fn build_kernel(arch: Arch, release: bool) -> PathBuf {
         c.args(["--features", "kernel/debug-checks"]);
     }
     run_cmd(&mut c);
-    root().join("target").join(arch.kernel_target()).join(profile(release)).join("kernel")
+    target_dir().join(arch.kernel_target()).join(profile(release)).join("kernel")
 }
 
 /// All application crates under `apps/`.
@@ -37,8 +37,18 @@ pub fn app_names() -> Vec<String> {
     v
 }
 
+/// Whether the C compiler DOOM's build script uses (`$CC_DOOM` or clang) runs.
+fn doom_compiler_available() -> bool {
+    let cc = std::env::var("CC_DOOM").unwrap_or_else(|_| "clang".into());
+    Command::new(cc).arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
 pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
-    let names = app_names();
+    let mut names = app_names();
+    if names.iter().any(|n| n == "doom") && !doom_compiler_available() {
+        println!("note: DOOM is not built (it needs clang, or CC_DOOM=<compiler>)");
+        names.retain(|n| n != "doom");
+    }
     if names.is_empty() {
         return vec![];
     }
@@ -62,7 +72,7 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     }
     c.env("RUSTFLAGS", flags);
     run_cmd(&mut c);
-    let out = r.join("target").join(target).join(profile(release));
+    let out = target_dir().join(target).join(profile(release));
     names.into_iter().map(|n| (n.clone(), out.join(&n))).collect()
 }
 
@@ -84,17 +94,24 @@ fn add_tree(tar: &mut Tar, src: &Path, prefix: &str) {
     }
 }
 
-/// Strip debug info from an app (they are ~10x smaller without it). Uses
-/// rust-objcopy/llvm-objcopy if available; returns None otherwise.
+/// The toolchain's llvm-objcopy (rustup component `llvm-tools`, pinned in
+/// rust-toolchain.toml), found through `rustc --print sysroot`.
+fn llvm_objcopy() -> Option<PathBuf> {
+    let out = Command::new("rustc").args(["--print", "sysroot"]).current_dir(root()).output().ok()?;
+    let sysroot = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    let exe = if cfg!(windows) { "llvm-objcopy.exe" } else { "llvm-objcopy" };
+    fs::read_dir(sysroot.join("lib/rustlib")).ok()?.flatten().map(|e| e.path().join("bin").join(exe)).find(|p| p.is_file())
+}
+
+/// Strip debug info from an app (they are ~10x smaller without it); None if
+/// no objcopy works.
 fn strip(path: &Path) -> Option<Vec<u8>> {
     let out = path.with_extension("stripped");
-    for tool in ["rust-objcopy", "llvm-objcopy", "objcopy"] {
-        let ok = Command::new(tool).arg("--strip-debug").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-        if ok {
-            return fs::read(&out).ok();
-        }
-    }
-    None
+    let tools: Vec<PathBuf> = llvm_objcopy().into_iter().chain(["llvm-objcopy", "objcopy"].map(PathBuf::from)).collect();
+    tools.iter().find_map(|tool| {
+        let ok = Command::new(tool).arg("--strip-debug").arg(path).arg(&out).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        if ok { fs::read(&out).ok() } else { None }
+    })
 }
 
 pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
@@ -164,24 +181,25 @@ interface_branding_colour: 3
 /// Menu entries of [`LIMINE_CONF`] by name, in order (Limine numbers them from 1).
 const BOOT_ENTRIES: [&str; 4] = ["normal", "verbose", "safe", "recovery"];
 
-/// The Limine configuration for the boot image. `OCHRE_BOOT_ENTRY=<name>`
-/// (one of [`BOOT_ENTRIES`]) makes that entry the default, e.g. to test the
-/// recovery boot headlessly.
-fn limine_conf() -> String {
+/// The default boot entry asked for with `OCHRE_BOOT_ENTRY=<name>` (one of
+/// [`BOOT_ENTRIES`]), e.g. to test the recovery boot headlessly.
+pub fn boot_entry_from_env() -> Option<String> {
+    std::env::var("OCHRE_BOOT_ENTRY").ok().filter(|e| !e.is_empty())
+}
+
+/// The Limine configuration for the boot image, with `entry` (one of
+/// [`BOOT_ENTRIES`]) as the default entry.
+fn limine_conf(entry: Option<&str>) -> String {
     let mut conf = String::from(LIMINE_CONF);
-    if let Ok(want) = std::env::var("OCHRE_BOOT_ENTRY") {
-        if want.is_empty() || want == "normal" {
-            return conf;
+    let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
+    match BOOT_ENTRIES.iter().position(|e| *e == want) {
+        Some(i) => {
+            conf.insert_str(0, &format!("default_entry: {}\n", i + 1));
+            println!("boot entry: {want} (default_entry {})", i + 1);
         }
-        match BOOT_ENTRIES.iter().position(|e| *e == want) {
-            Some(i) => {
-                conf.insert_str(0, &format!("default_entry: {}\n", i + 1));
-                println!("boot entry: {} (default_entry {})", want, i + 1);
-            }
-            None => {
-                eprintln!("OCHRE_BOOT_ENTRY={} is not one of {}", want, BOOT_ENTRIES.join(", "));
-                std::process::exit(2);
-            }
+        None => {
+            eprintln!("boot entry '{want}' is not one of {}", BOOT_ENTRIES.join(", "));
+            std::process::exit(2);
         }
     }
     conf
@@ -191,15 +209,21 @@ fn limine_dir() -> PathBuf {
     root().join("third_party/limine")
 }
 
-fn limine_tool() -> PathBuf {
+/// Limine's host utility (`bios-install`), compiled once with the host's C
+/// compiler (in WSL on Windows, like the other image tools). Returns the
+/// path as the host tools see it.
+fn limine_tool() -> String {
     let out = build_dir().join("limine-tool");
     if !out.exists() {
-        run_cmd(Command::new("cc").args(["-O2", "-std=c99", "-o"]).arg(&out).arg(limine_dir().join("limine.c")).current_dir(limine_dir()));
+        let mut c = hostcmd::command("cc");
+        c.args(["-O2", "-std=c99", "-o"]).arg(hostcmd::path(&out)).arg(hostcmd::path(&limine_dir().join("limine.c")));
+        run_cmd(&mut c);
     }
-    out
+    hostcmd::path(&out)
 }
 
-pub fn make_boot_image(arch: Arch) -> PathBuf {
+pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
+    let entry = entry.as_deref();
     let b = build_dir();
     let kernel = b.join(format!("kernel-{}", arch.name()));
     let initrd = b.join(format!("initrd-{}.tar", arch.name()));
@@ -211,7 +235,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
-            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf()).unwrap();
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry)).unwrap();
             fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
@@ -219,16 +243,16 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             fs::copy(limine_dir().join("BOOTX64.EFI"), iso_root.join("EFI/BOOT/BOOTX64.EFI")).unwrap();
             let iso = b.join("ochre-x86_64.iso");
             run_cmd(
-                Command::new("xorriso")
+                hostcmd::command("xorriso")
                     .args(["-as", "mkisofs", "-quiet", "-R", "-r", "-J", "-b", "boot/limine/limine-bios-cd.bin"])
                     .args(["-no-emul-boot", "-boot-load-size", "4", "-boot-info-table", "-hfsplus"])
                     .args(["-apm-block-size", "2048", "--efi-boot", "boot/limine/limine-uefi-cd.bin"])
                     .args(["-efi-boot-part", "--efi-boot-image", "--protective-msdos-label"])
-                    .arg(&iso_root)
+                    .arg(hostcmd::path(&iso_root))
                     .arg("-o")
-                    .arg(&iso),
+                    .arg(hostcmd::path(&iso)),
             );
-            run_cmd(Command::new(limine_tool()).arg("bios-install").arg(&iso).stdout(std::process::Stdio::null()));
+            run_cmd(hostcmd::command(&limine_tool()).arg("bios-install").arg(hostcmd::path(&iso)).stdout(std::process::Stdio::null()));
             iso
         }
         Arch::Aarch64 => {
@@ -236,9 +260,9 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             let size_mb = 64 + (fs::metadata(&initrd).map(|m| m.len()).unwrap_or(0) / (1 << 20)) * 2;
             let size = size_mb << 20;
             gpt_image(&img, size, true);
-            let part = "@@1048576";
-            let spec = format!("{}{}", img.display(), part);
-            let sectors = (size - (1 << 20) - 34 * 512) / 512;
+            let spec = format!("{}@@{BOOT_PART_OFFSET}", hostcmd::path(&img));
+            // The partition ends before the backup GPT (33 sectors) and its header.
+            let sectors = (size - BOOT_PART_OFFSET - 34 * 512) / 512;
             mtools("mformat", &["-i", &spec, "-F", "-v", "OCHRE BOOT", "-T", &sectors.to_string(), "-h", "64", "-s", "32", "::"]);
             for d in ["::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine"] {
                 mtools("mmd", &["-i", &spec, d]);
@@ -247,7 +271,7 @@ pub fn make_boot_image(arch: Arch) -> PathBuf {
             mcopy(&spec, &kernel, "::/boot/kernel");
             mcopy(&spec, &initrd, "::/boot/initrd.tar");
             let conf = b.join("limine.conf");
-            fs::write(&conf, limine_conf()).unwrap();
+            fs::write(&conf, limine_conf(entry)).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
             mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
@@ -353,8 +377,8 @@ pub fn make_rpi4_image(o: &Opts) -> PathBuf {
     let size = size_mb << 20;
     let _ = fs::remove_file(&img);
     mbr_image(&img, size, 0x0c);
-    let spec = format!("{}@@1048576", img.display());
-    let sectors = (size - (1 << 20)) / 512;
+    let spec = format!("{}@@{BOOT_PART_OFFSET}", hostcmd::path(&img));
+    let sectors = (size - BOOT_PART_OFFSET) / 512;
     mtools("mformat", &["-i", &spec, "-F", "-v", "OCHRE RPI4", "-T", &sectors.to_string(), "-h", "64", "-s", "32", "-H", "2048", "::"]);
     mcopy_tree(&spec, &sd, "::");
     println!("built {} ({} MiB, FAT32) and {}/", img.display(), size_mb, sd.display());
@@ -396,12 +420,18 @@ fn mcopy_tree(spec: &str, src: &Path, dst: &str) {
     }
 }
 
+/// Byte offset of the FAT partition on the boot images (1 MiB).
+const BOOT_PART_OFFSET: u64 = 1 << 20;
+
 fn mtools(tool: &str, args: &[&str]) {
-    run_cmd(Command::new(tool).args(args).env("MTOOLS_SKIP_CHECK", "1"));
+    let mut c = hostcmd::command(tool);
+    c.args(args);
+    hostcmd::env(&mut c, "MTOOLS_SKIP_CHECK", "1");
+    run_cmd(&mut c);
 }
 
 fn mcopy(spec: &str, src: &Path, dst: &str) {
-    run_cmd(Command::new("mcopy").arg("-o").arg("-i").arg(spec).arg(src).arg(dst).env("MTOOLS_SKIP_CHECK", "1"));
+    mtools("mcopy", &["-o", "-i", spec, &hostcmd::path(src), dst]);
 }
 
 pub fn build_all(arch: Arch, o: &Opts) {
@@ -410,7 +440,7 @@ pub fn build_all(arch: Arch, o: &Opts) {
     let b = build_dir();
     fs::copy(&k, b.join(format!("kernel-{}", arch.name()))).unwrap();
     build_initrd(arch, &apps);
-    let img = make_boot_image(arch);
+    let img = make_boot_image(arch, boot_entry_from_env());
     println!("built {} ({} apps)", img.display(), apps.len());
 }
 
@@ -539,9 +569,24 @@ fn data_disk_is_ext4(p: &Path) -> bool {
 }
 
 /// The data disk's /home partition as e2fsprogs tools (debugfs, e2fsck)
-/// take it: `image?offset=1048576`.
+/// take it: `image?offset=1048576` (a WSL path on Windows).
 pub fn ext4_spec(p: &Path) -> String {
-    format!("{}?offset={}", p.display(), DATA_PART_OFFSET)
+    format!("{}?offset={}", hostcmd::path(p), DATA_PART_OFFSET)
+}
+
+/// Run one debugfs request (`-R`) on the data disk `disk`; `write` opens it
+/// read-write.
+fn debugfs(disk: &Path, write: bool, request: &str) -> Option<std::process::Output> {
+    let mut c = hostcmd::command("debugfs");
+    if write {
+        c.arg("-w");
+    }
+    c.arg("-R").arg(request).arg(ext4_spec(disk)).output().ok()
+}
+
+/// Whether `path` exists in the ext4 file system of `disk`.
+fn ext4_exists(disk: &Path, path: &str) -> bool {
+    debugfs(disk, false, &format!("stat \"{path}\"")).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:"))
 }
 
 /// Create the /home data disk: an MBR with one Linux partition at 1 MiB
@@ -583,10 +628,10 @@ pub fn make_data_disk(arch: Arch, force: bool) {
     }
     let kib = (size - DATA_PART_OFFSET) / 1024;
     run_cmd(
-        Command::new("mkfs.ext4")
+        hostcmd::command("mkfs.ext4")
             .args(["-q", "-F", "-L", "OCHRE HOME", "-E", &format!("offset={DATA_PART_OFFSET}"), "-d"])
-            .arg(&stage)
-            .arg(&p)
+            .arg(hostcmd::path(&stage))
+            .arg(hostcmd::path(&p))
             .arg(format!("{kib}k")),
     );
     let _ = fs::remove_dir_all(&stage);
@@ -626,15 +671,14 @@ fn doom_wad() -> Option<PathBuf> {
 fn install_doom_wad(disk: &Path) {
     let Some(wad) = doom_wad() else { return };
     let name = wad.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
-    let spec = ext4_spec(disk);
     let dst = format!("/Games/{name}");
-    let debugfs =
-        |args: &[&str]| Command::new("debugfs").args(args).arg(&spec).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).output().ok();
-    if debugfs(&["-R", &format!("stat {dst}")]).is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:")) {
+    if ext4_exists(disk, &dst) {
         return;
     }
-    debugfs(&["-w", "-R", "mkdir /Games"]);
-    debugfs(&["-w", "-R", &format!("write {} {dst}", wad.display())]);
+    if !ext4_exists(disk, "/Games") {
+        debugfs(disk, true, "mkdir /Games");
+    }
+    debugfs(disk, true, &format!("write \"{}\" \"{dst}\"", hostcmd::path(&wad)));
     println!("copied {} to /home/Games on {}", wad.display(), disk.display());
 }
 
@@ -646,15 +690,7 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
     let disk = data_disk_path(arch);
     let as_dir = srcs.len() > 1 || dst.ends_with('/');
     let mut cmds = String::new();
-    let spec = ext4_spec(&disk);
-    let exists = |path: &str| {
-        Command::new("debugfs")
-            .arg("-R")
-            .arg(format!("stat \"{path}\""))
-            .arg(&spec)
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Inode:"))
-    };
+    let exists = |path: &str| ext4_exists(&disk, path);
     // debugfs's mkdir of an existing name leaks an inode: only create
     // directories that are missing.
     let mut made: Vec<String> = Vec::new();
@@ -681,11 +717,12 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
         if exists(&target) {
             cmds.push_str(&format!("rm \"{target}\"\n"));
         }
-        cmds.push_str(&format!("write \"{}\" \"{target}\"\n", src.display()));
+        cmds.push_str(&format!("write \"{}\" \"{target}\"\n", hostcmd::path(src)));
     }
     let script = build_dir().join(format!("put-{}.debugfs", arch.name()));
     fs::write(&script, cmds).unwrap();
-    let out = Command::new("debugfs").arg("-w").arg("-f").arg(&script).arg(&spec).output().expect("debugfs (e2fsprogs) is required");
+    let out =
+        hostcmd::command("debugfs").arg("-w").arg("-f").arg(hostcmd::path(&script)).arg(ext4_spec(&disk)).output().expect("debugfs (e2fsprogs) is required");
     let _ = fs::remove_file(&script);
     if !out.status.success() {
         eprintln!("debugfs failed: {}", String::from_utf8_lossy(&out.stderr));
@@ -705,7 +742,7 @@ pub fn put_files(arch: Arch, srcs: &[PathBuf], dst: &str) {
 pub fn cat_file(arch: Arch, path: &str) -> bool {
     let disk = data_disk_path(arch);
     let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
-    let out = Command::new("debugfs").arg("-R").arg(format!("cat \"{path}\"")).arg(ext4_spec(&disk)).output().expect("debugfs (e2fsprogs) is required");
+    let out = debugfs(&disk, false, &format!("cat \"{path}\"")).expect("debugfs (e2fsprogs) is required");
     use std::io::Write;
     let _ = std::io::stdout().write_all(&out.stdout);
     out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("not found")

@@ -69,6 +69,10 @@ const MAX_EXT_DEPTH: u16 = 5;
 const LINK_MAX: u32 = 65000;
 /// Extended attribute block magic.
 const XATTR_MAGIC: u32 = 0xEA02_0000;
+/// Magic at the end of every orphan file block.
+const ORPHAN_BLOCK_MAGIC: u32 = 0x0B10_CA04;
+/// Size of an orphan file block's tail (magic + checksum).
+const ORPHAN_TAIL: usize = 8;
 /// Cache size of the checker's private file system instance.
 const CHECK_CACHE_BLOCKS: usize = 1024;
 
@@ -1237,6 +1241,12 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
         if dups > 0 {
             ck.interesting.insert(ino);
         }
+        if self.sb.has_compat(COMPAT_ORPHAN_FILE) && ino == self.sb.orphan_file_inum() {
+            let n = self.ck_orphan_file(&ind, &w.leaves)?;
+            if n > 0 {
+                ck.fix(IssueKind::Orphans, ino, format!("{} blocks of the orphan file were damaged; cleared", n));
+            }
+        }
         if special {
             return Ok(());
         }
@@ -1299,6 +1309,36 @@ impl<D: BlockDev> Ext4Fs<Overlay<D>> {
             changed = true;
         }
         Ok(changed)
+    }
+
+    /// Blocks of the orphan file (`orphan_file` feature). On a volume that is
+    /// not mounted every entry is zero and each block ends with the magic and,
+    /// with metadata_csum, a checksum over the inode number, its generation,
+    /// the block's physical number and the entries. Blocks that differ are
+    /// rewritten clean; returns how many.
+    fn ck_orphan_file(&mut self, ind: &Inode, leaves: &[Leaf]) -> Result<u64, Error> {
+        let bs = self.bs;
+        let tail = bs - ORPHAN_TAIL;
+        let csum = self.sb.metadata_csum();
+        let mut seed = crc32c_le(self.csum_seed, &ind.ino.to_le_bytes());
+        seed = crc32c_le(seed, &ind.generation().to_le_bytes());
+        let entries = vec![0u8; tail];
+        let mut damaged = 0;
+        for l in leaves.iter().filter(|l| !l.uninit) {
+            for pblk in l.pblk..l.pblk + l.len {
+                let sum = if csum { crc32c_le(crc32c_le(seed, &pblk.to_le_bytes()), &entries) } else { 0 };
+                let b = self.cache.get(&self.dev, pblk)?;
+                let clean = b[..tail].iter().all(|&x| x == 0) && le32(b, tail) == ORPHAN_BLOCK_MAGIC && (!csum || le32(b, tail + 4) == sum);
+                if !clean {
+                    let b = self.cache.get_new(&self.dev, pblk, Kind::Meta)?;
+                    b.fill(0);
+                    set_le32(b, tail, ORPHAN_BLOCK_MAGIC);
+                    set_le32(b, tail + 4, sum);
+                    damaged += 1;
+                }
+            }
+        }
+        Ok(damaged)
     }
 
     /// e2fsck's rule: deletion times below the inode count are orphan list

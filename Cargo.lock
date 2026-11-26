@@ -49,9 +49,9 @@ dependencies = [
 
 [[package]]
 name = "allocator-api2"
-version = "0.2.21"
+version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "autocfg"
@@ -93,7 +93,6 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
- "image",
  "rt",
  "text",
  "ui",
@@ -110,7 +109,6 @@ name = "calc"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "rt",
  "ui",
 ]
@@ -421,10 +419,16 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 [[package]]
 name = "ext4"
 version = "0.1.0"
+dependencies = [
+ "hostcmd",
+]
 
 [[package]]
 name = "fat"
 version = "0.1.0"
+dependencies = [
+ "hostcmd",
+]
 
 [[package]]
 name = "ff"
@@ -447,8 +451,6 @@ name = "files"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
- "image",
  "rt",
  "text",
  "ui",
@@ -508,6 +510,7 @@ dependencies = [
 name = "gom"
 version = "0.1.0"
 dependencies = [
+ "hostcmd",
  "sha256",
 ]
 
@@ -571,6 +574,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hostcmd"
+version = "0.1.0"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -593,7 +600,6 @@ name = "imageview"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "image",
  "rt",
  "text",
@@ -652,7 +658,6 @@ name = "mines"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "rt",
  "ui",
 ]
@@ -671,8 +676,6 @@ name = "notepad"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
- "image",
  "rt",
  "text",
  "ui",
@@ -1042,7 +1045,6 @@ name = "shot"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "image",
  "rt",
  "text",
@@ -1078,7 +1080,6 @@ name = "snake"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "rt",
  "ui",
 ]
@@ -1105,7 +1106,6 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
- "image",
  "rt",
  "text",
  "ui",
@@ -1145,7 +1145,6 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
- "image",
  "rt",
  "text",
  "ui",
@@ -1156,7 +1155,6 @@ name = "terminal"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
  "rt",
  "ui",
 ]
@@ -1272,8 +1270,6 @@ name = "wavplay"
 version = "0.1.0"
 dependencies = [
  "abi",
- "gfx",
- "image",
  "rt",
  "text",
  "ui",

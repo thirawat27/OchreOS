@@ -1,0 +1,4 @@
+about: AArch64 like a Raspberry Pi 4: GICv2 and a device tree instead of ACPI
+arch: aarch64
+machine: gic2, acpi-off
+markers: gic: v2 | selftest: PASS

@@ -1,0 +1,3 @@
+about: /home on an NVMe disk, virtio network card
+machine: disk=nvme, net=virtio
+markers: selftest: PASS | on /home | nvme

@@ -8,7 +8,6 @@ pub mod fat;
 pub mod initrd;
 pub mod ramfs;
 
-use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -283,7 +282,6 @@ fn mount_of(path: &str) -> String {
 
 pub struct OpenFile {
     pub inode: Arc<dyn Inode>,
-    pub path: String,
     pub flags: usize,
     pub offset: SpinLock<u64>,
     /// Directory listing snapshot for readdir.
@@ -371,17 +369,9 @@ pub fn open(path: &str, flags: usize) -> FsResult<Arc<OpenFile>> {
     if fl & (READ | WRITE) == 0 {
         fl |= READ;
     }
-    Ok(Arc::new(OpenFile { inode: ino, path: String::from(path), flags: fl, offset: SpinLock::new(0), dir: SpinLock::new(None) }))
+    Ok(Arc::new(OpenFile { inode: ino, flags: fl, offset: SpinLock::new(0), dir: SpinLock::new(None) }))
 }
 
 pub fn stat(path: &str) -> FsResult<Stat> {
     Ok(lookup(path)?.stat())
 }
-
-/// Boxed helper used by filesystems for `as_any`.
-pub fn boxed<T: FileSystem + 'static>(fs: T) -> Arc<dyn FileSystem> {
-    Arc::new(fs) as Arc<dyn FileSystem>
-}
-
-#[allow(dead_code)]
-fn _assert_obj_safe(_: Box<dyn Inode>) {}

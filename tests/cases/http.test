@@ -1,0 +1,25 @@
+about: HTTP from the Terminal against a host server: plain, chunked, gzip and a redirect; IPv6 SLAAC from QEMU's router
+fixture: http
+markers: selftest: PASS | net: IPv6 SLAAC address
+after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | /chunked -> 200 | /gzip -> 200 | /next.html -> 200
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/gzip
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/redirect
+key ret
+sleep 4000

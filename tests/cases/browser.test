@@ -1,0 +1,18 @@
+about: The Browser loads a page from a host server (address bar by keyboard)
+fixture: http
+markers: selftest: PASS
+after: browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 5000
+shot browser

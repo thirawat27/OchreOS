@@ -68,10 +68,6 @@ pub fn unregister(name: &str) {
     DISKS.lock().retain(|d| d.name() != name);
 }
 
-pub fn disks() -> Vec<Arc<dyn BlockDevice>> {
-    DISKS.lock().clone()
-}
-
 /// Split a disk into partitions (MBR or GPT). Returns the disk itself if it
 /// has no partition table.
 pub fn partitions(d: &Arc<dyn BlockDevice>) -> Vec<Arc<dyn BlockDevice>> {

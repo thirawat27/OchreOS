@@ -3,49 +3,13 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-use common::{MB, MemDev, Rng};
+use common::{MB, MemDev, Rng, TempDir, fsck, have_mtools, mget, mput, mt};
 use fat::{FatFs, FatType, Node, format};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok()
-}
-
 fn mtools_available() -> bool {
-    let ok = ["mformat", "mcopy", "mmd", "mdir", "mtype"].iter().all(|t| have(t));
-    if !ok {
-        eprintln!("mtools not installed; skipping");
-    }
-    ok
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("fat-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        TempDir(p)
-    }
-    fn path(&self, f: &str) -> PathBuf {
-        self.0.join(f)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn mt(tool: &str, img: &Path, args: &[&str]) -> std::process::Output {
-    let out =
-        Command::new(tool).env("MTOOLS_SKIP_CHECK", "1").env("LC_ALL", "C.UTF-8").env("MTOOLSRC", "/dev/null").arg("-i").arg(img).args(args).output().unwrap();
-    assert!(out.status.success(), "{tool} {args:?} failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    out
+    have_mtools(&["mformat", "mcopy", "mmd", "mdir", "mtype"])
 }
 
 /// Recursive bare listing via `mdir -b`, as sorted paths (dirs end in '/').
@@ -56,30 +20,14 @@ fn mdir_list(img: &Path, dir: &str) -> Vec<String> {
     v
 }
 
-/// Copy a file out of the image with mcopy and return its contents.
-fn mget(img: &Path, tmp: &TempDir, path: &str) -> Vec<u8> {
-    let dst = tmp.path("mget.out");
-    let _ = std::fs::remove_file(&dst);
-    mt("mcopy", img, &["-n", "-o", path, dst.to_str().unwrap()]);
-    std::fs::read(&dst).unwrap()
-}
-
-fn mput(img: &Path, tmp: &TempDir, path: &str, data: &[u8]) {
-    let src = tmp.path("mput.in");
-    std::fs::write(&src, data).unwrap();
-    mt("mcopy", img, &["-o", src.to_str().unwrap(), path]);
-}
-
 /// Run `fsck.fat -n` if available and assert it reports no problems.
 fn fsck_clean(img: &Path) {
-    if !have("fsck.fat") && Command::new("fsck.fat").arg("-V").output().is_err() {
+    let Some((ok, text)) = fsck(img) else {
         eprintln!("fsck.fat not installed; skipping fsck check");
         return;
-    }
-    let out = Command::new("fsck.fat").arg("-n").arg("-V").arg(img).output().unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    };
     eprintln!("fsck.fat output:\n{text}");
-    assert!(out.status.success(), "fsck.fat reported errors:\n{text}");
+    assert!(ok, "fsck.fat reported problems:\n{text}");
     // fsck.fat -n exits 0 even for some warnings; reject anything that
     // looks like a repair suggestion.
     for bad in ["differ", "Free cluster summary wrong", "Dirty bit", "Orphan", "invalid", "Bad", "lost"] {
@@ -239,7 +187,9 @@ fn mformat_fat32_big_clusters_roundtrip() {
     }
     let tmp = TempDir::new("fat32c");
     let img = tmp.path("fat32c.img");
-    std::fs::write(&img, vec![0u8; 64 * MB]).unwrap();
+    // 4 KiB clusters need at least 65525 of them (about 256 MiB) to be a valid
+    // FAT32; smaller volumes make fsck.fat warn and fail.
+    std::fs::write(&img, vec![0u8; 288 * MB]).unwrap();
     mt("mformat", &img, &["-F", "-c", "8", "-v", "INTEROP", "::"]);
     roundtrip(&img, &tmp, FatType::Fat32);
 }

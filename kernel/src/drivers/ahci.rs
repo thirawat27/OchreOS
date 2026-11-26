@@ -92,7 +92,6 @@ const ATA_FLUSH_EXT: u8 = 0xea;
 const MAX_XFER: usize = 128 * 1024;
 /// Bytes covered by one PRDT entry (the hardware limit is 4 MiB).
 const PRD_CHUNK: usize = 64 * 1024;
-const PRDT_ENTRIES: usize = MAX_XFER / PRD_CHUNK;
 
 /// Layout of the per-port DMA page: command list (32 headers, 1 KiB aligned),
 /// received-FIS area (256 B aligned) and the command table for slot 0

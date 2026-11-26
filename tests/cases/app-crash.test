@@ -1,0 +1,22 @@
+about: Incident: an app crashes (null write); it is stopped with a crash report and the rest of the system keeps working
+markers: selftest: PASS
+after: recovery: crashing on purpose | (recovery) killed: page fault | recovery: crash report | edge: PASS
+forbidden: KERNEL PANIC
+script:
+# Open the Terminal from the Start menu.
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run recovery --crash-test
+key ret
+sleep 4000
+
+key esc
+sleep 1000
+type run selftest edge
+key ret
+sleep 1500

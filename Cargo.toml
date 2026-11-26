@@ -5,9 +5,10 @@ members = [
     "kernel",
     "libs/*",
     "apps/*",
+    "tools/hostcmd",
 ]
 # Members that build and test on the host (the rest are cross-compiled by gom).
-default-members = ["gom", "libs/abi"]
+default-members = ["gom", "libs/abi", "tools/hostcmd"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +17,7 @@ license = "MIT"
 
 [workspace.dependencies]
 abi = { path = "libs/abi" }
+hostcmd = { path = "tools/hostcmd" }
 
 [profile.dev]
 panic = "abort"

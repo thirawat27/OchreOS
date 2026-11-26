@@ -35,18 +35,6 @@ pub fn p2v(pa: usize) -> usize {
     pa + hhdm()
 }
 
-/// Kernel virtual -> physical, for HHDM and kernel image addresses.
-pub fn v2p(va: usize) -> usize {
-    let kv = KERNEL_VIRT.load(Ordering::Relaxed);
-    if va >= kv {
-        va - kv + KERNEL_PHYS.load(Ordering::Relaxed)
-    } else if va >= hhdm() && va < kvm::KVM_BASE {
-        va - hhdm()
-    } else {
-        kvm::translate(va).expect("v2p: unmapped kernel address")
-    }
-}
-
 pub const fn align_up(x: usize, a: usize) -> usize {
     (x + a - 1) & !(a - 1)
 }
@@ -63,7 +51,6 @@ unsafe extern "C" {
     static __rodata_end: u8;
     static __data_start: u8;
     static __data_end: u8;
-    static __kernel_end: u8;
 }
 
 pub struct KernelSections {
@@ -71,7 +58,6 @@ pub struct KernelSections {
     pub rodata: (usize, usize),
     pub data: (usize, usize),
     pub start: usize,
-    pub end: usize,
 }
 
 pub fn kernel_sections() -> KernelSections {
@@ -81,7 +67,6 @@ pub fn kernel_sections() -> KernelSections {
             text: (&__text_start as *const u8 as usize, &__text_end as *const u8 as usize),
             rodata: (&__rodata_start as *const u8 as usize, &__rodata_end as *const u8 as usize),
             data: (&__data_start as *const u8 as usize, &__data_end as *const u8 as usize),
-            end: &__kernel_end as *const u8 as usize,
         }
     }
 }

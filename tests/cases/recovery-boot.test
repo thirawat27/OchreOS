@@ -1,0 +1,3 @@
+about: The recovery boot entry starts Repair & Recovery instead of the desktop
+machine: boot=recovery
+markers: init: recovery mode

@@ -6,8 +6,13 @@ use crate::percpu;
 
 static STARTED: AtomicUsize = AtomicUsize::new(1);
 
-/// Start all application processors and wait for them to come online.
-pub fn start() {
+/// Start all application processors and wait for them to come online, unless
+/// the command line asks for a single CPU (`nosmp`, the safe-mode boot entry).
+pub fn start(cmdline: &str) {
+    if cmdline.split_whitespace().any(|w| w == "nosmp") {
+        klog!("smp: disabled by 'nosmp', using 1 CPU");
+        return;
+    }
     crate::arch::start_aps();
     let n = percpu::count();
     let deadline = crate::hal::now_ns() + 2_000_000_000;

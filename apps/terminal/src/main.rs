@@ -375,10 +375,6 @@ fn complete(t: &mut Term) {
     }
 }
 
-fn fmt_size(s: u64) -> String {
-    ui::dialog::human_size(s)
-}
-
 fn run(win: &mut Window, t: &mut Term, line: &str) {
     let args: Vec<&str> = line.split_whitespace().collect();
     let cmd = args[0];
@@ -441,7 +437,7 @@ fn run(win: &mut Window, t: &mut Term, line: &str) {
                         if d.is_dir != 0 {
                             t.print(&alloc::format!("  {:<36} <dir>", alloc::format!("{}/", d.name())), 4);
                         } else {
-                            t.out(&alloc::format!("  {:<36} {:>10}", d.name(), fmt_size(d.size)));
+                            t.out(&alloc::format!("  {:<36} {:>10}", d.name(), ui::dialog::human_size(d.size)));
                         }
                     }
                 }

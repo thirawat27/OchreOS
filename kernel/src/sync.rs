@@ -34,9 +34,6 @@ impl<T> SpinLock<T> {
     pub const fn named(name: &'static str, data: T) -> Self {
         SpinLock { locked: AtomicBool::new(false), owner: AtomicU32::new(0), name, data: UnsafeCell::new(data) }
     }
-    pub fn into_inner(self) -> T {
-        self.data.into_inner()
-    }
 }
 
 impl<T: ?Sized> SpinLock<T> {
@@ -76,18 +73,10 @@ impl<T: ?Sized> SpinLock<T> {
         }
     }
 
-    pub fn is_locked(&self) -> bool {
-        self.locked.load(Ordering::Relaxed)
-    }
-
     /// Force unlock (used by the panic handler for the log lock only).
     pub unsafe fn force_unlock(&self) {
         self.owner.store(0, Ordering::Relaxed);
         self.locked.store(false, Ordering::Release);
-    }
-
-    pub fn get_mut(&mut self) -> &mut T {
-        self.data.get_mut()
     }
 
     /// Access without locking. Caller must guarantee exclusivity.
@@ -158,43 +147,5 @@ impl<T> Once<T> {
 impl<T> Default for Once<T> {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// Lazily initialised static.
-pub struct Lazy<T, F = fn() -> T> {
-    once: Once<T>,
-    init: F,
-}
-
-unsafe impl<T: Send + Sync, F: Send> Sync for Lazy<T, F> {}
-
-impl<T, F: Fn() -> T> Lazy<T, F> {
-    pub const fn new(f: F) -> Self {
-        Lazy { once: Once::new(), init: f }
-    }
-}
-
-impl<T, F: Fn() -> T> Deref for Lazy<T, F> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        self.once.call_once(|| (self.init)())
-    }
-}
-
-/// Reader-writer spin lock (writers preferred). Interrupts disabled while held.
-pub struct RwSpin<T> {
-    inner: SpinLock<T>,
-}
-
-impl<T> RwSpin<T> {
-    pub const fn new(v: T) -> Self {
-        RwSpin { inner: SpinLock::new(v) }
-    }
-    pub fn read(&self) -> SpinGuard<'_, T> {
-        self.inner.lock()
-    }
-    pub fn write(&self) -> SpinGuard<'_, T> {
-        self.inner.lock()
     }
 }

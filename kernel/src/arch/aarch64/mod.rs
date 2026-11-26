@@ -35,14 +35,12 @@ pub struct TrapFrame {
 }
 
 impl TrapFrame {
-    pub fn from_user(&self) -> bool {
+    /// Whether the trap was taken from user mode.
+    pub fn is_user(&self) -> bool {
         self.spsr & 0xf == 0
     }
     pub fn pc(&self) -> usize {
         self.elr as usize
-    }
-    pub fn sp(&self) -> usize {
-        self.sp_el0 as usize
     }
     pub fn set_return(&mut self, v: usize) {
         self.x[0] = v as u64;
@@ -307,11 +305,13 @@ impl Cpu for Arch {
     fn wait_for_interrupt() {
         unsafe { asm!("msr daifclr, #2", "wfi", options(nomem, nostack)) };
     }
-    fn timestamp() -> u64 {
-        let v: u64;
-        unsafe { asm!("mrs {}, cntvct_el0", out(reg) v) };
-        v
-    }
+}
+
+/// The virtual counter (CNTVCT_EL0), the time base of the generic timer.
+fn counter() -> u64 {
+    let v: u64;
+    unsafe { asm!("mrs {}, cntvct_el0", out(reg) v) };
+    v
 }
 
 impl Mmu for Arch {
@@ -346,9 +346,6 @@ impl Mmu for Arch {
     fn flush_user_asid(asid: u16) {
         paging::flush_asid(asid)
     }
-    fn flush_all() {
-        paging::flush_all()
-    }
 }
 
 impl Timer for Arch {
@@ -357,7 +354,7 @@ impl Timer for Arch {
         if f == 0 {
             return 0;
         }
-        let t = Arch::timestamp().wrapping_sub(TIMER_BASE.load(Ordering::Relaxed));
+        let t = counter().wrapping_sub(TIMER_BASE.load(Ordering::Relaxed));
         ((t as u128 * 1_000_000_000) / f as u128) as u64
     }
     fn start_tick(hz: u32) {
@@ -372,9 +369,6 @@ impl Timer for Arch {
 }
 
 impl IrqController for Arch {
-    fn enable_irq(irq: u32, level: bool) {
-        gic::enable_spi(irq, level)
-    }
     fn send_ipi(cpu: usize, kind: Ipi) {
         let m = percpu::get(cpu).hw_id.load(Ordering::Relaxed);
         gic::send_sgi(sgi(kind), Some(m));
@@ -387,7 +381,6 @@ impl IrqController for Arch {
 fn sgi(k: Ipi) -> u32 {
     match k {
         Ipi::Reschedule => gic::SGI_RESCHED,
-        Ipi::TlbShootdown => gic::SGI_TLB,
         Ipi::Halt => gic::SGI_HALT,
     }
 }
@@ -430,9 +423,6 @@ impl Platform for Arch {
     fn serial_write(b: &[u8]) {
         uart::write(b)
     }
-    fn serial_read() -> Option<u8> {
-        uart::read()
-    }
     fn shutdown() -> ! {
         psci(0x8400_0008);
         hal::halt_forever()
@@ -440,9 +430,6 @@ impl Platform for Arch {
     fn reboot() -> ! {
         psci(0x8400_0009);
         hal::halt_forever()
-    }
-    fn name() -> &'static str {
-        platform::get().map(|p| p.name).unwrap_or("ARM64")
     }
 }
 
@@ -570,7 +557,7 @@ pub fn init_bsp() {
         };
         klog!("timer: CNTFRQ_EL0 is 0, assuming {} Hz", f);
     }
-    TIMER_BASE.store(Arch::timestamp(), Ordering::Relaxed);
+    TIMER_BASE.store(counter(), Ordering::Relaxed);
     TIMER_FREQ.store(f, Ordering::Relaxed);
     crate::time::set_ready();
     if g.version >= 3 {
@@ -579,8 +566,6 @@ pub fn init_bsp() {
         klog!("gic: v{} dist {:#x} cpu {:#x}, timer {} MHz", g.version, g.dist, g.cpu, f / 1_000_000);
     }
 }
-
-pub fn route_isa_irq(_irq: u8, _vector: u8) {}
 
 pub fn start_aps() {
     let Some(mp) = crate::boot::limine::MP.response() else {
@@ -671,7 +656,7 @@ extern "C" fn aarch64_trap(f: &mut TrapFrame, kind: u64) {
             crate::panic::kernel_fault("unexpected exception (FIQ/SError)", kind as usize, f);
         }
     }
-    if f.from_user() {
+    if f.is_user() {
         crate::proc::on_return_to_user();
     }
 }
@@ -711,7 +696,7 @@ fn irq(f: &mut TrapFrame) {
     }
     cpu.irq_depth.fetch_sub(1, Ordering::Relaxed);
     if f.spsr & (1 << 7) == 0 {
-        crate::sched::preempt_point(f.from_user());
+        crate::sched::preempt_point(f.is_user());
     }
 }
 
@@ -773,8 +758,8 @@ pub fn dump_frame(f: &TrapFrame) {
     kprintln!("  ELR {:#018x}  SPSR {:#x}  ESR {:#x} (EC {:#x})  FAR {:#018x}", f.elr, f.spsr, f.esr, f.esr >> 26, f.far);
     for i in (0..31).step_by(4) {
         let mut s = alloc::string::String::new();
-        for j in i..(i + 4).min(31) {
-            s.push_str(&alloc::format!("x{:<2} {:#018x}  ", j, f.x[j]));
+        for (j, x) in f.x.iter().enumerate().take((i + 4).min(31)).skip(i) {
+            s.push_str(&alloc::format!("x{:<2} {:#018x}  ", j, x));
         }
         kprintln!("  {}", s);
     }
@@ -803,8 +788,4 @@ pub fn current_fp() -> usize {
 
 pub fn frame_fp(f: &TrapFrame) -> usize {
     f.x[29] as usize
-}
-
-pub fn shutdown() -> ! {
-    <Arch as Platform>::shutdown()
 }
