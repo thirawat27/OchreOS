@@ -4,6 +4,7 @@ pub mod ahci;
 pub mod block;
 pub mod nvme;
 pub mod e1000;
+pub mod hda;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
 pub mod ps2;
@@ -19,4 +20,8 @@ pub fn init() {
     nvme::probe_all();
     e1000::init();
     usb::xhci::probe_all();
+    // Intel HD Audio controllers (class 04.03); the first sound device wins.
+    for d in pci::find(|d| d.class == 0x04 && d.subclass == 0x03) {
+        hda::probe(d);
+    }
 }
