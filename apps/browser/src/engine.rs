@@ -115,12 +115,35 @@ pub fn prepare(html: &str, base: &str) -> Page {
             continue;
         }
         budget -= need;
-        let im = if (kw, kh) == (w, h) { im } else { im.scaled(kw, kh) };
+        let mut im = if (kw, kh) == (w, h) { im } else { im.scaled(kw, kh) };
+        bleed_alpha(&mut im.pixels, kw as usize, kh as usize);
         let px = im.pixels.iter().map(|&p| color::argb8(p)).collect();
         images.push(Image { src: src.clone(), w: w as i32, h: h as i32, pw: kw as i32, ph: kh as i32, px });
         rt::println!("browser: image {} ({}x{})", shown, w, h);
     }
     Page { doc, sheets, images, base }
+}
+
+/// Fully transparent pixels take the colour (not the alpha) of an opaque
+/// neighbour, so filtering while scaling blends edges towards the image's
+/// colours instead of darkening them with transparent black.
+fn bleed_alpha(px: &mut [u32], w: usize, h: usize) {
+    if !px.iter().any(|&p| p >> 24 == 0) {
+        return;
+    }
+    let src = px.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if src[i] >> 24 != 0 {
+                continue;
+            }
+            let near = [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)];
+            if let Some(n) = near.into_iter().flatten().find(|&n| src[n] >> 24 != 0) {
+                px[i] = src[n] & 0x00ff_ffff;
+            }
+        }
+    }
 }
 
 fn style(bold: bool, mono: bool) -> Style {
