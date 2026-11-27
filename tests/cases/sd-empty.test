@@ -1,0 +1,5 @@
+about: An SD host controller with no card in its slot: a clear log line, no block device, no hang; the system boots and the self-test passes
+arch: all
+machine: sdcard
+markers: selftest: PASS | SD host controller | sdhci0: no card inserted
+forbidden: panic | block: sd0 | card not usable | on /usb

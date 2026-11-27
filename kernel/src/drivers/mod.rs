@@ -15,6 +15,7 @@ pub mod pci;
 pub mod ps2;
 pub mod rtl8139;
 pub mod rtl8168;
+pub mod sdhci;
 pub mod usb;
 #[cfg(target_arch = "x86_64")]
 pub mod vbox;
@@ -32,6 +33,7 @@ pub fn init() {
         ide::probe(d);
     }
     nvme::probe_all();
+    sdhci::probe_all();
     e1000::init();
     rtl8139::init();
     rtl8168::init();

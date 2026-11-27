@@ -1,0 +1,30 @@
+about: An SD card pulled out while mounted: the volume goes away with a clear log line, reading it gives an error (no crash, no hang); a card put back in is identified again and reads back
+arch: all
+fixture: sd-card
+machine: sdcard
+markers: selftest: PASS | sd0: | on /usb
+after: expect: ok /usb/hello.txt | sdhci0: card sd0 removed | expect: FAIL /usb/hello.txt | sdhci0: sd1: | block: sd1: range checks ok
+forbidden: panic | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /usb/hello.txt hello-from-sd
+key ret
+wait expect: ok /usb/hello.txt
+qmp {"execute":"eject","arguments":{"id":"sdcard0","force":true}}
+wait sdhci0: card sd0 removed
+sleep 1000
+type run selftest expect /usb/hello.txt hello-from-sd
+key ret
+wait expect: FAIL /usb/hello.txt
+qmp {"execute":"blockdev-change-medium","arguments":{"id":"sdcard0","filename":"${SD_IMG_JSON}","format":"raw"}}
+wait block: sd1: range checks ok
+sleep 1500
+type run selftest expect /usb/hello.txt hello-from-sd
+key ret
+waitn 2 expect: ok /usb/hello.txt

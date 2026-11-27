@@ -180,6 +180,7 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             Some(("rng", v)) if v == "on" || v == "slow" => m.rng = Some(v.into()),
             Some(("rng", v)) => return Err(format!("bad rng '{v}' (on or slow)")),
             None if item == "rng" => m.rng = Some("on".into()),
+            None if item == "sdcard" => m.sdcard = true,
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
             None if item == "gic2" => m.gic = Some("2".into()),
@@ -259,8 +260,27 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 18] =
-    ["abi", "gfx", "text", "image", "fat", "ext4", "gpt", "sha256", "aml", "cmath", "archive", "pkg", "chess-rules", "web", "tls", "usbnet", "hostcmd", "gom"];
+const HOST_CRATES: [&str; 19] = [
+    "abi",
+    "gfx",
+    "text",
+    "image",
+    "fat",
+    "ext4",
+    "gpt",
+    "sha256",
+    "aml",
+    "cmath",
+    "archive",
+    "pkg",
+    "chess-rules",
+    "web",
+    "tls",
+    "usbnet",
+    "sdcard",
+    "hostcmd",
+    "gom",
+];
 
 fn host_tests() -> CaseResult {
     let t0 = Instant::now();
@@ -431,7 +451,9 @@ home-file /a.txt hi there
         assert_eq!(configure(&rng, Arch::X86_64, &Opts::default()).unwrap().1.rng.as_deref(), Some("on"));
         let slow = Case { machine: vec!["rng=slow".into()], ..Case::default() };
         assert_eq!(configure(&slow, Arch::Aarch64, &Opts::default()).unwrap().1.rng.as_deref(), Some("slow"));
-        for bad in ["rng=fast", "rng=", "rng=on,max-bytes=1"] {
+        let sd = Case { machine: vec!["sdcard".into()], ..Case::default() };
+        assert!(configure(&sd, Arch::Aarch64, &Opts::default()).unwrap().1.sdcard);
+        for bad in ["rng=fast", "rng=", "rng=on,max-bytes=1", "sdcard=", "sdcard=ro", "sd-card"] {
             let c = Case { machine: vec![bad.into()], ..Case::default() };
             assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
         }

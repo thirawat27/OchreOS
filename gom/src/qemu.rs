@@ -152,6 +152,10 @@ pub struct Machine {
     pub cmdline: Option<String>,
     /// An entropy device (virtio-rng-pci): `on`, or `slow` (8 bytes per 2 s).
     pub rng: Option<String>,
+    /// An SD host controller (sdhci-pci), with the suite's card image in its
+    /// slot when that exists. (QEMU refuses read-only SD cards, so a
+    /// write-protected card cannot be emulated.)
+    pub sdcard: bool,
 }
 
 impl Machine {
@@ -181,6 +185,7 @@ impl Machine {
             boot_from: None,
             cmdline: None,
             rng: var("OCHRE_RNG"),
+            sdcard: var("OCHRE_SDCARD").is_some(),
         }
     }
 
@@ -464,6 +469,19 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("virtio-rng-pci");
         }
     }
+    // SD card reader; the card (sd-card on the controller's SD bus) only
+    // when the image exists, otherwise the slot is empty.
+    if m.sdcard {
+        push("-device");
+        push("sdhci-pci,id=sdhci0");
+        let img = sd_card_path(arch);
+        if img.exists() {
+            push("-drive");
+            push(&format!("file={},format=raw,if=none,id=sdimg", img.display()));
+            push("-device");
+            push("sd-card,drive=sdimg,id=sdcard0");
+        }
+    }
     // Sound: HD Audio on x86_64, virtio-sound on AArch64.
     push("-audiodev");
     push(&format!("{},id=snd0", m.audio_backend(headless)));
@@ -537,6 +555,11 @@ fn net_args(net: &str, netdev: Option<&str>, arch: Arch) -> Result<Vec<String>, 
         a.push(if *model == "usb-net" { format!("usb-net,netdev=net{i},bus=xhci.0,id=usbnet{i}") } else { format!("{model},netdev=net{i},id=nic{i}") });
     }
     Ok(a)
+}
+
+/// The SD card image used with `sdcard` when it exists.
+pub fn sd_card_path(arch: Arch) -> PathBuf {
+    crate::image_path(&format!("sd-{}.img", arch.name()))
 }
 
 /// The suite's extra disk (`disk2=<MiB>`).

@@ -1,0 +1,30 @@
+about: A high-capacity SD card (4 GiB: CSD 2.0, block addressing): identified, mounted on /usb, a file reads back and one written from Ochre is on the card after a clean shutdown
+arch: all
+fixture: sd-card-hc
+machine: sdcard
+markers: selftest: PASS | sdhci0: | SD host controller | sd0: | high capacity (block addressed) | block: sd0: range checks ok | on /usb
+after: expect: ok /usb/hello.txt | expect: ok /usb/note.txt | power: shutting down
+forbidden: panic | expect: FAIL | write-protected | sd0: read at | sd0: write at | card not usable
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type run selftest expect /usb/hello.txt hello-from-sd
+key ret
+wait expect: ok /usb/hello.txt
+type write /usb/note.txt written-on-the-sd-card
+key ret
+sleep 1000
+type run selftest expect /usb/note.txt written-on-the-sd-card
+key ret
+wait expect: ok /usb/note.txt
+qmp {"execute":"system_powerdown"}
+sleep 8000
+post:
+sd-fsck-clean
+sd-file /note.txt written-on-the-sd-card
+sd-file /hello.txt hello-from-sd

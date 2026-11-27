@@ -7,7 +7,7 @@ cargo gom suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `usbnet`, `hostcmd`, `gom`).
+   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `usbnet`, `sdcard`, `hostcmd`, `gom`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.
@@ -87,6 +87,10 @@ the whole suite.
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
 | `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
+| `sd-card` | compatibility | a 64 MiB SD card (standard capacity, byte addressing) in an SD host controller: identified, mounted on `/usb`, a file reads back, a file written from the Terminal is on the card after a clean shutdown (`fsck.fat` clean) |
+| `sd-card-hc` | compatibility | the same with a 4 GiB high-capacity card (CSD 2.0, block addressing) |
+| `sd-empty` | compatibility | a controller with an empty slot: `no card inserted`, no block device, boot and self-test as usual |
+| `sd-eject` | incident | the card pulled while mounted (QMP `eject`): the volume goes away, reading it fails cleanly; a card put back in (`blockdev-change-medium`) is identified again as `sd1` and reads back |
 | `rng-virtio` | compatibility | a virtio entropy device is found and 64 bytes are mixed into the kernel's random generator; the self-test's `getrandom` check passes |
 | `rng-slow` | compatibility | a rate-limited entropy device (8 bytes per 2 s): the short answer is mixed in and reported, nothing waits for the rest |
 | `net-usb-spare` | core | a PCI card and the USB adapter: the PCI card (link up) stays in use and the adapter is a spare; with the PCI cable pulled the adapter takes over and serves HTTP; when it is unplugged the PCI card (cable back) is used again |
@@ -245,6 +249,8 @@ failed post check fails the case.
 | `tls` | `tests/fixtures/tls_server.py` (makes a test CA and certificates); the CA is copied to `/home/certs` | `TLS13_PORT`, `TLS12_PORT`, `EXPIRED_PORT`, `WRONGNAME_PORT`, `SELFSIGNED_PORT` |
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
+| `sd-card` | a 64 MiB FAT32 SD card image with `/hello.txt` (`hello-from-sd`), used by the `sdcard` machine option | `SD_IMG_JSON` (its path, escaped for QMP JSON) |
+| `sd-card-hc` | the same as a 4 GiB (sparse) high-capacity card | `SD_IMG_JSON` |
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
 | `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from the built-in one: `good/` (Unit Converter 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Sudoku 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
@@ -254,7 +260,8 @@ failed post check fails the case.
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
 `gpu=std|virtio`, `smp=N`, `audio=hda|ac97|virtio|none`, `rng` (a virtio entropy device) or
-`rng=slow` (rate-limited to 8 bytes per 2 s),
+`rng=slow` (rate-limited to 8 bytes per 2 s), `sdcard` (an SD host controller, `sdhci-pci`, with
+the `sd-card` fixture's image in its slot as `sdcard0` when there is one),
 `boot=normal|verbose|safe|recovery|install`, `cmdline=<word>` (added to the kernel command
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk).
@@ -271,7 +278,8 @@ clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative
 with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
 skipped.
 
-**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `wav-sound`,
+**Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `sd-fsck-clean`,
+`sd-file PATH TEXT` (the file on the SD card image contains TEXT), `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from
 the extra disk alone, without the boot medium and the /home disk, and must reach the
 self-test's PASS with `/home` on that disk; log in `build/suite-<arch>-installed-boot.log`).
@@ -308,6 +316,11 @@ Tips:
   bits, `chmod`/`chown` refusals).
 - `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
+- `libs/sdcard`: SD command register encoding, CSD 1.0 and 2.0 capacities (64 MiB to 2 TiB),
+  write protection, CSD structures 2 and 3, impossible block lengths and all-zero/all-one
+  registers refused; OCR and SEND_IF_COND checks, card status error bits, R6 addresses with
+  error bits refused, byte addresses past 32 bits refused, clock dividers for 2.00 and 3.00
+  controllers (never a zero divisor), the CID product name with non-ASCII bytes replaced.
 - `libs/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
   RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
   storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt

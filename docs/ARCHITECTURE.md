@@ -246,7 +246,7 @@ A device whose interrupt cannot be set up is polled.
 
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
-| Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage; every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
+| Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage, SD cards in SD host controllers (`sdhci.rs`: programmed I/O, card detect and removal polled, standard and high capacity; removable, so a FAT card mounts on `/usb`); every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
 | USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |

@@ -1,0 +1,8 @@
+[package]
+name = "sdcard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SD memory cards: command encoding for SD host controllers and decoding of the card's registers and responses"
+
+[dependencies]
