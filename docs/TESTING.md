@@ -96,6 +96,7 @@ the whole suite.
 | `std` | core | a program built with Rust's standard library: arguments, collections, clocks, files and folders, working directory, and the file system's refusals as `std::io::ErrorKind`s (each check logged) |
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
+| `switcher` | core | four windows, Alt held while Tab moves the selection six times: the switcher's picture changes and the compositor's time per frame is logged before and after |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
@@ -246,7 +247,7 @@ blank extra virtio disk).
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click`, `dclick`, `down`, `up`, `device id`,
-`sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
+`press key` / `release key` (hold a key, e.g. Alt for the switcher), `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
 (until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
 (fails unless that area differs between screenshots `a` and `b`: catches windows that
 stop repainting), `qmp {json}`, `host command` (a shell command on the host with

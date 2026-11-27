@@ -1976,6 +1976,7 @@ impl Wm {
                 None => continue,
             };
             if let Some((px, w, h)) = self.snapshot(id) {
+                let (px, w, h) = switcher::shrink(px, w, h);
                 snaps.push(switcher::Snap { id, px, w, h, title, app });
             }
         }

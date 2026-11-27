@@ -333,9 +333,35 @@ fn invert3(m: &[f32; 9]) -> Option<[f32; 9]> {
 
 /// Draw `src` (sw x sh, row stride `sstride`) mapped onto the screen quad
 /// `q` (TL, TR, BR, BL) with perspective-correct bilinear sampling,
-/// anti-aliased edges and global `opacity` (0..65535). Integer inner loop.
+/// anti-aliased edges and global `opacity` (0..65535).
 pub fn textured_quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32) {
-    if sw <= 1 || sh <= 1 || opacity == 0 {
+    textured_quad_ex(c, src, sw, sh, sstride, q, opacity, true);
+}
+
+/// Pixels between exact perspective divisions; texture coordinates are
+/// interpolated linearly in between (the error is far below a texel for the
+/// angles the compositor uses).
+const SPAN: i32 = 16;
+
+/// [`textured_quad`] with a choice of sampling: `bilinear` false takes the
+/// nearest texel (for faint things such as reflections). The perspective
+/// division is done in floating point once per [`SPAN`] pixels.
+#[allow(clippy::too_many_arguments)]
+pub fn textured_quad_ex(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32, bilinear: bool) {
+    quad(c, src, sw, sh, sstride, q, opacity, bilinear, None);
+}
+
+/// [`textured_quad_ex`] whose opacity also falls linearly from full at
+/// screen row `fade.0` to nothing at row `fade.1` (reflections fading into
+/// a floor).
+#[allow(clippy::too_many_arguments)]
+pub fn textured_quad_faded(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32, bilinear: bool, fade: (i32, i32)) {
+    quad(c, src, sw, sh, sstride, q, opacity, bilinear, Some(fade));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32, bilinear: bool, fade: Option<(i32, i32)>) {
+    if sw <= 1 || sh <= 1 || opacity == 0 || src.len() < ((sh - 1) * sstride + sw) as usize {
         return;
     }
     let Some(inv) = invert3(&square_to_quad(q)) else { return };
@@ -343,72 +369,99 @@ pub fn textured_quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32,
     let maxx = q.iter().map(|p| p.0).fold(f32::MIN, |a, b| if b > a { b } else { a });
     let miny = q.iter().map(|p| p.1).fold(f32::MAX, |a, b| if b < a { b } else { a });
     let maxy = q.iter().map(|p| p.1).fold(f32::MIN, |a, b| if b > a { b } else { a });
+    if !(minx.is_finite() && maxx.is_finite() && miny.is_finite() && maxy.is_finite()) {
+        return;
+    }
     let bb = Rect::new(floor(minx) as i32, floor(miny) as i32, (maxx - floor(minx)) as i32 + 2, (maxy - floor(miny)) as i32 + 2).intersect(&c.clip());
     if bb.is_empty() {
         return;
     }
-    // Fixed point: u = (A x + B y + C) / (G x + H y + I), sampled at pixel centres.
-    // Normalise so that the denominator is ~1 near the quad.
-    let cxp = (minx + maxx) / 2.0;
-    let cyp = (miny + maxy) / 2.0;
-    let dn = inv[6] * cxp + inv[7] * cyp + inv[8];
-    if abs(dn) < 1e-9 {
-        return;
-    }
-    let k = 1.0 / dn;
-    const S: f32 = 16_777_216.0; // 2^24
-    let fx = |v: f32| (v * k * S) as i64;
-    let (a, b, cc) = (fx(inv[0]), fx(inv[1]), fx(inv[2]));
-    let (d, e, f) = (fx(inv[3]), fx(inv[4]), fx(inv[5]));
-    let (g, h, i) = (fx(inv[6]), fx(inv[7]), fx(inv[8]));
     let tw = (sw - 1) as i64 * 256;
     let th = (sh - 1) as i64 * 256;
-    // Edge softness: one texel = 256 units; anti-alias over ~1 screen pixel,
-    // approximated by the texel scale at the centre.
+    let (fw, fh) = ((tw + 256) as f32, (th + 256) as f32);
+    // Texel coordinates (1/256 texel) at a pixel centre; None behind the eye.
+    let uv = |x: f32, y: f32| -> Option<(i64, i64)> {
+        let d = inv[6] * x + inv[7] * y + inv[8];
+        if d <= 0.0 && !(d < 0.0 && inv[8] < 0.0) {
+            return None;
+        }
+        let u = (inv[0] * x + inv[1] * y + inv[2]) / d;
+        let v = (inv[3] * x + inv[4] * y + inv[5]) / d;
+        if !(u.is_finite() && v.is_finite()) {
+            return None;
+        }
+        Some(((u * fw) as i64 - 128, (v * fh) as i64 - 128))
+    };
+    // Edge softness: anti-alias over about one screen pixel.
     let scale_x = {
         let p0 = (q[0].0 - q[1].0, q[0].1 - q[1].1);
         sqrt(p0.0 * p0.0 + p0.1 * p0.1) / sw as f32
     };
     let aa = ((256.0 / scale_x.max(0.05)) as i64).clamp(64, 256 * 16);
     let stride = c.stride;
+    let op_full = opacity.min(65535) as u64;
     for y in bb.y..bb.bottom() {
-        let yc = y as i64 * 2 + 1; // pixel centre in half-pixels
-        let mut nu = (a * (bb.x as i64 * 2 + 1) + b * yc) / 2 + cc;
-        let mut nv = (d * (bb.x as i64 * 2 + 1) + e * yc) / 2 + f;
-        let mut dd = (g * (bb.x as i64 * 2 + 1) + h * yc) / 2 + i;
+        let op1 = match fade {
+            Some((top, bottom)) if bottom > top => {
+                let f = ((bottom - y).clamp(0, bottom - top) as u64 * 65536) / (bottom - top) as u64;
+                (op_full * f) >> 16
+            }
+            _ => op_full,
+        } + 1;
+        if op1 <= 1 {
+            continue;
+        }
+        let yc = y as f32 + 0.5;
         let row = (y * stride) as usize;
-        for x in bb.x..bb.right() {
-            if dd > 0 {
-                // texel coordinates in 1/256
-                let u = ((nu as i128 * (tw + 256) as i128) / dd as i128) as i64 - 128;
-                let v = ((nv as i128 * (th + 256) as i128) / dd as i128) as i64 - 128;
-                if u > -aa && v > -aa && u < tw + aa && v < th + aa {
-                    // coverage from the distance to the nearest edge
-                    let edge = (u + aa / 2).min(tw + aa / 2 - u).min(v + aa / 2).min(th + aa / 2 - v);
-                    let cov = if edge >= aa { 65535 } else { (edge.max(0) * 65535 / aa) as u32 };
-                    let uc = u.clamp(0, tw);
-                    let vc = v.clamp(0, th);
-                    let x0 = (uc >> 8) as i32;
-                    let y0 = (vc >> 8) as i32;
-                    let x1 = (x0 + 1).min(sw - 1);
-                    let y1 = (y0 + 1).min(sh - 1);
-                    let tx = (uc & 0xff) as u32 * 257;
-                    let ty = (vc & 0xff) as u32 * 257;
-                    let p00 = src[(y0 * sstride + x0) as usize];
-                    let p01 = src[(y0 * sstride + x1) as usize];
-                    let p10 = src[(y1 * sstride + x0) as usize];
-                    let p11 = src[(y1 * sstride + x1) as usize];
-                    let p = color::mix(color::mix(p00, p01, tx), color::mix(p10, p11, tx), ty);
-                    let a16 = (color::a(p) as u64 * opacity as u64 / 65535 * cov as u64 / 65535) as u16;
-                    if a16 > 0 {
-                        let dst = &mut c.buf[row + x as usize];
-                        *dst = blend_px(*dst, color::alpha16(p, a16));
-                    }
+        let mut x0 = bb.x;
+        while x0 < bb.right() {
+            let x1 = (x0 + SPAN).min(bb.right());
+            let n = (x1 - x0) as i64;
+            let (Some((u0, v0)), Some((u1, v1))) = (uv(x0 as f32 + 0.5, yc), uv(x1 as f32 + 0.5, yc)) else {
+                x0 = x1;
+                continue;
+            };
+            // 16 extra fraction bits for the steps.
+            let (mut u, mut v) = (u0 << 16, v0 << 16);
+            let (du, dv) = (((u1 - u0) << 16) / n, ((v1 - v0) << 16) / n);
+            for x in x0..x1 {
+                let (uu, vv) = (u >> 16, v >> 16);
+                u += du;
+                v += dv;
+                if uu <= -aa || vv <= -aa || uu >= tw + aa || vv >= th + aa {
+                    continue;
+                }
+                let edge = (uu + aa / 2).min(tw + aa / 2 - uu).min(vv + aa / 2).min(th + aa / 2 - vv);
+                let cov = if edge >= aa { 65535 } else { (edge.max(0) * 65535 / aa) as u32 };
+                let uc = uu.clamp(0, tw);
+                let vc = vv.clamp(0, th);
+                let tx0 = (uc >> 8) as i32;
+                let ty0 = (vc >> 8) as i32;
+                let p = if bilinear {
+                    let tx1 = (tx0 + 1).min(sw - 1);
+                    let ty1 = (ty0 + 1).min(sh - 1);
+                    // Weights in 1/256 with the two-lane integer blend.
+                    let fx = (uc & 0xff) as u64;
+                    let fy = (vc & 0xff) as u64;
+                    let p00 = src[(ty0 * sstride + tx0) as usize];
+                    let p01 = src[(ty0 * sstride + tx1) as usize];
+                    let p10 = src[(ty1 * sstride + tx0) as usize];
+                    let p11 = src[(ty1 * sstride + tx1) as usize];
+                    crate::lerp8(crate::lerp8(p00, p01, fx), crate::lerp8(p10, p11, fx), fy)
+                } else {
+                    // Nearest texel (rounded).
+                    let nx = (((uc + 128) >> 8) as i32).min(sw - 1);
+                    let ny = (((vc + 128) >> 8) as i32).min(sh - 1);
+                    src[(ny * sstride + nx) as usize]
+                };
+                // Alpha x opacity x coverage with shifts (exact at full opacity and coverage).
+                let a16 = ((((color::a(p) as u64 * op1) >> 16) * (cov as u64 + 1)) >> 16) as u16;
+                if a16 > 0 {
+                    let dst = &mut c.buf[row + x as usize];
+                    *dst = blend_px(*dst, color::alpha16(p, a16));
                 }
             }
-            nu += a;
-            nv += d;
-            dd += g;
+            x0 = x1;
         }
     }
 }
@@ -785,6 +838,152 @@ mod tests {
         assert!(abs(cos(PI / 3.0) - 0.5) < 1e-3);
         assert!(abs(sqrt(2.0) - core::f32::consts::SQRT_2) < 1e-5);
         assert!(abs(sqrt(1e6) - 1000.0) < 1e-2);
+    }
+
+    /// The previous per-pixel version, kept to check the span version against.\n    /// Draw `src` (sw x sh, row stride `sstride`) mapped onto the screen quad
+    /// `q` (TL, TR, BR, BL) with perspective-correct bilinear sampling,
+    /// anti-aliased edges and global `opacity` (0..65535). Integer inner loop.
+    fn textured_quad_reference(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32) {
+        if sw <= 1 || sh <= 1 || opacity == 0 {
+            return;
+        }
+        let Some(inv) = invert3(&square_to_quad(q)) else { return };
+        let minx = q.iter().map(|p| p.0).fold(f32::MAX, |a, b| if b < a { b } else { a });
+        let maxx = q.iter().map(|p| p.0).fold(f32::MIN, |a, b| if b > a { b } else { a });
+        let miny = q.iter().map(|p| p.1).fold(f32::MAX, |a, b| if b < a { b } else { a });
+        let maxy = q.iter().map(|p| p.1).fold(f32::MIN, |a, b| if b > a { b } else { a });
+        let bb = Rect::new(floor(minx) as i32, floor(miny) as i32, (maxx - floor(minx)) as i32 + 2, (maxy - floor(miny)) as i32 + 2).intersect(&c.clip());
+        if bb.is_empty() {
+            return;
+        }
+        // Fixed point: u = (A x + B y + C) / (G x + H y + I), sampled at pixel centres.
+        // Normalise so that the denominator is ~1 near the quad.
+        let cxp = (minx + maxx) / 2.0;
+        let cyp = (miny + maxy) / 2.0;
+        let dn = inv[6] * cxp + inv[7] * cyp + inv[8];
+        if abs(dn) < 1e-9 {
+            return;
+        }
+        let k = 1.0 / dn;
+        const S: f32 = 16_777_216.0; // 2^24
+        let fx = |v: f32| (v * k * S) as i64;
+        let (a, b, cc) = (fx(inv[0]), fx(inv[1]), fx(inv[2]));
+        let (d, e, f) = (fx(inv[3]), fx(inv[4]), fx(inv[5]));
+        let (g, h, i) = (fx(inv[6]), fx(inv[7]), fx(inv[8]));
+        let tw = (sw - 1) as i64 * 256;
+        let th = (sh - 1) as i64 * 256;
+        // Edge softness: one texel = 256 units; anti-alias over ~1 screen pixel,
+        // approximated by the texel scale at the centre.
+        let scale_x = {
+            let p0 = (q[0].0 - q[1].0, q[0].1 - q[1].1);
+            sqrt(p0.0 * p0.0 + p0.1 * p0.1) / sw as f32
+        };
+        let aa = ((256.0 / scale_x.max(0.05)) as i64).clamp(64, 256 * 16);
+        let stride = c.stride;
+        for y in bb.y..bb.bottom() {
+            let yc = y as i64 * 2 + 1; // pixel centre in half-pixels
+            let mut nu = (a * (bb.x as i64 * 2 + 1) + b * yc) / 2 + cc;
+            let mut nv = (d * (bb.x as i64 * 2 + 1) + e * yc) / 2 + f;
+            let mut dd = (g * (bb.x as i64 * 2 + 1) + h * yc) / 2 + i;
+            let row = (y * stride) as usize;
+            for x in bb.x..bb.right() {
+                if dd > 0 {
+                    // texel coordinates in 1/256
+                    let u = ((nu as i128 * (tw + 256) as i128) / dd as i128) as i64 - 128;
+                    let v = ((nv as i128 * (th + 256) as i128) / dd as i128) as i64 - 128;
+                    if u > -aa && v > -aa && u < tw + aa && v < th + aa {
+                        // coverage from the distance to the nearest edge
+                        let edge = (u + aa / 2).min(tw + aa / 2 - u).min(v + aa / 2).min(th + aa / 2 - v);
+                        let cov = if edge >= aa { 65535 } else { (edge.max(0) * 65535 / aa) as u32 };
+                        let uc = u.clamp(0, tw);
+                        let vc = v.clamp(0, th);
+                        let x0 = (uc >> 8) as i32;
+                        let y0 = (vc >> 8) as i32;
+                        let x1 = (x0 + 1).min(sw - 1);
+                        let y1 = (y0 + 1).min(sh - 1);
+                        let tx = (uc & 0xff) as u32 * 257;
+                        let ty = (vc & 0xff) as u32 * 257;
+                        let p00 = src[(y0 * sstride + x0) as usize];
+                        let p01 = src[(y0 * sstride + x1) as usize];
+                        let p10 = src[(y1 * sstride + x0) as usize];
+                        let p11 = src[(y1 * sstride + x1) as usize];
+                        let p = color::mix(color::mix(p00, p01, tx), color::mix(p10, p11, tx), ty);
+                        let a16 = (color::a(p) as u64 * opacity as u64 / 65535 * cov as u64 / 65535) as u16;
+                        if a16 > 0 {
+                            let dst = &mut c.buf[row + x as usize];
+                            *dst = blend_px(*dst, color::alpha16(p, a16));
+                        }
+                    }
+                }
+                nu += a;
+                nv += d;
+                dd += g;
+            }
+        }
+    }
+
+    #[test]
+    fn span_version_matches_the_exact_one() {
+        // A window turned in perspective, as the switcher and animations draw it.
+        // Smooth gradients: a colour difference measures the coordinate error
+        // (about 1 level per texel horizontally, 1.3 vertically).
+        let (sw, sh) = (320, 200);
+        let src: Vec<Px> = (0..sw * sh).map(|i| color::rgb((i % sw * 255 / sw) as u8, (i / sw * 255 / sh) as u8, 128)).collect();
+        let white = vec![color::WHITE; (sw * sh) as usize];
+        for (ry, scale) in [(0.0f32, 1.0f32), (0.5, 0.9), (-0.9, 0.7), (1.05, 0.6)] {
+            let q = card_corners(sw as f32, sh as f32, 400.0, 250.0, 0.0, ry, scale, 1400.0);
+            let (w, h) = (800, 500);
+            let draw = |tex: &[Px], exact: bool| {
+                let mut buf = vec![color::OPAQUE; (w * h) as usize];
+                let mut c = Canvas::new(&mut buf, w, h, w);
+                if exact {
+                    textured_quad_reference(&mut c, tex, sw, sh, sw, &q, 65535)
+                } else {
+                    textured_quad(&mut c, tex, sw, sh, sw, &q, 65535)
+                }
+                buf
+            };
+            let (a, b) = (draw(&src, false), draw(&src, true));
+            let (ca, cb) = (draw(&white, false), draw(&white, true));
+            let full = |p: Px| p & 0xffff == 0xffff;
+            let chan = |x: Px, y: Px| [0, 16, 32].iter().map(|&s| (((x >> s) & 0xffff) as i64 - ((y >> s) & 0xffff) as i64).unsigned_abs()).max().unwrap();
+            // Inside the card: the same texels (within a third of a texel step).
+            let mut worst = 0;
+            let mut inside = 0;
+            for k in 0..a.len() {
+                if full(ca[k]) && full(cb[k]) {
+                    inside += 1;
+                    worst = worst.max(chan(a[k], b[k]));
+                }
+            }
+            assert!(inside > 10_000, "ry {ry}: card not drawn");
+            assert!(worst <= 0x200, "ry {ry}: inside, worst channel difference {worst:#x}");
+            // Coverage: the edge moves by less than a pixel.
+            let covered = |v: &[Px]| v.iter().filter(|&&p| p & 0xffff > 0x8000).count() as i64;
+            let (na, nb) = (covered(&ca), covered(&cb));
+            assert!((na - nb).abs() * 100 <= nb, "ry {ry}: covered {na} vs {nb}");
+        }
+    }
+
+    #[test]
+    fn hostile_quads_are_harmless() {
+        let src = vec![color::WHITE; 64 * 64];
+        let (w, h) = (100, 80);
+        let mut buf = vec![0u64; (w * h) as usize];
+        let mut c = Canvas::new(&mut buf, w, h, w);
+        let bad = [
+            [(f32::NAN, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+            [(0.0, 0.0), (f32::INFINITY, 0.0), (10.0, 10.0), (0.0, 10.0)],
+            [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)],
+            [(-1e9, -1e9), (1e9, -1e9), (1e9, 1e9), (-1e9, 1e9)],
+            [(50.0, 0.0), (0.0, 50.0), (50.0, 100.0), (100.0, 50.0)],
+        ];
+        for q in bad {
+            textured_quad(&mut c, &src, 64, 64, 64, &q, 65535);
+            textured_quad_ex(&mut c, &src, 64, 64, 64, &q, 65535, false);
+        }
+        // A source shorter than its size claims is refused.
+        textured_quad(&mut c, &src[..100], 64, 64, 64, &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)], 65535);
     }
 
     #[test]

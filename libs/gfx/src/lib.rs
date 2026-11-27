@@ -371,7 +371,7 @@ mod simd_neon {
 /// channels are taken two at a time, 32 bits apart, so the products (at
 /// most 24 bits) never reach the next channel.
 #[inline]
-fn lerp8(a: Px, b: Px, t: u64) -> Px {
+pub(crate) fn lerp8(a: Px, b: Px, t: u64) -> Px {
     const M: u64 = 0x0000_ffff_0000_ffff;
     let it = 256 - t;
     let lo = (((a & M) * it + (b & M) * t) >> 8) & M;

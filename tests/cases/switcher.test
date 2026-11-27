@@ -1,0 +1,61 @@
+about: The Alt+Tab switcher with four windows: held open while Tab moves the selection, the compositor's time per frame during it (selftest wmstats before and after), and the switcher's picture changing as it moves
+arch: all
+markers: selftest: PASS
+after: selftest: wm:
+forbidden: panic | (terminal) killed | (desktop) killed
+script:
+key meta_l
+sleep 1500
+type settings
+sleep 500
+key ret
+wait apps/settings
+sleep 2000
+key meta_l
+sleep 1500
+type calc
+sleep 500
+key ret
+wait apps/calc
+sleep 2000
+key meta_l
+sleep 1500
+type notepad
+sleep 500
+key ret
+wait apps/notepad
+sleep 2000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2000
+type selftest wmstats
+key ret
+sleep 2000
+press alt
+sleep 100
+key tab
+sleep 1200
+shot switch-a
+key tab
+sleep 700
+key tab
+sleep 700
+key tab
+sleep 700
+key tab
+sleep 700
+key tab
+sleep 700
+key tab
+sleep 700
+shot switch-b
+changed switch-a switch-b 200 150 1200 500
+release alt
+sleep 1500
+type selftest wmstats
+key ret
+sleep 2000

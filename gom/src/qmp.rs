@@ -111,6 +111,12 @@ impl Qmp {
         self.cmd(&format!(r#"{{"execute":"send-key","arguments":{{"keys":[{}]}}}}"#, k.join(",")));
     }
 
+    /// Press (`down`) or release a key and leave it so (e.g. hold Alt
+    /// while pressing Tab several times).
+    pub fn key_state(&mut self, key: &str, down: bool) {
+        self.send_events(&format!(r#"{{"type":"key","data":{{"down":{down},"key":{{"type":"qcode","data":{}}}}}}}"#, json_str(key)));
+    }
+
     /// Type text on a US keyboard layout.
     pub fn type_text(&mut self, s: &str) {
         for c in s.chars() {
@@ -222,6 +228,7 @@ pub struct ScriptEnv<'a> {
 /// |---|---|
 /// | `key a`, `key ctrl+s` | press a key combination (QEMU qcodes) |
 /// | `type text` | type text (US layout) |
+/// | `press key`, `release key` | hold a key down / let it go (QEMU qcode) |
 /// | `move x y`, `rel dx dy`, `screen w h` | move the pointer (absolute positions are relative to `screen`, default 1600x900) |
 /// | `click`, `dclick`, `down`, `up` | left button |
 /// | `device id` | send input to that QEMU device (`device` alone: the default) |
@@ -246,6 +253,8 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
         let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
         match cmd {
             "key" => q.send_key(&rest.split('+').collect::<Vec<_>>()),
+            "press" => q.key_state(rest.trim(), true),
+            "release" => q.key_state(rest.trim(), false),
             "type" => q.type_text(rest),
             "move" => {
                 if let [x, y, ..] = nums(rest)[..] {

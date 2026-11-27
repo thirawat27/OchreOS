@@ -27,13 +27,38 @@ pub struct Switcher {
     pub opened: u64,
     /// Card slots laid out last frame (index, screen bbox) for clicks.
     pub hit: Vec<(usize, Rect)>,
+    /// The dimmed backdrop with the floor's fade, made once the opening
+    /// animation is over (it does not change while the switcher is open).
+    bg: Vec<Px>,
+}
+
+/// Largest card texture: snapshots are scaled down to this once, instead of
+/// every frame minifying whole windows.
+pub const SNAP_MAX_W: i32 = 720;
+pub const SNAP_MAX_H: i32 = 480;
+
+/// A snapshot no larger than [`SNAP_MAX_W`] x [`SNAP_MAX_H`] (bilinear, in
+/// at most two halving steps plus one final step so no source pixel is skipped).
+pub fn shrink(px: Vec<Px>, w: i32, h: i32) -> (Vec<Px>, i32, i32) {
+    let (mut px, mut w, mut h) = (px, w, h);
+    while w > SNAP_MAX_W || h > SNAP_MAX_H {
+        let f = (SNAP_MAX_W as f32 / w as f32).min(SNAP_MAX_H as f32 / h as f32).max(0.5);
+        let (nw, nh) = (((w as f32 * f) as i32).max(2), ((h as f32 * f) as i32).max(2));
+        let mut out = alloc::vec![0 as Px; (nw * nh) as usize];
+        {
+            let mut c = Canvas::new(&mut out, nw, nh, nw);
+            c.blit_scaled(&px, w, h, Rect::new(0, 0, nw, nh), false);
+        }
+        (px, w, h) = (out, nw, nh);
+    }
+    (px, w, h)
 }
 
 const OPEN_NS: u64 = 220_000_000;
 
 impl Switcher {
     pub fn new(snaps: Vec<Snap>, sel: usize, now: u64) -> Switcher {
-        Switcher { pos: sel as f32, snaps, sel, opened: now, hit: Vec::new() }
+        Switcher { pos: sel as f32, snaps, sel, opened: now, hit: Vec::new(), bg: Vec::new() }
     }
 
     pub fn step(&mut self, d: i32) {
@@ -65,10 +90,26 @@ impl Switcher {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, c: &mut Canvas, w: i32, h: i32, backdrop: &[Px], fonts: &mut text::FontSet, dark: bool, accent: Px, now: u64) {
         let t_open = ease::out_cubic(g3d::clamp01(now.saturating_sub(self.opened) as f32 / OPEN_NS as f32));
-        // Dimmed, blurred backdrop.
-        let full = Rect::new(0, 0, w, h);
-        c.glass(full, 0, backdrop, w, color::alpha(color::hex(if dark { 0x0b0d12 } else { 0x1a1d24 }), (150.0 * t_open) as u8));
         let floor_y = h as f32 * 0.62;
+        let shade = color::hex(if dark { 0x0b0d12 } else { 0x1a1d24 });
+        // Dimmed backdrop and the floor's fade: drawn while opening, then
+        // kept and copied.
+        let full = Rect::new(0, 0, w, h);
+        let stride = c.stride;
+        if t_open >= 1.0 && self.bg.len() == (w * h) as usize && stride == w && c.clip() == full {
+            c.buf[..(w * h) as usize].copy_from_slice(&self.bg);
+        } else {
+            c.glass(full, 0, backdrop, w, color::alpha(shade, (150.0 * t_open) as u8));
+            let fade_h = (h as f32 - floor_y) as i32;
+            for y in 0..fade_h {
+                let a = 255 - (255 * (fade_h - y) / fade_h.max(1)).min(255) as u32;
+                let a = ((a as f32 * 0.85 + 40.0).min(255.0) * t_open) as u8;
+                c.fill_rect(Rect::new(0, floor_y as i32 + y, w, 1), color::alpha(shade, a / 2));
+            }
+            if t_open >= 1.0 && stride == w && c.clip() == full && c.buf.len() >= (w * h) as usize {
+                self.bg = c.buf[..(w * h) as usize].to_vec();
+            }
+        }
         let card_w = w as f32 * 0.36;
         let spacing = card_w * 0.42;
         // Draw from the farthest to the nearest so the centre card is on top.
@@ -104,7 +145,8 @@ impl Switcher {
                 (q[2].0, 2.0 * floor_y - q[2].1), // texture bottom -> touches the floor
                 (q[3].0, 2.0 * floor_y - q[3].1),
             ];
-            g3d::textured_quad(c, &s.px, s.w, s.h, s.w, &refl_quad, opacity / 5);
+            // Faint, nearest-texel sampling, fading out towards the bottom.
+            g3d::textured_quad_faded(c, &s.px, s.w, s.h, s.w, &refl_quad, opacity / 4, false, (floor_y as i32, h));
             // shadow + card
             let bb = super::anim::bbox(&q, 0);
             c.shadow(bb, 12, 26, 10, color::alpha(color::BLACK, (120.0 * z_fade * t_open) as u8));
@@ -116,13 +158,6 @@ impl Switcher {
                 c.round_rect_outline(Rect::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4), 13, color::alpha(accent, (230.0 * t_open) as u8));
             }
             self.hit.push((i, bb));
-        }
-        // Fade the reflections into the background.
-        let fade_h = (h as f32 - floor_y) as i32;
-        for y in 0..fade_h {
-            let a = 255 - (255 * (fade_h - y) / fade_h.max(1)).min(255) as u32;
-            let a = ((a as f32 * 0.85 + 40.0).min(255.0) * t_open) as u8;
-            c.fill_rect(Rect::new(0, floor_y as i32 + y, w, 1), color::alpha(color::hex(if dark { 0x0b0d12 } else { 0x1a1d24 }), a / 2));
         }
         // Title of the selected window.
         if let Some(s) = self.snaps.get(self.sel) {
