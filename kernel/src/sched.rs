@@ -754,7 +754,13 @@ impl<T> Mutex<T> {
             if !<Arch as hal::Cpu>::irqs_enabled() && !SLEEP_IN_ATOMIC_REPORTED.swap(true, Ordering::Relaxed) {
                 let at = core::panic::Location::caller();
                 let cpu = hal::cpu_id();
-                klog!("BUG: sleeping lock waited on with interrupts off (inside a spin lock?) on cpu {} at {}:{} (last spin lock taken: '{}')", cpu, at.file(), at.line(), crate::sync::last_spin_lock(cpu));
+                klog!(
+                    "BUG: sleeping lock waited on with interrupts off (inside a spin lock?) on cpu {} at {}:{} (last spin lock taken: '{}')",
+                    cpu,
+                    at.file(),
+                    at.line(),
+                    crate::sync::last_spin_lock(cpu)
+                );
             }
             self.wq.wait_until(|| !self.locked.swap(true, Ordering::Acquire));
         }
