@@ -11,6 +11,22 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use crate::hal;
 
+/// Name of the spin lock each CPU took last (for "sleeping lock with
+/// interrupts off" reports: usually the one still held).
+static LAST_SPIN: [(core::sync::atomic::AtomicPtr<u8>, AtomicU32); crate::percpu::MAX_CPUS] =
+    [const { (core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()), AtomicU32::new(0)) }; crate::percpu::MAX_CPUS];
+
+/// The name of the spin lock `cpu` took last.
+pub fn last_spin_lock(cpu: usize) -> &'static str {
+    let Some((p, n)) = LAST_SPIN.get(cpu) else { return "?" };
+    let (p, n) = (p.load(Ordering::Relaxed), n.load(Ordering::Relaxed) as usize);
+    if p.is_null() {
+        return "none";
+    }
+    // SAFETY: only ever set from a `&'static str` below.
+    unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, n)) }
+}
+
 pub struct SpinLock<T: ?Sized> {
     locked: AtomicBool,
     /// CPU id + 1 of the holder (0 = none). Used for deadlock detection.
@@ -59,6 +75,10 @@ impl<T: ?Sized> SpinLock<T> {
             }
         }
         self.owner.store(me, Ordering::Relaxed);
+        if let Some((p, n)) = LAST_SPIN.get(me as usize - 1) {
+            p.store(self.name.as_ptr() as *mut u8, Ordering::Relaxed);
+            n.store(self.name.len() as u32, Ordering::Relaxed);
+        }
         SpinGuard { lock: self, irq }
     }
 

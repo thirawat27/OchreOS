@@ -55,6 +55,7 @@ extern "C" fn kmain() -> ! {
     arch::post_mm_init(&boot);
     splash::configure(boot.cmdline);
     recovery::configure(boot.cmdline);
+    wm::configure(boot.cmdline);
     drivers::block::set_boot_files(boot.kernel_file, boot.initrd);
     if let Some(fb) = &boot.fb {
         console::init(fb.virt as *mut u32, fb.width, fb.height, fb.pitch / 4);

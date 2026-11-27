@@ -146,6 +146,31 @@ enum DragKind {
     Resize,
 }
 
+/// A dragged window gliding towards where the pointer puts it: each frame
+/// it covers part of the remaining distance (time constant `GLIDE_NS`), so
+/// it moves smoothly even when frames are slow, and settles after release.
+struct Glide {
+    id: u32,
+    x: f32,
+    y: f32,
+    tx: i32,
+    ty: i32,
+    last: u64,
+}
+
+const GLIDE_NS: f32 = 45_000_000.0;
+
+/// Draw the hardware cursor of the display (virtio-gpu) instead of painting
+/// the cursor into the picture: boot option `hwcursor`. Off by default,
+/// because whether the host shows a guest's hardware cursor depends on the
+/// emulator's display (with some it is never shown) and screenshots never
+/// contain it.
+pub static HW_CURSOR: AtomicBool = AtomicBool::new(false);
+
+pub fn configure(cmdline: &str) {
+    HW_CURSOR.store(cmdline.split_whitespace().any(|w| w == "hwcursor"), Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy)]
 struct Drag {
     id: u32,
@@ -212,6 +237,7 @@ pub struct Wm {
     hover: Hover,
     pressed: Hover,
     drag: Option<Drag>,
+    glide: Option<Glide>,
     damage: Vec<Rect>,
     hw_cursor: bool,
     theme: gfx::Theme,
@@ -464,6 +490,7 @@ fn wm_main(display: Box<dyn Display>) {
         hover: Hover::None,
         pressed: Hover::None,
         drag: None,
+        glide: None,
         damage: Vec::new(),
         hw_cursor: false,
         theme: gfx::theme(false, 0),
@@ -831,6 +858,10 @@ impl Wm {
     }
 
     fn setup_cursor(&mut self) {
+        if !HW_CURSOR.load(Ordering::Relaxed) {
+            self.hw_cursor = false;
+            return;
+        }
         let img = draw::cursor_image();
         self.hw_cursor = self.display.set_cursor(&img, (draw::CURSOR_HOT.0 as u32, draw::CURSOR_HOT.1 as u32));
         if self.hw_cursor {
@@ -1070,12 +1101,55 @@ impl Wm {
         self.damage_dock();
     }
 
+    /// Where a window may stand (some of it stays reachable).
+    fn clamp_pos(&self, id: u32, x: i32, y: i32) -> Option<(i32, i32)> {
+        let win = self.get(id)?;
+        Some((x.clamp(-win.rect.w + 60, self.w - 60), y.clamp(0, self.h - TASKBAR_H - 12)))
+    }
+
+    /// Move a dragged window towards (x, y): smoothly with effects on.
+    fn glide_to(&mut self, id: u32, x: i32, y: i32) {
+        let Some((tx, ty)) = self.clamp_pos(id, x, y) else { return };
+        if !self.effects {
+            self.glide = None;
+            self.move_window(id, tx, ty);
+            return;
+        }
+        match self.glide.as_mut() {
+            Some(g) if g.id == id => {
+                g.tx = tx;
+                g.ty = ty;
+            }
+            _ => {
+                let r = self.get(id).unwrap().rect;
+                self.glide = Some(Glide { id, x: r.x as f32, y: r.y as f32, tx, ty, last: crate::hal::now_ns() });
+            }
+        }
+    }
+
+    fn tick_glide(&mut self, now: u64) {
+        let Some(mut g) = self.glide.take() else { return };
+        if self.get(g.id).is_none() {
+            return;
+        }
+        let dt = now.saturating_sub(g.last).min(100_000_000) as f32;
+        g.last = now;
+        // First-order approach: the share of the distance covered this frame.
+        let a = dt / (dt + GLIDE_NS);
+        g.x += (g.tx as f32 - g.x) * a;
+        g.y += (g.ty as f32 - g.y) * a;
+        if gfx::g3d::abs(g.tx as f32 - g.x) < 0.75 && gfx::g3d::abs(g.ty as f32 - g.y) < 0.75 {
+            self.move_window(g.id, g.tx, g.ty);
+        } else {
+            self.move_window(g.id, g.x as i32, g.y as i32);
+            self.glide = Some(g);
+        }
+    }
+
     fn move_window(&mut self, id: u32, x: i32, y: i32) {
-        let (w, h) = (self.w, self.h);
-        let Some(win) = self.get(id) else { return };
+        let Some((nx, ny)) = self.clamp_pos(id, x, y) else { return };
+        let win = self.get(id).unwrap();
         let old = win.paint_rect();
-        let nx = x.clamp(-win.rect.w + 60, w - 60);
-        let ny = y.clamp(0, h - TASKBAR_H - 12);
         let win = self.get_mut(id).unwrap();
         win.rect.x = nx;
         win.rect.y = ny;
@@ -1400,7 +1474,7 @@ impl Wm {
                         self.drag = Some(Drag { ox: w / 2, ..d });
                     }
                     let d = self.drag.unwrap();
-                    self.move_window(d.id, x - d.ox, y - d.oy);
+                    self.glide_to(d.id, x - d.ox, y - d.oy);
                     let resizable = self.get(d.id).is_some_and(|w| w.flags & win::RESIZABLE != 0);
                     let wa = self.work_area();
                     let zone = if !resizable {
@@ -1587,6 +1661,7 @@ impl Wm {
         let pressed = core::mem::replace(&mut self.pressed, Hover::None);
         if let Some(d) = self.drag.take() {
             if let Some(target) = self.snap.take() {
+                self.glide = None;
                 self.add_damage(target);
                 if d.kind == DragKind::Move {
                     self.snap_to(d.id, target);
@@ -1796,11 +1871,13 @@ impl Wm {
             || !self.anims.is_empty()
             || gfx::g3d::abs(self.dock_mag - self.dock_mag_target) > 0.001
             || !self.launching.is_empty()
+            || self.glide.is_some()
     }
 
     /// Advance animations: repaint where cards were and where they are now,
     /// and retire finished ones.
     fn tick_anims(&mut self, now: u64) {
+        self.tick_glide(now);
         let mut dmg = Vec::new();
         for a in self.anims.iter_mut() {
             let (w, h) = match &a.ghost {

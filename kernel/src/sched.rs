@@ -740,6 +740,7 @@ impl<T> Mutex<T> {
     pub const fn new(v: T) -> Self {
         Mutex { locked: AtomicBool::new(false), wq: WaitQueue::new(), data: UnsafeCell::new(v) }
     }
+    #[track_caller]
     pub fn lock(&self) -> MutexGuard<'_, T> {
         if !is_ready() || current().is_none() {
             while self.locked.swap(true, Ordering::Acquire) {
@@ -751,7 +752,9 @@ impl<T> Mutex<T> {
             // About to sleep. With interrupts off (inside a spin lock) that can
             // deadlock the machine; report it once so the suite catches it.
             if !<Arch as hal::Cpu>::irqs_enabled() && !SLEEP_IN_ATOMIC_REPORTED.swap(true, Ordering::Relaxed) {
-                klog!("BUG: sleeping lock waited on with interrupts off (inside a spin lock?) on cpu {}", hal::cpu_id());
+                let at = core::panic::Location::caller();
+                let cpu = hal::cpu_id();
+                klog!("BUG: sleeping lock waited on with interrupts off (inside a spin lock?) on cpu {} at {}:{} (last spin lock taken: '{}')", cpu, at.file(), at.line(), crate::sync::last_spin_lock(cpu));
             }
             self.wq.wait_until(|| !self.locked.swap(true, Ordering::Acquire));
         }

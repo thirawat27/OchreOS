@@ -1,0 +1,115 @@
+about: The pointer is painted into the picture (screenshots show it move); dragging the Terminal by its title bar moves it smoothly (it glides after the pointer and settles where the pointer left it); the compositor's time per frame while it moves (selftest wmstats)
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: selftest: wm:
+forbidden: panic
+script:
+sleep 3000
+move 800 450
+sleep 600
+shot cursor-a
+move 900 520
+sleep 600
+shot cursor-b
+changed cursor-a cursor-b 790 440 130 100
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest wmstats
+key ret
+sleep 2000
+shot drag-start
+move 700 73
+down
+move 692 79
+sleep 16
+move 684 85
+sleep 16
+move 676 91
+sleep 16
+move 668 97
+sleep 16
+move 660 103
+sleep 16
+move 652 109
+sleep 16
+move 644 115
+sleep 16
+move 636 121
+sleep 16
+move 628 127
+sleep 16
+move 620 133
+sleep 16
+move 612 139
+sleep 16
+move 604 145
+sleep 16
+move 596 151
+sleep 16
+move 588 157
+sleep 16
+move 580 163
+sleep 16
+move 572 169
+sleep 16
+move 564 175
+sleep 16
+move 556 181
+sleep 16
+move 548 187
+sleep 16
+move 540 193
+sleep 16
+move 532 199
+sleep 16
+move 524 205
+sleep 16
+move 516 211
+sleep 16
+move 508 217
+sleep 16
+move 500 223
+sleep 16
+move 492 229
+sleep 16
+move 484 235
+sleep 16
+move 476 241
+sleep 16
+move 468 247
+sleep 16
+move 460 253
+sleep 16
+move 452 259
+sleep 16
+move 444 265
+sleep 16
+move 436 271
+sleep 16
+move 428 277
+sleep 16
+move 420 283
+sleep 16
+move 412 289
+sleep 16
+move 404 295
+sleep 16
+move 396 301
+sleep 16
+move 388 307
+sleep 16
+move 380 313
+sleep 16
+up
+sleep 1500
+shot drag-end
+changed drag-start drag-end 300 60 400 300
+type selftest wmstats
+key ret
+sleep 2000
