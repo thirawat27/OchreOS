@@ -233,6 +233,15 @@ pub mod sys {
     pub const NET_RECVFROM: usize = 144;
     /// `(fd, *mut SockAddr)`: the socket's local address and port.
     pub const NET_SOCKNAME: usize = 145;
+    /// `(fd, option, value)`: [`crate::sock::OPT_RECV_TIMEOUT`] /
+    /// [`crate::sock::OPT_SEND_TIMEOUT`] in ms (`usize::MAX`: none; 0 is
+    /// `EINVAL`; sockets start with 30 s), or [`crate::sock::OPT_NONBLOCK`]
+    /// 0/1 (reads, sends and accepts give `EAGAIN` instead of waiting).
+    pub const NET_SETOPT: usize = 146;
+    /// `(fd, how)`: [`crate::sock::SHUT_READ`], [`crate::sock::SHUT_WRITE`]
+    /// or [`crate::sock::SHUT_BOTH`] on a connected TCP socket (`ENOTCONN`
+    /// if not connected).
+    pub const NET_SHUTDOWN: usize = 147;
 }
 
 /// Flags in [`sys::DISK_LIST`] lines.
@@ -1105,6 +1114,14 @@ pub mod sock {
     pub const MAX_BACKLOG: usize = 16;
     /// Largest UDP datagram sent or received (no IP fragmentation).
     pub const MAX_DATAGRAM: usize = 1472;
+    /// `NET_SETOPT` options.
+    pub const OPT_RECV_TIMEOUT: usize = 1;
+    pub const OPT_SEND_TIMEOUT: usize = 2;
+    pub const OPT_NONBLOCK: usize = 3;
+    /// `NET_SHUTDOWN` directions.
+    pub const SHUT_READ: usize = 0;
+    pub const SHUT_WRITE: usize = 1;
+    pub const SHUT_BOTH: usize = 2;
 }
 
 /// A socket address for the `NET_*` calls.

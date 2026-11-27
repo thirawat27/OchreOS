@@ -108,6 +108,30 @@ fn main() {
                 Ok(v)
             });
             check("GET over TcpStream", page.as_ref().is_ok_and(|p| p.starts_with("HTTP/1.") && p.contains("ochre-http-ok")));
+            if let Ok(mut s) = TcpStream::connect(target.as_str()) {
+                use std::io::ErrorKind;
+                let mut b = [0u8; 16];
+                check("TCP reads wait without a limit by default", s.read_timeout().is_ok_and(|t| t.is_none()));
+                check("zero TCP timeout refused", s.set_read_timeout(Some(Duration::ZERO)).is_err_and(|e| e.kind() == ErrorKind::InvalidInput));
+                let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
+                let t = Instant::now();
+                let r = s.read(&mut b);
+                check("TCP read timeout", r.is_err() && t.elapsed() >= Duration::from_millis(250) && t.elapsed() < Duration::from_secs(3));
+                check("TCP read timeout reported", s.read_timeout().is_ok_and(|t| t == Some(Duration::from_millis(300))));
+                let _ = s.set_nonblocking(true);
+                check("TCP non-blocking read", s.read(&mut b).is_err_and(|e| e.kind() == ErrorKind::WouldBlock));
+                let _ = s.set_nonblocking(false);
+                let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+                // Half-close: the request, then shutdown(Write); the answer still arrives.
+                let mut page = String::new();
+                let half = s.write_all(b"GET / HTTP/1.0\r\nHost: test\r\n\r\n").and_then(|_| s.shutdown(std::net::Shutdown::Write)).and_then(|_| s.read_to_string(&mut page));
+                check("reading after shutdown(Write)", half.is_ok() && page.contains("ochre-http-ok"));
+                check("writing after shutdown(Write) refused", s.write(b"x").is_err());
+            }
+            if let Ok(mut s) = TcpStream::connect(target.as_str()) {
+                let mut b = [0u8; 16];
+                check("shutdown(Read): reads end at once", s.shutdown(std::net::Shutdown::Read).is_ok() && s.read(&mut b).is_ok_and(|n| n == 0));
+            }
             let host = target.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_default();
             check("closed port refused", TcpStream::connect((host.as_str(), 1)).is_err());
             check("port 0 refused", TcpStream::connect((host.as_str(), 0)).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidInput));

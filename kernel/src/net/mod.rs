@@ -89,11 +89,31 @@ struct Sock {
     bound: bool,
     /// A listening TCP socket: the sockets waiting for connections.
     backlog: Vec<SocketHandle>,
+    /// Time limits of reads and sends (ms; `u64::MAX`: none), `NET_SETOPT`.
+    recv_ms: u64,
+    send_ms: u64,
+    /// Reads and sends do not wait (`EAGAIN`).
+    nonblock: bool,
+    /// Shut down for reading: reads give end of stream.
+    rd_shut: bool,
 }
 
 impl Sock {
     fn new(pid: u32, kind: Kind, handle: SocketHandle) -> Sock {
-        Sock { pid, kind, handle, remote: None, linger_until: None, local: None, bound: false, backlog: Vec::new() }
+        Sock {
+            pid,
+            kind,
+            handle,
+            remote: None,
+            linger_until: None,
+            local: None,
+            bound: false,
+            backlog: Vec::new(),
+            recv_ms: RECV_TIMEOUT_MS,
+            send_ms: SEND_TIMEOUT_MS,
+            nonblock: false,
+            rd_shut: false,
+        }
     }
 }
 
@@ -508,8 +528,9 @@ fn wait_for<R>(deadline: u64, mut f: impl FnMut(&mut Stack) -> Option<Result<R, 
     }
 }
 
+/// The time `ms` from now (`u64::MAX`: never).
 fn deadline(ms: u64) -> u64 {
-    now_ns() + ms * 1_000_000
+    if ms == u64::MAX { u64::MAX } else { now_ns().saturating_add(ms.saturating_mul(1_000_000)) }
 }
 
 /// Wait until the interface has an address (DHCP may still be running at boot).
@@ -615,11 +636,11 @@ fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
 }
 
 /// Send from a kernel buffer; returns the number of bytes queued.
-fn send_buf(id: u32, pid: u32, data: &[u8]) -> Result<usize, isize> {
+fn send_buf(id: u32, pid: u32, data: &[u8], timeout_ms: u64) -> Result<usize, isize> {
     if data.is_empty() {
         return Ok(0);
     }
-    wait_for(deadline(SEND_TIMEOUT_MS), |s| {
+    wait_for(deadline(timeout_ms), |s| {
         let sk = match s.sock(id, pid) {
             Ok(sk) => sk,
             Err(e) => return Some(Err(e)),
@@ -661,6 +682,9 @@ fn recv_buf(id: u32, pid: u32, buf: &mut [u8], timeout_ms: u64) -> Result<usize,
             Err(e) => return Some(Err(e)),
         };
         let Some(remote) = sk.remote else { return Some(Err(-err::ENOTCONN)) };
+        if sk.rd_shut {
+            return Some(Ok(0));
+        }
         match sk.kind {
             Kind::Tcp => {
                 let t = s.sockets.get_mut::<tcp::Socket>(sk.handle);
@@ -1157,6 +1181,8 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             }
             Ok(n as isize)
         }
+        sys::NET_SETOPT => set_opt(socket_fd(a[0])?, pid, a[1], a[2]).map(|_| 0),
+        sys::NET_SHUTDOWN => shutdown(socket_fd(a[0])?, pid, a[1]).map(|_| 0),
         sys::NET_SOCKNAME => {
             let e = sock_name(socket_fd(a[0])?, pid)?;
             user::write_val(a[1], &to_sockaddr(e))?;
@@ -1258,18 +1284,85 @@ pub fn close(id: u32) {
     release(id);
 }
 
+/// A socket's read and send time limits (0 when it does not wait).
+fn limits(id: u32, pid: u32) -> Result<(u64, u64, bool), isize> {
+    with_stack(|s| s.sock(id, pid).map(|k| if k.nonblock { (0, 0, true) } else { (k.recv_ms, k.send_ms, false) }))?
+}
+
+/// A wait that ran out without waiting is "try again" for a socket that does not wait.
+fn again(r: Result<usize, isize>, nonblock: bool) -> Result<usize, isize> {
+    match r {
+        Err(e) if nonblock && e == -err::ETIMEDOUT => Err(-err::EAGAIN),
+        r => r,
+    }
+}
+
 /// recv(2) on a socket: copy at most `len` bytes to `user_buf`.
 pub fn recv(id: u32, user_buf: usize, len: usize, timeout: Option<u64>) -> Result<isize, isize> {
+    let pid = proc::current_pid();
+    let (recv_ms, _, nb) = limits(id, pid)?;
     let mut tmp = vec![0u8; len.min(IO_CHUNK)];
-    let n = recv_buf(id, proc::current_pid(), &mut tmp, timeout.unwrap_or(RECV_TIMEOUT_MS))?;
+    let n = again(recv_buf(id, pid, &mut tmp, timeout.unwrap_or(recv_ms)), nb)?;
     user::copy_to_user(user_buf, &tmp[..n])?;
     Ok(n as isize)
 }
 
 /// send(2) on a socket: queue up to `len` bytes from `user_buf`.
 pub fn send(id: u32, user_buf: usize, len: usize) -> Result<isize, isize> {
+    let pid = proc::current_pid();
+    let (_, send_ms, nb) = limits(id, pid)?;
     let data = user::read_bytes(user_buf, len.min(IO_CHUNK))?;
-    send_buf(id, proc::current_pid(), &data).map(|n| n as isize)
+    again(send_buf(id, pid, &data, send_ms), nb).map(|n| n as isize)
+}
+
+/// `NET_SETOPT`: a socket's time limits or waiting mode.
+fn set_opt(id: u32, pid: u32, opt: usize, value: usize) -> Result<(), isize> {
+    with_stack(|s| -> Result<(), isize> {
+        s.sock(id, pid)?;
+        let sk = s.socks.get_mut(&id).ok_or(-err::EBADF)?;
+        let ms = |v: usize| {
+            if v == 0 {
+                Err(-err::EINVAL)
+            } else if v == usize::MAX {
+                Ok(u64::MAX)
+            } else {
+                Ok(v as u64)
+            }
+        };
+        match opt {
+            abi::sock::OPT_RECV_TIMEOUT => sk.recv_ms = ms(value)?,
+            abi::sock::OPT_SEND_TIMEOUT => sk.send_ms = ms(value)?,
+            abi::sock::OPT_NONBLOCK if value <= 1 => sk.nonblock = value == 1,
+            _ => return Err(-err::EINVAL),
+        }
+        Ok(())
+    })?
+}
+
+/// `NET_SHUTDOWN`: stop reading (reads give end of stream), writing (the
+/// peer gets end of stream; sends fail) or both, on a connected TCP socket.
+fn shutdown(id: u32, pid: u32, how: usize) -> Result<(), isize> {
+    let r = with_stack(|s| -> Result<(), isize> {
+        let sk = s.sock(id, pid)?;
+        if how > abi::sock::SHUT_BOTH || sk.kind != Kind::Tcp || !sk.backlog.is_empty() {
+            return Err(-err::EINVAL);
+        }
+        if sk.remote.is_none() {
+            return Err(-err::ENOTCONN);
+        }
+        let h = sk.handle;
+        if how != abi::sock::SHUT_READ {
+            s.sockets.get_mut::<tcp::Socket>(h).close();
+        }
+        if how != abi::sock::SHUT_WRITE
+            && let Some(sk) = s.socks.get_mut(&id)
+        {
+            sk.rd_shut = true;
+        }
+        Ok(())
+    })?;
+    device::notify();
+    r
 }
 
 // ---- NTP -----------------------------------------------------------------------------
@@ -1286,7 +1379,7 @@ fn sntp(ip: Ipv4Address) -> Result<u64, isize> {
         connect(id, 0, IpAddress::Ipv4(ip), 123)?;
         let mut req = [0u8; 48];
         req[0] = 0x1b; // LI 0, version 3, mode 3 (client)
-        send_buf(id, 0, &req)?;
+        send_buf(id, 0, &req, SEND_TIMEOUT_MS)?;
         let mut resp = [0u8; 48];
         let n = recv_buf(id, 0, &mut resp, 3000)?;
         let secs = u32::from_be_bytes([resp[40], resp[41], resp[42], resp[43]]) as u64;

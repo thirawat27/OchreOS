@@ -1,8 +1,9 @@
 //! TCP connections and listeners, and UDP sockets, over the kernel's sockets
 //! (SOCKET, CONNECT, SEND, RECV, NET_BIND, NET_LISTEN, NET_ACCEPT,
 //! NET_SENDTO, NET_RECVFROM, NET_SOCKNAME), and name lookup (RESOLVE: one
-//! address, IPv4 or IPv6). Socket options (TTL, multicast, broadcast,
-//! keep-alive, no-delay, linger) are not available.
+//! address, IPv4 or IPv6); time limits, non-blocking mode and shutdown
+//! (NET_SETOPT, NET_SHUTDOWN). Socket options (TTL, multicast, broadcast,
+//! keep-alive, no-delay, linger) and peeking are not available.
 
 use crate::fmt;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut};
@@ -16,6 +17,31 @@ use crate::time::Duration;
 pub struct TcpStream {
     fd: usize,
     peer: SocketAddr,
+    /// Time limits as set (ms; `u64::MAX`: none), for the getters.
+    read_ms: AtomicU64,
+    write_ms: AtomicU64,
+}
+
+impl TcpStream {
+    /// A connected socket: reads and writes wait without a limit, as std
+    /// expects (the kernel's default is 30 s).
+    fn new(fd: usize, peer: SocketAddr) -> TcpStream {
+        call(abi::sys::NET_SETOPT, fd, abi::sock::OPT_RECV_TIMEOUT, usize::MAX);
+        call(abi::sys::NET_SETOPT, fd, abi::sock::OPT_SEND_TIMEOUT, usize::MAX);
+        TcpStream { fd, peer, read_ms: AtomicU64::new(u64::MAX), write_ms: AtomicU64::new(u64::MAX) }
+    }
+
+    fn set_limit(&self, opt: usize, t: Option<Duration>, keep: &AtomicU64) -> io::Result<()> {
+        let ms = timeout_ms(t)?;
+        cvt(call(abi::sys::NET_SETOPT, self.fd, opt, if ms == u64::MAX { usize::MAX } else { ms as usize }))?;
+        keep.store(ms, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn limit(keep: &AtomicU64) -> Option<Duration> {
+        let ms = keep.load(Ordering::Relaxed);
+        (ms != u64::MAX).then(|| Duration::from_millis(ms))
+    }
 }
 
 fn connect_one(addr: &SocketAddr) -> io::Result<TcpStream> {
@@ -23,7 +49,7 @@ fn connect_one(addr: &SocketAddr) -> io::Result<TcpStream> {
         return Err(io::const_error!(io::ErrorKind::InvalidInput, "port 0 cannot be connected to"));
     }
     let fd = cvt(call(abi::sys::SOCKET, abi::sock::TCP, 0, 0))?;
-    let s = TcpStream { fd, peer: *addr };
+    let s = TcpStream::new(fd, *addr);
     match addr.ip() {
         IpAddr::V4(ip) => cvt(call(abi::sys::CONNECT, fd, u32::from_be_bytes(ip.octets()) as usize, addr.port() as usize))?,
         IpAddr::V6(ip) => {
@@ -48,17 +74,17 @@ impl TcpStream {
     pub fn connect_timeout(addr: &SocketAddr, _: Duration) -> io::Result<TcpStream> {
         connect_one(addr)
     }
-    pub fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-        unsupported()
+    pub fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        self.set_limit(abi::sock::OPT_RECV_TIMEOUT, t, &self.read_ms)
     }
-    pub fn set_write_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-        unsupported()
+    pub fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        self.set_limit(abi::sock::OPT_SEND_TIMEOUT, t, &self.write_ms)
     }
     pub fn read_timeout(&self) -> io::Result<Option<Duration>> {
-        Ok(None)
+        Ok(Self::limit(&self.read_ms))
     }
     pub fn write_timeout(&self) -> io::Result<Option<Duration>> {
-        Ok(None)
+        Ok(Self::limit(&self.write_ms))
     }
     pub fn peek(&self, _: &mut [u8]) -> io::Result<usize> {
         unsupported()
@@ -90,11 +116,22 @@ impl TcpStream {
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
         sock_name(self.fd)
     }
-    pub fn shutdown(&self, _: Shutdown) -> io::Result<()> {
-        unsupported()
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        let how = match how {
+            Shutdown::Read => abi::sock::SHUT_READ,
+            Shutdown::Write => abi::sock::SHUT_WRITE,
+            Shutdown::Both => abi::sock::SHUT_BOTH,
+        };
+        cvt(call(abi::sys::NET_SHUTDOWN, self.fd, how, 0)).map(|_| ())
     }
     pub fn duplicate(&self) -> io::Result<TcpStream> {
-        cvt(call(abi::sys::DUP, self.fd, 0, 0)).map(|fd| TcpStream { fd, peer: self.peer })
+        // The descriptors share one socket, and so its settings.
+        cvt(call(abi::sys::DUP, self.fd, 0, 0)).map(|fd| TcpStream {
+            fd,
+            peer: self.peer,
+            read_ms: AtomicU64::new(self.read_ms.load(Ordering::Relaxed)),
+            write_ms: AtomicU64::new(self.write_ms.load(Ordering::Relaxed)),
+        })
     }
     pub fn set_linger(&self, _: Option<Duration>) -> io::Result<()> {
         unsupported()
@@ -123,8 +160,8 @@ impl TcpStream {
     pub fn take_error(&self) -> io::Result<Option<io::Error>> {
         Ok(None)
     }
-    pub fn set_nonblocking(&self, _: bool) -> io::Result<()> {
-        unsupported()
+    pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        cvt(call(abi::sys::NET_SETOPT, self.fd, abi::sock::OPT_NONBLOCK, on as usize)).map(|_| ())
     }
 }
 
@@ -223,7 +260,7 @@ impl TcpListener {
         let wait = if self.nonblocking.load(Ordering::Relaxed) { 0 } else { usize::MAX };
         let fd = cvt(call(abi::sys::NET_ACCEPT, self.fd, &mut a as *mut _ as usize, wait))?;
         let peer = from_abi(&a);
-        Ok((TcpStream { fd, peer }, peer))
+        Ok((TcpStream::new(fd, peer), peer))
     }
 
     pub fn duplicate(&self) -> io::Result<TcpListener> {

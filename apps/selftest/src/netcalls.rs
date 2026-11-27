@@ -36,12 +36,17 @@ fn ptr<T>(v: &T) -> usize {
 }
 
 /// Every check: (name, passed).
-pub fn checks() -> [(&'static str, bool); 3] {
+pub fn checks() -> [(&'static str, bool); 4] {
     let up = rt::net::info().up != 0;
     if !up {
         rt::log("selftest: net calls: no network card, skipped");
     }
-    [("net: listener refusals", !up || listener()), ("net: datagram refusals", !up || datagrams()), ("net: calls on other descriptors", !up || other_fds())]
+    [
+        ("net: listener refusals", !up || listener()),
+        ("net: datagram refusals", !up || datagrams()),
+        ("net: calls on other descriptors", !up || other_fds()),
+        ("net: option and shutdown refusals", !up || options()),
+    ]
 }
 
 fn listener() -> bool {
@@ -124,6 +129,40 @@ fn datagrams() -> bool {
     expect("listen on UDP", call2(sys::NET_LISTEN, u, 1), -err::EINVAL);
     close(u);
     ok.get()
+}
+
+fn options() -> bool {
+    let (Some(t), Some(u)) = (socket(sock::TCP), socket(sock::UDP)) else { return false };
+    let mut bad = alloc::vec::Vec::new();
+    for (name, got, want) in [
+        ("unknown option", call3(sys::NET_SETOPT, t, 99, 1), -err::EINVAL),
+        ("zero read time limit", call3(sys::NET_SETOPT, t, sock::OPT_RECV_TIMEOUT, 0), -err::EINVAL),
+        ("zero send time limit", call3(sys::NET_SETOPT, t, sock::OPT_SEND_TIMEOUT, 0), -err::EINVAL),
+        ("non-blocking 2", call3(sys::NET_SETOPT, t, sock::OPT_NONBLOCK, 2), -err::EINVAL),
+        ("read time limit", call3(sys::NET_SETOPT, t, sock::OPT_RECV_TIMEOUT, 500), 0),
+        ("no read time limit", call3(sys::NET_SETOPT, t, sock::OPT_RECV_TIMEOUT, usize::MAX), 0),
+        ("non-blocking on", call3(sys::NET_SETOPT, t, sock::OPT_NONBLOCK, 1), 0),
+        ("shutdown unconnected", call2(sys::NET_SHUTDOWN, t, sock::SHUT_BOTH), -err::ENOTCONN),
+        ("shutdown direction 7", call2(sys::NET_SHUTDOWN, t, 7), -err::EINVAL),
+        ("shutdown UDP", call2(sys::NET_SHUTDOWN, u, sock::SHUT_WRITE), -err::EINVAL),
+        ("option on a closed descriptor", call3(sys::NET_SETOPT, 4000, sock::OPT_NONBLOCK, 1), -err::EBADF),
+    ] {
+        if got != want {
+            bad.push(alloc::format!("{name}: {got}, expected {want}"));
+        }
+    }
+    // A non-blocking unconnected socket still says it is not connected.
+    let mut b = [0u8; 4];
+    let r = call3(sys::RECV, t, b.as_mut_ptr() as usize, 4);
+    if r != -err::ENOTCONN {
+        bad.push(alloc::format!("read on a non-blocking unconnected socket: {r}"));
+    }
+    for m in &bad {
+        rt::log(&alloc::format!("selftest: net {m}"));
+    }
+    close(t);
+    close(u);
+    bad.is_empty()
 }
 
 fn other_fds() -> bool {
