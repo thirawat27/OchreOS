@@ -222,6 +222,27 @@ ICONS["manual"] = app("#7aa7ff", "#3a4fd6", (
     '<text x="128" y="160" font-family="DejaVu Sans, sans-serif" font-size="84" font-weight="bold" fill="#3a4fd6" text-anchor="middle">?</text>'),
     lin("pages", "#ffffff", "#e6eaf1", 0, 0, 0, 1))
 
+# App Store: a shopping bag with a download arrow.
+ICONS["store"] = app("#5ab8ff", "#1f5fd6", (
+    '<path d="M98 92 Q98 56 128 56 Q158 56 158 92" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>'
+    '<path d="M62 88 H194 L184 200 Q183 210 172 210 H84 Q73 210 72 200 Z" fill="url(#bag)"/>'
+    '<path d="M128 112 V172 M104 150 L128 174 L152 150" fill="none" stroke="#1f5fd6" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>'),
+    lin("bag", "#ffffff", "#e2ebf8", 0, 0, 0, 1))
+
+# Unit Converter: a ruler and two arrows.
+ICONS["units"] = app("#ffd35c", "#e08a1f", (
+    '<rect x="52" y="76" width="152" height="52" rx="10" fill="#ffffff"/>'
+    + "".join(f'<rect x="{66 + i * 16}" y="76" width="5" height="{26 if i % 2 == 0 else 16}" rx="2" fill="#7a5a1a"/>' for i in range(9))
+    + '<path d="M70 168 H186 M166 150 L188 168 L166 186 M90 150 L68 168 L90 186" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>'))
+
+# Sudoku: a 3x3 grid with a few digits.
+ICONS["sudoku"] = app("#9b8cff", "#4b32c8", (
+    '<rect x="56" y="56" width="144" height="144" rx="16" fill="#ffffff"/>'
+    '<path d="M104 56 V200 M152 56 V200 M56 104 H200 M56 152 H200" stroke="#4b32c8" stroke-width="5"/>'
+    '<text x="80" y="94" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#2b2f36" text-anchor="middle">5</text>'
+    '<text x="176" y="142" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#2b2f36" text-anchor="middle">3</text>'
+    '<text x="128" y="190" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#e0561f" text-anchor="middle">9</text>'))
+
 # Repair & Recovery: a shield with a wrench.
 ICONS["recovery"] = app("#5ee0a8", "#14806a", (
     '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'

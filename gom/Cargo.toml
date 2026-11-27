@@ -7,4 +7,5 @@ publish = false
 
 [dependencies]
 sha256 = { path = "../libs/sha256" }
+pkg = { path = "../libs/pkg" }
 hostcmd = { workspace = true }

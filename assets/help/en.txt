@@ -21,6 +21,10 @@ Disks shows every disk and volume and checks a volume for problems. Repair & Rec
 Files, Notepad, Terminal, Browser, Photos, Paint, Music, Calculator, Clock, Calendar, Archives, Disks, System Log, Characters, Task Manager and Settings come with Ochre. Programs copied to /home/apps appear in the Start menu.
 Programs can be written in Rust or in C; see docs/C.md in the source for C.
 
+# App Store
+The App Store installs more apps, such as Unit Converter and Sudoku, and keeps them up to date: Discover lists what is offered, Installed what you have, Updates the newer versions. Installed apps appear in the Start menu and can be removed again.
+Every list of apps must be signed by a key the system trusts, and every app must be exactly the file that list names; anything else is refused. In the Terminal, pkg does the same: pkg list, pkg install NAME, pkg remove NAME, pkg upgrade, and pkg source add URL for another repository.
+
 # Clock and calendar
 Clock shows the time, world clocks, an alarm, a stopwatch and a timer. Alarms and timers ring while Clock is open, also when it is minimised.
 Calendar shows a month at a time; click a day to see its events, and add one with an optional time (HH:MM) and a description. Events are kept in /home/.calendar.

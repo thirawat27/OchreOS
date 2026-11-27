@@ -385,6 +385,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
+ "pkg",
  "rt",
  "ui",
 ]
@@ -545,6 +546,7 @@ name = "gom"
 version = "0.1.0"
 dependencies = [
  "hostcmd",
+ "pkg",
  "sha256",
 ]
 
@@ -823,6 +825,15 @@ checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
 dependencies = [
  "der",
  "spki",
+]
+
+[[package]]
+name = "pkg"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "ed25519-dalek",
+ "sha256",
 ]
 
 [[package]]
@@ -1165,6 +1176,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
+name = "store"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "pkg",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "studio3d"
 version = "0.1.0"
 dependencies = [
@@ -1180,6 +1201,15 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "sudoku"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
 
 [[package]]
 name = "syn"
@@ -1305,6 +1335,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "units"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
 
 [[package]]
 name = "universal-hash"

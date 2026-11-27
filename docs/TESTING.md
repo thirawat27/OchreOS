@@ -91,6 +91,7 @@ the whole suite.
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
 | `everyday-apps` | core | the command-line modes of Clock, Calendar, Archives, System Log, Disks, Characters and Help: valid input works, and impossible times and dates, events without text, missing events, non-archives, files that already exist, unmounted volumes, surrogate code points and empty searches are refused; a Clock timer runs out on screen |
 | `settings-pages` | core | Settings: the Accounts page refuses two different new passwords (and the password stays as it was), then Storage, Default apps, Power and Date & time are opened with the mouse (USB tablet); the self-test refuses bad switch values, odd text settings and default apps that do not handle the kind |
+| `store` | core | `pkg` installs Unit Converter from the built-in repository and runs it; refuses unknown and malformed names, removing a system program, non-HTTP sources, an index changed after signing, one signed by an untrusted key, a package whose SHA-256 differs from its index; upgrades from an HTTP source, removes; Unit Converter refuses mass→length, non-numbers and temperatures below absolute zero; Sudoku solves a puzzle, refuses a contradictory and a short grid, makes a hard puzzle with one solution; the App Store window |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
@@ -231,6 +232,7 @@ failed post check fails the case.
 | `usb-stick` | a FAT32 stick with `/hello.txt` (`hello-from-usb`) | |
 | `usb-stick-dirty` | the same, damaged by `tests/fixtures/damage_fat.py` | |
 | `home-errors` | `/home` with the error flag set and a data block freed in the bitmap | |
+| `pkg-repo` | a static HTTP server (`static_server.py`) with package repositories made from the built-in one: `good/` (Unit Converter 1.1.0), `badsig/` (index changed after signing), `otherkey/` (signed with an untrusted key), `badhash/` (Sudoku 2.0.0 whose file differs from the index) | `${HTTP_PORT}` |
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
@@ -241,9 +243,11 @@ blank extra virtio disk).
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click`, `dclick`, `down`, `up`, `device id`,
 `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
-(until it appears n times, e.g. after a reboot), `shot name`, `qmp {json}`,
-`host command` (a shell command on the host with `$OCHRE_HOME_IMG` set; in WSL on
-Windows).
+(until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
+(fails unless that area differs between screenshots `a` and `b`: catches windows that
+stop repainting), `qmp {json}`, `host command` (a shell command on the host with
+`$OCHRE_HOME_IMG` set; in WSL on Windows). Pointer moves are absolute: a case that
+clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative).
 
 **Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from

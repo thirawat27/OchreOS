@@ -229,6 +229,7 @@ pub struct ScriptEnv<'a> {
 /// | `wait text` | wait up to 30 s for `text` on the serial log; failing the run if it never comes |
 /// | `waitn n text` | wait up to 3 min until `text` appears `n` times (e.g. the second boot after a reset) |
 /// | `shot name` | screenshot to `<shots>/<name>.ppm` |
+/// | `changed a b x y w h` | fail unless the area differs between screenshots `a` and `b` (a window that stopped repainting) |
 /// | `qmp {json}` | raw QMP command (hot-plug etc.) |
 /// | `host command` | shell command on the host (in WSL on Windows) with `$OCHRE_HOME_IMG` = the data disk's ext4 partition; a non-zero exit fails the run |
 ///
@@ -283,6 +284,24 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
                 q.screendump(&env.shots.join(format!("{rest}.ppm")));
                 std::thread::sleep(Duration::from_millis(300));
             }
+            "changed" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                let ok = match parts[..] {
+                    [a, b, ..] => {
+                        let r = nums(&parts[2..].join(" "));
+                        let area = |n: &str| ppm_area(&env.shots.join(format!("{n}.ppm")), &r);
+                        match (area(a), area(b)) {
+                            (Some(x), Some(y)) => x != y,
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    println!("script line {}: the screen area did not change ({rest})", n + 1);
+                    failed.push(format!("changed {rest}"));
+                }
+            }
             "wait" => {
                 if !wait_for_text(env.log, rest, WAIT_TIMEOUT) {
                     println!("script line {}: `{rest}` did not appear on the serial log", n + 1);
@@ -310,6 +329,44 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     failed
+}
+
+/// The pixels of area `[x, y, w, h]` of a binary PPM (P6, 8-bit) screenshot;
+/// the whole image if no area is given. None if the file is not such a PPM
+/// or the area is outside it.
+pub fn ppm_area(path: &Path, r: &[i32]) -> Option<Vec<u8>> {
+    let d = fs::read(path).ok()?;
+    // Header: "P6" w h maxval, separated by whitespace, then one whitespace byte.
+    let mut fields = Vec::new();
+    let mut i = 0;
+    while fields.len() < 4 {
+        while d.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while !d.get(i)?.is_ascii_whitespace() {
+            i += 1;
+        }
+        fields.push(std::str::from_utf8(&d[start..i]).ok()?.to_string());
+    }
+    i += 1;
+    if fields[0] != "P6" || fields[3] != "255" {
+        return None;
+    }
+    let (w, h): (usize, usize) = (fields[1].parse().ok()?, fields[2].parse().ok()?);
+    let px = d.get(i..i + w * h * 3)?;
+    let (x, y, aw, ah) = match r {
+        [x, y, aw, ah, ..] => (*x as usize, *y as usize, *aw as usize, *ah as usize),
+        _ => (0, 0, w, h),
+    };
+    if x + aw > w || y + ah > h {
+        return None;
+    }
+    let mut out = Vec::with_capacity(aw * ah * 3);
+    for row in y..y + ah {
+        out.extend_from_slice(&px[(row * w + x) * 3..(row * w + x + aw) * 3]);
+    }
+    Some(out)
 }
 
 /// How long `waitn` waits (long enough for a full reboot under emulation).
@@ -352,6 +409,26 @@ fn host_step(command: &str, home: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ppm_areas() {
+        let dir = std::env::temp_dir().join(format!("gom-ppm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.ppm");
+        let mut d = b"P6\n4 3\n255\n".to_vec();
+        d.extend((0..36).map(|i| i as u8));
+        std::fs::write(&p, &d).unwrap();
+        assert_eq!(ppm_area(&p, &[1, 1, 2, 1]).unwrap(), vec![15, 16, 17, 18, 19, 20]);
+        assert_eq!(ppm_area(&p, &[]).unwrap().len(), 36);
+        assert!(ppm_area(&p, &[3, 0, 2, 1]).is_none());
+        assert!(ppm_area(&p, &[0, 2, 1, 2]).is_none());
+        std::fs::write(&p, b"P5\n1 1\n255\n\0").unwrap();
+        assert!(ppm_area(&p, &[]).is_none());
+        std::fs::write(&p, b"P6\n4 3\n255\n\0\0").unwrap();
+        assert!(ppm_area(&p, &[]).is_none());
+        assert!(ppm_area(&dir.join("missing.ppm"), &[]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

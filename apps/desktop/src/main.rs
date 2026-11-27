@@ -16,7 +16,7 @@ mod panels;
 rt::entry!(main);
 
 /// Built-in apps shown in the launcher, in order.
-const BUILTIN: [&str; 20] = [
+const BUILTIN: [&str; 21] = [
     "files",
     "terminal",
     "notepad",
@@ -25,6 +25,7 @@ const BUILTIN: [&str; 20] = [
     "clock",
     "calendar",
     "settings",
+    "store",
     "paint",
     "imageview",
     "wavplay",
@@ -73,7 +74,7 @@ const FOOTER_H: i32 = 72;
 
 /// Programs that are not shown in the launcher (system helpers and
 /// command-line tools).
-const HIDDEN: [&str; 9] = ["desktop", "selftest", "shot", "sudo", "chmod", "chown", "id", "whoami", "passwd"];
+const HIDDEN: [&str; 10] = ["desktop", "selftest", "shot", "sudo", "chmod", "chown", "id", "whoami", "passwd", "pkg"];
 
 fn scan_apps() -> Vec<AppEntry> {
     let lang = ui::lang();
@@ -93,7 +94,14 @@ fn scan_apps() -> Vec<AppEntry> {
             continue;
         }
         let n = d.name().to_string();
-        v.push(AppEntry { path: alloc::format!("/home/apps/{}", n), title: n.clone(), icon: Icon::App, name: n });
+        // Apps from the App Store carry their title (in English and Thai).
+        let title = rt::fs::read_to_string(&alloc::format!("/home/apps/.pkg/{n}/PACKAGE"))
+            .ok()
+            .and_then(|t| pkg::parse_manifest(&t).ok())
+            .filter(|m| m.name == n)
+            .map(|m| m.title_in(if lang == 1 { "th" } else { "en" }).to_string())
+            .unwrap_or_else(|| n.clone());
+        v.push(AppEntry { path: alloc::format!("/home/apps/{}", n), title, icon: icons::for_app(&n), name: n });
     }
     v
 }

@@ -60,6 +60,7 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Archives | zip, tar, tar.gz: list, extract into a new folder, pack a folder |
 | Disks, System Log | disks and volumes with a check; the kernel log and crash reports with a filter |
 | Characters, Help | every character of a Unicode block, copy one; help pages with search (English and Thai) |
+| App Store, `pkg` | install, update and remove apps from signed repositories (the one built into the system, or `http://` / `https://` sources); Unit Converter and Sudoku come from it |
 
 Keys: <kbd>Win</kbd> Start (type to search, <kbd>Enter</kbd> opens) · <kbd>Alt</kbd>+<kbd>Tab</kbd>
 switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
@@ -182,6 +183,25 @@ fn main() -> i32 {
 
 To install an app on a running system, copy its ELF into `/home/apps` (for example from
 a USB stick with Files); the Start menu picks it up within a few seconds.
+
+To offer an app through the App Store instead, add to its Cargo.toml:
+
+```toml
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Hello"
+title-th = "สวัสดี"
+summary = "Says hello"
+category = "utilities"   # games, utilities, education, graphics, office, development, other
+```
+
+The build then packs it as `hello-1.0.0-<arch>.opk` into the repository it ships in
+`/sys/pkg/repo` (and leaves `build/repo-<arch>/` to serve over HTTP) instead of `/sys/apps`.
+Packages and indexes: `libs/pkg`. The index is signed with Ed25519; the key is
+`build/pkg-signing.seed` (made on the first build; `OCHRE_PKG_KEY=<file>` uses another),
+and the system trusts the public keys in `/sys/pkg/keys`. On the device:
+`pkg list | install NAME | remove NAME | upgrade | source add URL`.
 
 Programs can also be written in C: `cargo gom cc --arch x86_64 hello.c` builds one
 against Ochre's C library, and folders under `capps/` are built into the system image.

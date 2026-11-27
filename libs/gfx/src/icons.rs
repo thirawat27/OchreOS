@@ -59,6 +59,9 @@ pub enum Icon {
     Logs,
     Characters,
     Manual,
+    Store,
+    Units,
+    Sudoku,
 }
 
 /// Icon for an application name (the ELF file name).
@@ -72,6 +75,9 @@ pub fn for_app(name: &str) -> Icon {
         "logs" => Icon::Logs,
         "charmap" => Icon::Characters,
         "manual" => Icon::Manual,
+        "store" => Icon::Store,
+        "units" => Icon::Units,
+        "sudoku" => Icon::Sudoku,
         "terminal" => Icon::Terminal,
         "notepad" => Icon::Notepad,
         "calc" => Icon::Calculator,
@@ -141,6 +147,9 @@ pub fn file_name(icon: Icon) -> &'static str {
         Icon::Logs => "logs",
         Icon::Characters => "charmap",
         Icon::Manual => "manual",
+        Icon::Store => "store",
+        Icon::Units => "units",
+        Icon::Sudoku => "sudoku",
     }
 }
 
@@ -480,6 +489,27 @@ pub fn app_name(app: &str, lang: u32) -> &str {
                 "ช่วยเหลือ"
             } else {
                 "Help"
+            }
+        }
+        "store" => {
+            if th {
+                "แอปสโตร์"
+            } else {
+                "App Store"
+            }
+        }
+        "units" => {
+            if th {
+                "แปลงหน่วย"
+            } else {
+                "Unit Converter"
+            }
+        }
+        "sudoku" => {
+            if th {
+                "ซูโดกุ"
+            } else {
+                "Sudoku"
             }
         }
         other => other,

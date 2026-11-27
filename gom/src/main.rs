@@ -33,6 +33,7 @@ mod fixtures;
 mod image;
 mod qemu;
 mod qmp;
+mod repo;
 mod suite;
 mod tar;
 

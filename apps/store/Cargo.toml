@@ -1,0 +1,24 @@
+[package]
+name = "store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The App Store (window) and `pkg` (command line) share src/ops.rs.
+[[bin]]
+name = "store"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "pkg"
+path = "src/bin/pkg.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
+pkg = { path = "../../libs/pkg" }

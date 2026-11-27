@@ -1,0 +1,26 @@
+[package]
+name = "units"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "units"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Unit Converter"
+title-th = "แปลงหน่วย"
+summary = "Length, mass, temperature, volume, area, speed, data and time"
+summary-th = "ความยาว น้ำหนัก อุณหภูมิ ปริมาตร พื้นที่ ความเร็ว ข้อมูล และเวลา"
+category = "utilities"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

@@ -1,0 +1,123 @@
+about: App Store and pkg: install from the built-in signed repository and from an HTTP source, upgrade, remove; Unit Converter and Sudoku from the store work; refused: unknown and malformed names, removing system programs, non-HTTP sources, an index changed after signing, an index signed by an untrusted key, a package that is not the one its index lists, impossible conversions and puzzles
+arch: all
+machine: usb-hid
+fixture: fresh-home, pkg-repo
+markers: selftest: PASS
+after: pkg: 2 packages available from 1 sources | pkg: installed units 1.0.0 from builtin | units: 10 km = 6.2137119224 mi | units: refused "5 kg km": cannot convert mass to length | units: refused "abc m km": not a number | units: refused "-500 C K": below absolute zero | pkg: refused: no source offers nosuch | pkg: refused: ../evil: no such file | pkg: refused: "Evil_App" is not a valid package name | pkg: refused: terminal is not installed from the App Store | pkg: refused: only http:// and https:// sources are supported | badsig refused: the index is not signed by a trusted key | otherkey refused: the index is not signed by a trusted key | pkg: refused: the package is not the one the index lists | pkg: installed sudoku 1.0.0 from builtin | sudoku: solved: one solution | sudoku: refused: the givens break a rule | sudoku: refused: a grid has 81 cells, not 80 | unique solution: true | pkg: installed units 1.1.0 from http://${HOST_IP}:${HTTP_PORT}/good | pkg: removed units | pkg: refused: units is not installed from the App Store | store: 2 apps available | store: Unit Converter 1.1.0 is installed. | sudoku: new easy game
+forbidden: panic | recovery: crash report | (pkg) killed | (store) killed | (units) killed | (sudoku) killed | pkg: installed sudoku 2.0.0 | pkg: installed units 1.1.0 from builtin
+timeout: 420
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type pkg list
+key ret
+sleep 3000
+type pkg install units
+key ret
+sleep 4000
+type units 10 km mi
+key ret
+sleep 2500
+type units 5 kg km
+key ret
+sleep 2500
+type units abc m km
+key ret
+sleep 2500
+type units -500 C K
+key ret
+sleep 2500
+type pkg install nosuch
+key ret
+sleep 3000
+type pkg install ../evil
+key ret
+sleep 2500
+type pkg install Evil_App
+key ret
+sleep 2500
+type pkg remove terminal
+key ret
+sleep 2500
+type pkg source add ftp://example.com/repo
+key ret
+sleep 2500
+type pkg source add http://${HOST_IP}:${HTTP_PORT}/badsig
+key ret
+sleep 2500
+type pkg list
+key ret
+sleep 4000
+type pkg source remove http://${HOST_IP}:${HTTP_PORT}/badsig
+key ret
+sleep 2500
+type pkg source add http://${HOST_IP}:${HTTP_PORT}/otherkey
+key ret
+sleep 2500
+type pkg list
+key ret
+sleep 4000
+type pkg source remove http://${HOST_IP}:${HTTP_PORT}/otherkey
+key ret
+sleep 2500
+type pkg source add http://${HOST_IP}:${HTTP_PORT}/badhash
+key ret
+sleep 2500
+type pkg install sudoku
+key ret
+sleep 5000
+type pkg source remove http://${HOST_IP}:${HTTP_PORT}/badhash
+key ret
+sleep 2500
+type pkg install sudoku
+key ret
+sleep 4000
+type sudoku --solve 53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79
+key ret
+sleep 3000
+type sudoku --solve 55..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..79
+key ret
+sleep 3000
+type sudoku --solve 53..7....6..195....98....6.8...6...34..8.3..17...2...6.6....28....419..5....8..7
+key ret
+sleep 2500
+type sudoku --new hard 42
+key ret
+sleep 8000
+type pkg source add http://${HOST_IP}:${HTTP_PORT}/good
+key ret
+sleep 2500
+type pkg upgrade
+key ret
+sleep 5000
+type pkg remove units
+key ret
+sleep 2500
+type pkg remove units
+key ret
+sleep 2500
+type store sudoku
+key ret
+sleep 6000
+shot store
+move 348 207
+click
+sleep 800
+move 735 269
+click
+sleep 5000
+shot store-installed
+changed store store-installed 240 100 980 560
+move 348 173
+click
+sleep 800
+move 719 269
+click
+sleep 6000
+shot sudoku
+changed store-installed sudoku 240 100 980 560

@@ -15,3 +15,4 @@ abi = { workspace = true }
 rt = { path = "../../libs/rt" }
 ui = { path = "../../libs/ui" }
 gfx = { path = "../../libs/gfx" }
+pkg = { path = "../../libs/pkg" }

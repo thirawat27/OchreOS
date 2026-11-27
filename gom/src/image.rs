@@ -134,10 +134,25 @@ fn strip(path: &Path) -> Option<Vec<u8>> {
 pub fn build_initrd(arch: Arch, apps: &[(String, PathBuf)]) -> PathBuf {
     let mut tar = Tar::new();
     tar.add_dir("apps");
+    let mut store = Vec::new();
     for (name, path) in apps {
         let data = strip(path).unwrap_or_else(|| fs::read(path).unwrap_or_else(|e| panic!("missing app binary {}: {e}", path.display())));
-        tar.add_file(&format!("apps/{name}"), &data);
+        if crate::repo::store_meta(name).is_some() {
+            // Offered by the App Store instead of being part of the system.
+            store.push((name.clone(), path.clone(), data));
+        } else {
+            tar.add_file(&format!("apps/{name}"), &data);
+        }
     }
+    // The built-in package repository and the key that signs it.
+    let seed = crate::repo::signing_seed();
+    let repo_dir = crate::repo::builtin_repo_dir(arch);
+    crate::repo::write_repo(&repo_dir, "Ochre (built in)", &crate::repo::store_packages(arch, &store), &seed);
+    tar.add_dir("pkg");
+    tar.add_dir("pkg/repo");
+    add_tree(&mut tar, &repo_dir, "pkg/repo");
+    tar.add_dir("pkg/keys");
+    tar.add_file("pkg/keys/ochre-build.pub", pkg::key_text(&pkg::public_key(&seed)).as_bytes());
     // Static assets (fonts, icons, sounds, dictionaries, translations).
     add_tree(&mut tar, &root().join("assets"), "");
     // What the installer copies to an installed disk's boot partition (the

@@ -1,0 +1,14 @@
+[package]
+name = "pkg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Ochre packages (.opk) and repositories: manifests, signed indexes
+# (Ed25519, RFC 8032), SHA-256 of every package, and the refusals a package
+# from the network needs. no_std + alloc; the build tool makes repositories
+# with it, the App Store and `pkg` read them.
+[dependencies]
+archive = { path = "../archive" }
+sha256 = { path = "../sha256" }
+ed25519-dalek = { version = "3", default-features = false }

@@ -182,6 +182,11 @@ pub struct Window {
     /// area to the shared surface, so the compositor never shows a
     /// half-drawn frame.
     back: Vec<Px>,
+    /// `canvas()` was used since the last `present`: if nothing was
+    /// invalidated, the whole window is presented (an app that forgets to
+    /// invalidate still shows what it drew; apps that invalidate only the
+    /// part they changed keep their smaller updates).
+    drawn: bool,
 }
 
 impl Window {
@@ -218,6 +223,7 @@ impl Window {
             glass: flags & abi::win::GLASS != 0,
             cancel_close: false,
             back: Vec::new(),
+            drawn: false,
         }
     }
 
@@ -226,6 +232,7 @@ impl Window {
     }
 
     pub fn canvas(&mut self) -> Canvas<'_> {
+        self.drawn = true;
         let stride = self.raw.stride as usize;
         let need = stride * self.height.max(1) as usize;
         if self.back.len() < need {
@@ -260,6 +267,9 @@ impl Window {
     }
 
     pub fn present(&mut self) {
+        if core::mem::take(&mut self.drawn) && self.dirty.is_empty() {
+            self.dirty = self.bounds();
+        }
         if !self.dirty.is_empty() {
             let r = self.dirty.intersect(&self.bounds());
             let stride = self.raw.stride as usize;
