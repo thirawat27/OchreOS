@@ -361,9 +361,50 @@ pub fn textured_quad_faded(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride
 
 #[allow(clippy::too_many_arguments)]
 fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f32); 4], opacity: u32, bilinear: bool, fade: Option<(i32, i32)>) {
+    quad_impl(c, src, sw, sh, sstride, q, opacity, bilinear, fade, true, (1, 1));
+}
+
+/// [`textured_quad_ex`] / [`textured_quad_faded`] at a lower resolution: one
+/// sample per `block` (columns, rows) of 1 or 2 pixels, copied into the block.
+/// For pictures seen for a single frame (a moving carousel) or faint ones
+/// (reflections), where half or a quarter of the work is not noticed.
+#[allow(clippy::too_many_arguments)]
+pub fn textured_quad_blocks(
+    c: &mut Canvas,
+    src: &[Px],
+    sw: i32,
+    sh: i32,
+    sstride: i32,
+    q: &[(f32, f32); 4],
+    opacity: u32,
+    bilinear: bool,
+    fade: Option<(i32, i32)>,
+    block: (i32, i32),
+) {
+    quad_impl(c, src, sw, sh, sstride, q, opacity, bilinear, fade, true, (block.0.clamp(1, 2), block.1.clamp(1, 2)));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn quad_impl(
+    c: &mut Canvas,
+    src: &[Px],
+    sw: i32,
+    sh: i32,
+    sstride: i32,
+    q: &[(f32, f32); 4],
+    opacity: u32,
+    bilinear: bool,
+    fade: Option<(i32, i32)>,
+    runs: bool,
+    block: (i32, i32),
+) {
     if sw <= 1 || sh <= 1 || opacity == 0 || src.len() < ((sh - 1) * sstride + sw) as usize {
         return;
     }
+    let (bx, by) = block;
+    // Pictures drawn in blocks are seen for a frame: longer spans halve the
+    // perspective divisions.
+    let span = if bx > 1 || by > 1 { 2 * SPAN } else { SPAN };
     let Some(inv) = invert3(&square_to_quad(q)) else { return };
     let minx = q.iter().map(|p| p.0).fold(f32::MAX, |a, b| if b < a { b } else { a });
     let maxx = q.iter().map(|p| p.0).fold(f32::MIN, |a, b| if b > a { b } else { a });
@@ -385,8 +426,10 @@ fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f
         if d <= 0.0 && !(d < 0.0 && inv[8] < 0.0) {
             return None;
         }
-        let u = (inv[0] * x + inv[1] * y + inv[2]) / d;
-        let v = (inv[3] * x + inv[4] * y + inv[5]) / d;
+        // One division (slow where floating point is emulated), two products.
+        let r = 1.0 / d;
+        let u = (inv[0] * x + inv[1] * y + inv[2]) * r;
+        let v = (inv[3] * x + inv[4] * y + inv[5]) * r;
         if !(u.is_finite() && v.is_finite()) {
             return None;
         }
@@ -400,7 +443,20 @@ fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f
     let aa = ((256.0 / scale_x.max(0.05)) as i64).clamp(64, 256 * 16);
     let stride = c.stride;
     let op_full = opacity.min(65535) as u64;
-    for y in bb.y..bb.bottom() {
+    // A convex quad (any card in front of the eye) covers one run per row:
+    // walk only that run (plus an anti-aliasing margin), not the whole box.
+    let convex = runs && is_convex(q);
+    // The soft edge is `aa` texel units wide: in screen pixels at most that
+    // many texels at the largest on-screen texel size.
+    let texel_px = {
+        let len = |a: (f32, f32), b: (f32, f32)| sqrt((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1));
+        let ux = len(q[0], q[1]).max(len(q[3], q[2])) / sw as f32;
+        let vy = len(q[0], q[3]).max(len(q[1], q[2])) / sh as f32;
+        ux.max(vy)
+    };
+    let margin = (aa as f32 / 256.0 * texel_px).min(1.0e6) + 2.0;
+    for y in (bb.y..bb.bottom()).step_by(by as usize) {
+        let rows = by.min(bb.bottom() - y);
         let op1 = match fade {
             Some((top, bottom)) if bottom > top => {
                 let f = ((bottom - y).clamp(0, bottom - top) as u64 * 65536) / (bottom - top) as u64;
@@ -413,26 +469,62 @@ fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f
         }
         let yc = y as f32 + 0.5;
         let row = (y * stride) as usize;
-        let mut x0 = bb.x;
-        while x0 < bb.right() {
-            let x1 = (x0 + SPAN).min(bb.right());
+        let (run_l, run_r) = if convex {
+            match row_run(q, yc, margin) {
+                // Spans stay on the box's grid of SPAN pixels, so the
+                // perspective divisions fall where they would without runs.
+                Some((l, r)) => {
+                    let l = (floor(l) as i32).clamp(bb.x, bb.right());
+                    (bb.x + (l - bb.x) / span * span, (floor(r) as i32 + 1).clamp(bb.x, bb.right()))
+                }
+                None => continue,
+            }
+        } else {
+            (bb.x, bb.right())
+        };
+        let mut x0 = run_l;
+        // The texel at a span's end is the next span's start: divide once.
+        let mut start = uv(x0 as f32 + 0.5, yc);
+        while x0 < run_r {
+            // The span keeps its full length for interpolation; drawing stops
+            // at the run's end.
+            let x1 = (x0 + span).min(bb.right());
             let n = (x1 - x0) as i64;
-            let (Some((u0, v0)), Some((u1, v1))) = (uv(x0 as f32 + 0.5, yc), uv(x1 as f32 + 0.5, yc)) else {
+            let end = uv(x1 as f32 + 0.5, yc);
+            let (Some((u0, v0)), Some((u1, v1))) = (start, end) else {
+                start = end;
                 x0 = x1;
                 continue;
             };
+            start = end;
             // 16 extra fraction bits for the steps.
             let (mut u, mut v) = (u0 << 16, v0 << 16);
             let (du, dv) = (((u1 - u0) << 16) / n, ((v1 - v0) << 16) / n);
-            for x in x0..x1 {
-                let (uu, vv) = (u >> 16, v >> 16);
-                u += du;
-                v += dv;
-                if uu <= -aa || vv <= -aa || uu >= tw + aa || vv >= th + aa {
-                    continue;
+            let xe = x1.min(run_r);
+            // u and v are linear along a span: when both ends are a full soft
+            // edge inside the texture, every pixel between is too.
+            let deep = |u: i64, v: i64| u >= aa / 2 && v >= aa / 2 && u <= tw - aa / 2 && v <= th - aa / 2;
+            let last = ((xe - 1 - x0) / bx * bx) as i64;
+            let inside = deep(u0, v0) && deep(u0 + ((((u1 - u0) << 16) / n * last) >> 16), v0 + ((((v1 - v0) << 16) / n * last) >> 16));
+            let (su, sv) = (du * bx as i64, dv * bx as i64);
+            let mut x = x0 - bx;
+            loop {
+                x += bx;
+                if x >= xe {
+                    break;
                 }
-                let edge = (uu + aa / 2).min(tw + aa / 2 - uu).min(vv + aa / 2).min(th + aa / 2 - vv);
-                let cov = if edge >= aa { 65535 } else { (edge.max(0) * 65535 / aa) as u32 };
+                let (uu, vv) = (u >> 16, v >> 16);
+                u += su;
+                v += sv;
+                let cov = if inside {
+                    65535
+                } else {
+                    if uu <= -aa || vv <= -aa || uu >= tw + aa || vv >= th + aa {
+                        continue;
+                    }
+                    let edge = (uu + aa / 2).min(tw + aa / 2 - uu).min(vv + aa / 2).min(th + aa / 2 - vv);
+                    if edge >= aa { 65535 } else { (edge.max(0) * 65535 / aa) as u32 }
+                };
                 let uc = uu.clamp(0, tw);
                 let vc = vv.clamp(0, th);
                 let tx0 = (uc >> 8) as i32;
@@ -456,17 +548,69 @@ fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f
                 };
                 // Alpha x opacity x coverage with shifts (exact at full opacity and coverage).
                 let a16 = ((((color::a(p) as u64 * op1) >> 16) * (cov as u64 + 1)) >> 16) as u16;
-                let dst = &mut c.buf[row + x as usize];
-                if a16 == 0xffff {
-                    *dst = p;
-                } else if a16 >= 0x100 {
-                    // 8-bit weights with the two-lane integer blend.
-                    *dst = crate::lerp8(*dst, p | color::OPAQUE, (a16 >> 8) as u64);
+                if a16 < 0x100 {
+                    continue;
+                }
+                let cols = bx.min(xe - x) as usize;
+                for dy in 0..rows {
+                    let at = row + (dy * stride) as usize + x as usize;
+                    for dst in &mut c.buf[at..at + cols] {
+                        if a16 == 0xffff {
+                            *dst = p;
+                        } else {
+                            // 8-bit weights with the two-lane integer blend.
+                            *dst = crate::lerp8(*dst, p | color::OPAQUE, (a16 >> 8) as u64);
+                        }
+                    }
                 }
             }
             x0 = x1;
         }
     }
+}
+
+/// True for a strictly convex quad (corners in order, either winding).
+fn is_convex(q: &[(f32, f32); 4]) -> bool {
+    let mut sign = 0.0f32;
+    for i in 0..4 {
+        let (a, b, c) = (q[i], q[(i + 1) % 4], q[(i + 2) % 4]);
+        let cr = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        if !cr.is_finite() || cr == 0.0 || (sign != 0.0 && (cr > 0.0) != (sign > 0.0)) {
+            return false;
+        }
+        sign = cr;
+    }
+    true
+}
+
+/// The x range a convex quad covers on row `y`, widened by `m` pixels on each
+/// side; rows within `m` above or below the quad get the range of its nearest
+/// row. None when the row is farther away than that.
+fn row_run(q: &[(f32, f32); 4], y: f32, m: f32) -> Option<(f32, f32)> {
+    let miny = q.iter().map(|p| p.1).fold(f32::MAX, |a, b| if b < a { b } else { a });
+    let maxy = q.iter().map(|p| p.1).fold(f32::MIN, |a, b| if b > a { b } else { a });
+    if y < miny - m || y > maxy + m {
+        return None;
+    }
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    // Sample the row itself and the rows m above and below (an edge's slope can
+    // move the covered run by up to its run within that height).
+    for yy in [y - m, y, y + m] {
+        let yy = yy.clamp(miny, maxy);
+        for i in 0..4 {
+            let (a, b) = (q[i], q[(i + 1) % 4]);
+            let (y0, y1) = if a.1 <= b.1 { (a.1, b.1) } else { (b.1, a.1) };
+            if yy < y0 || yy > y1 {
+                continue;
+            }
+            let x = if b.1 == a.1 { a.0 } else { a.0 + (b.0 - a.0) * (yy - a.1) / (b.1 - a.1) };
+            let (l, r) = if b.1 == a.1 { (a.0.min(b.0), a.0.max(b.0)) } else { (x, x) };
+            lo = lo.min(l);
+            hi = hi.max(r);
+        }
+    }
+    (lo <= hi).then_some((lo - m, hi + m))
 }
 
 // ---- meshes ---------------------------------------------------------------------------
@@ -966,6 +1110,71 @@ mod tests {
             let covered = |v: &[Px]| v.iter().filter(|&&p| p & 0xffff > 0x8000).count() as i64;
             let (na, nb) = (covered(&ca), covered(&cb));
             assert!((na - nb).abs() * 100 <= nb, "ry {ry}: covered {na} vs {nb}");
+        }
+    }
+
+    #[test]
+    fn row_runs_change_no_pixels() {
+        // A texture with transparent and opaque texels, drawn at many angles,
+        // mirrored (reflections), faded and on odd shapes: walking only each
+        // row's run must give exactly the picture of walking the whole box.
+        let (sw, sh) = (61, 43);
+        let src: Vec<Px> =
+            (0..sw * sh).map(|i| color::argb8(0xff00_0000u32.wrapping_sub(((i % 7) as u32) << 28) | (i as u32).wrapping_mul(2654435761) >> 8)).collect();
+        let (w, h) = (320, 240);
+        let mut quads: Vec<[(f32, f32); 4]> = Vec::new();
+        for k in 0..24 {
+            let ry = -1.3 + k as f32 * 0.11;
+            let q = card_corners(sw as f32, sh as f32, 160.0 + k as f32 * 1.7, 100.0, 0.0, ry, 2.4, 1400.0);
+            quads.push(q);
+            quads.push([(q[0].0, 380.0 - q[0].1), (q[1].0, 380.0 - q[1].1), (q[2].0, 380.0 - q[2].1), (q[3].0, 380.0 - q[3].1)]);
+        }
+        quads.push([(10.5, 10.25), (300.0, 30.0), (280.75, 200.5), (40.0, 220.0)]);
+        quads.push([(-50.0, -40.0), (400.0, 10.0), (350.0, 300.0), (-20.0, 260.0)]); // larger than the canvas
+        quads.push([(100.0, 100.0), (101.0, 100.0), (101.0, 101.0), (100.0, 101.0)]); // one pixel
+        quads.push([(50.0, 50.0), (250.0, 50.0), (60.0, 180.0), (240.0, 180.0)]); // crossed (not convex)
+        for (n, q) in quads.iter().enumerate() {
+            for (bilinear, fade) in [(true, None), (false, None), (false, Some((120, 200)))] {
+                let mut a = vec![color::hex(0x204060); (w * h) as usize];
+                let mut b = a.clone();
+                quad_impl(&mut Canvas::new(&mut a, w, h, w), &src, sw, sh, sw, q, 50000, bilinear, fade, true, (1, 1));
+                quad_impl(&mut Canvas::new(&mut b, w, h, w), &src, sw, sh, sw, q, 50000, bilinear, fade, false, (1, 1));
+                let diff = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+                assert_eq!(diff, 0, "quad {n} {q:?} bilinear {bilinear} fade {fade:?}: {diff} pixels differ");
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_copy_their_sample() {
+        // One colour: a block-drawn card matches the full one inside, the
+        // edges differ by at most a block, and hostile shapes are harmless.
+        let (sw, sh) = (40, 30);
+        let src = vec![color::hex(0xc06030); (sw * sh) as usize];
+        let (w, h) = (300, 200);
+        for k in 0..12 {
+            let q = card_corners(sw as f32, sh as f32, 150.0, 100.0, 0.0, -1.1 + k as f32 * 0.2, 4.0, 1400.0);
+            for block in [(2, 1), (2, 2)] {
+                let mut full = vec![color::hex(0x101010); (w * h) as usize];
+                let mut low = full.clone();
+                textured_quad_blocks(&mut Canvas::new(&mut full, w, h, w), &src, sw, sh, sw, &q, 65535, false, None, (1, 1));
+                textured_quad_blocks(&mut Canvas::new(&mut low, w, h, w), &src, sw, sh, sw, &q, 65535, false, None, block);
+                let card = |b: &[Px]| b.iter().filter(|&&p| p == color::hex(0xc06030)).count();
+                let (nf, nl) = (card(&full), card(&low));
+                assert!(nf > 5000, "k {k}: card not drawn");
+                assert!(nl.abs_diff(nf) * 100 <= nf * 4, "k {k} {block:?}: {nl} vs {nf} card pixels");
+            }
+        }
+        let mut buf = vec![0 as Px; 64 * 64];
+        let odd = [
+            [(0.0, 0.0), (63.0, 0.0), (63.0, 63.0), (0.0, 63.0)],
+            [(-1e30, 5.0), (1e30, 5.0), (3.0, 1e30), (3.0, -1e30)],
+            [(f32::NAN, 0.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)],
+        ];
+        for q in &odd {
+            for block in [(2, 2), (0, 9), (-3, 2)] {
+                textured_quad_blocks(&mut Canvas::new(&mut buf, 63, 63, 64), &src, sw, sh, sw, q, 65535, true, Some((10, 60)), block);
+            }
         }
     }
 

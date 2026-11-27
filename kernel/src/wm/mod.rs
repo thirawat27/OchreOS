@@ -1997,11 +1997,11 @@ impl Wm {
     }
 
     fn close_switcher(&mut self, activate: bool) {
-        if let Some(sw) = self.switcher.take()
-            && activate
-            && let Some(id) = sw.selected_id()
-        {
-            self.activate(id);
+        if let Some(sw) = self.switcher.take() {
+            klog!("wm: switcher: {}", sw.profile());
+            if activate && let Some(id) = sw.selected_id() {
+                self.activate(id);
+            }
         }
         self.damage_all();
     }

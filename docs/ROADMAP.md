@@ -80,7 +80,7 @@ State on 2026-11-27. `main` = `b3b4682` (CI green); branch `main-0tphh2` is ahea
 | Item | State | Next step |
 |---|---|---|
 | Pointer drawn by the compositor, gliding window drags (`74dbe24`) | done, in `main` | — |
-| Faster Alt+Tab switcher and 3D quads (`f6db101`) | `libs/gfx` span-based `textured_quad` (host: about 2.5x faster, tested against the old version), snapshots shrunk once, cached backdrop, faded nearest-texel reflections; `tests/cases/switcher.test` written | passes on both arches; also nothing is drawn under the switcher now. Under software emulation (TCG) a switcher frame still takes about 150 ms (cards and reflections are about 1.7 million pixels); natively about 8 ms. Next: draw the cards from smaller textures or at half resolution while the carousel moves |
+| Faster Alt+Tab switcher and 3D quads | done. Under software emulation (TCG) a switcher frame went from about 260 ms to about 110 ms (x86_64 and aarch64; the switcher logs `wm: switcher: N frames, per frame: backdrop / reflections / shadows / cards / text` when it closes): each row of a quad walks only the run the quad covers (pixel-identical, host test), one perspective division per span end instead of two, reflections sampled once per 2x2 pixels, cards while the carousel moves once per 2x1 pixels with the nearest texel and 32-pixel spans; the frame at rest is drawn in full and filtered. Natively a frame takes a few ms | the cards' blending (side cards are translucent) is most of what is left |
 | `BUG: sleeping lock waited on with interrupts off` | fixed (bug table) | — |
 | Rust `std` phase 2 | done (row 11b) | listening sockets and UDP for std programs |
 | Browser engine `libs/web` | done (row in *After the core*) | floats, positioning, JPEG images, forms |

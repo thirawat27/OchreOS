@@ -30,6 +30,9 @@ pub struct Switcher {
     /// The dimmed backdrop with the floor's fade, made once the opening
     /// animation is over (it does not change while the switcher is open).
     bg: Vec<Px>,
+    /// Time spent per part of the picture (ns): backdrop, reflections, shadows,
+    /// cards, text; and frames drawn. Logged when the switcher closes.
+    pub prof: [u64; 6],
 }
 
 /// Largest card texture: snapshots are scaled down to this once, instead of
@@ -58,7 +61,7 @@ const OPEN_NS: u64 = 220_000_000;
 
 impl Switcher {
     pub fn new(snaps: Vec<Snap>, sel: usize, now: u64) -> Switcher {
-        Switcher { pos: sel as f32, snaps, sel, opened: now, hit: Vec::new(), bg: Vec::new() }
+        Switcher { pos: sel as f32, snaps, sel, opened: now, hit: Vec::new(), bg: Vec::new(), prof: [0; 6] }
     }
 
     pub fn step(&mut self, d: i32) {
@@ -94,6 +97,14 @@ impl Switcher {
         let shade = color::hex(if dark { 0x0b0d12 } else { 0x1a1d24 });
         // Dimmed backdrop and the floor's fade: drawn while opening, then
         // kept and copied.
+        let now_ns = crate::hal::now_ns;
+        let mut t = now_ns();
+        let mut lap = |slot: usize, prof: &mut [u64; 6]| {
+            let n = now_ns();
+            prof[slot] += n - t;
+            t = n;
+        };
+        self.prof[5] += 1;
         let full = Rect::new(0, 0, w, h);
         let stride = c.stride;
         if t_open >= 1.0 && self.bg.len() == (w * h) as usize && stride == w && c.clip() == full {
@@ -110,6 +121,11 @@ impl Switcher {
                 self.bg = c.buf[..(w * h) as usize].to_vec();
             }
         }
+        lap(0, &mut self.prof);
+        // While the carousel moves (or opens) each picture is on screen for a
+        // frame: cards are sampled once per two pixels (nearest texel); the
+        // frame at rest is drawn in full and filtered.
+        let at_rest = t_open >= 1.0 && self.pos == self.sel as f32;
         let card_w = w as f32 * 0.36;
         let spacing = card_w * 0.42;
         // Draw from the farthest to the nearest so the centre card is on top.
@@ -145,8 +161,9 @@ impl Switcher {
                 (q[2].0, 2.0 * floor_y - q[2].1), // texture bottom -> touches the floor
                 (q[3].0, 2.0 * floor_y - q[3].1),
             ];
-            // Faint, nearest-texel sampling, fading out towards the bottom.
-            g3d::textured_quad_faded(
+            // Faint: nearest texel, one sample per 2x2 pixels, fading out
+            // towards the bottom.
+            g3d::textured_quad_blocks(
                 c,
                 &s.px,
                 s.w,
@@ -155,12 +172,16 @@ impl Switcher {
                 &refl_quad,
                 opacity / 4,
                 false,
-                (floor_y as i32, floor_y as i32 + ((h as f32 - floor_y) * 0.55) as i32),
+                Some((floor_y as i32, floor_y as i32 + ((h as f32 - floor_y) * 0.55) as i32)),
+                (2, 2),
             );
+            lap(1, &mut self.prof);
             // shadow + card
             let bb = super::anim::bbox(&q, 0);
             c.shadow(bb, 12, 26, 10, color::alpha(color::BLACK, (120.0 * z_fade * t_open) as u8));
-            g3d::textured_quad(c, &s.px, s.w, s.h, s.w, &q, opacity);
+            lap(2, &mut self.prof);
+            let block = if at_rest { (1, 1) } else { (2, 1) };
+            g3d::textured_quad_blocks(c, &s.px, s.w, s.h, s.w, &q, opacity, at_rest, None, block);
             if i == self.sel {
                 // accent ring around the selected card
                 let r = bb;
@@ -168,6 +189,7 @@ impl Switcher {
                 c.round_rect_outline(Rect::new(r.x - 2, r.y - 2, r.w + 4, r.h + 4), 13, color::alpha(accent, (230.0 * t_open) as u8));
             }
             self.hit.push((i, bb));
+            lap(3, &mut self.prof);
         }
         // Title of the selected window.
         if let Some(s) = self.snaps.get(self.sel) {
@@ -186,6 +208,22 @@ impl Switcher {
             let tw = fonts.measure(msg, 18.0, text::Style::Bold);
             fonts.draw(c, w / 2 - tw / 2, h / 2 - 12, msg, 18.0, text::Style::Bold, color::alpha(color::WHITE, 220));
         }
+        lap(4, &mut self.prof);
+    }
+
+    /// One line: average time per frame of each part, in microseconds.
+    pub fn profile(&self) -> alloc::string::String {
+        let n = self.prof[5].max(1);
+        let us = |i: usize| self.prof[i] / n / 1000;
+        alloc::format!(
+            "{} frames, per frame: backdrop {} us, reflections {} us, shadows {} us, cards {} us, text {} us",
+            self.prof[5],
+            us(0),
+            us(1),
+            us(2),
+            us(3),
+            us(4)
+        )
     }
 
     /// Card under the pointer (topmost first: the last drawn is the nearest).
