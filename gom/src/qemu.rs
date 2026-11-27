@@ -150,6 +150,8 @@ pub struct Machine {
     /// Extra kernel command line words (the suite's `cmdline=`; the boot
     /// image is rebuilt with them for the case).
     pub cmdline: Option<String>,
+    /// An entropy device (virtio-rng-pci): `on`, or `slow` (8 bytes per 2 s).
+    pub rng: Option<String>,
 }
 
 impl Machine {
@@ -178,6 +180,7 @@ impl Machine {
             extra_disk: None,
             boot_from: None,
             cmdline: None,
+            rng: var("OCHRE_RNG"),
         }
     }
 
@@ -449,6 +452,18 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     });
     a.extend(net);
     let mut push = |s: &str| a.push(s.to_string());
+    // Entropy device; `slow` is rate-limited by QEMU (8 bytes every 2 s).
+    match m.rng.as_deref() {
+        None => {}
+        Some("slow") => {
+            push("-device");
+            push("virtio-rng-pci,max-bytes=8,period=2000");
+        }
+        Some(_) => {
+            push("-device");
+            push("virtio-rng-pci");
+        }
+    }
     // Sound: HD Audio on x86_64, virtio-sound on AArch64.
     push("-audiodev");
     push(&format!("{},id=snd0", m.audio_backend(headless)));

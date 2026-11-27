@@ -1,8 +1,9 @@
 //! Kernel random numbers: a ChaCha20-based CSPRNG with fast key erasure.
 //!
 //! Seeded at boot from the CPU's hardware generator when present (RDSEED /
-//! RDRAND on x86, RNDR on ARMv8.5) plus timer jitter, and continuously
-//! stirred with interrupt timestamps. Used by `GETRANDOM` (TLS keys,
+//! RDRAND on x86, RNDR on ARMv8.5) plus timer jitter, continuously stirred
+//! with interrupt timestamps, and reseeded from an entropy device when
+//! there is one (virtio-rng, [`add_seed`]). Used by `GETRANDOM` (TLS keys,
 //! ...).
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -105,6 +106,28 @@ fn seed(st: &mut State) {
     }
     st.seeded = true;
     klog!("random: seeded ({})", if crate::arch::hw_random().is_some() { "hardware RNG + jitter" } else { "timer jitter" });
+}
+
+/// Mix bytes from an entropy device into the generator's key. The input is
+/// combined with the secret key and the result run through ChaCha20, so a
+/// device that returns predictable or chosen bytes adds nothing but takes
+/// nothing away either.
+pub fn add_seed(bytes: &[u8]) {
+    let mut st = STATE.lock();
+    if !st.seeded {
+        seed(&mut st);
+    }
+    for chunk in bytes.chunks(32) {
+        let mut k = st.key;
+        for (i, b) in chunk.iter().enumerate() {
+            k[i / 4] ^= (*b as u32) << (8 * (i % 4));
+        }
+        let block = chacha20_block(&k, st.counter, [0x7365_6564, 0x6465_7669]);
+        st.counter = st.counter.wrapping_add(1);
+        for i in 0..8 {
+            st.key[i] = u32::from_le_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
+        }
+    }
 }
 
 /// Fill `buf` with random bytes.

@@ -87,6 +87,8 @@ the whole suite.
 | `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
 | `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
 | `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
+| `rng-virtio` | compatibility | a virtio entropy device is found and 64 bytes are mixed into the kernel's random generator; the self-test's `getrandom` check passes |
+| `rng-slow` | compatibility | a rate-limited entropy device (8 bytes per 2 s): the short answer is mixed in and reported, nothing waits for the rest |
 | `net-usb-spare` | core | a PCI card and the USB adapter: the PCI card (link up) stays in use and the adapter is a spare; with the PCI cable pulled the adapter takes over and serves HTTP; when it is unplugged the PCI card (cable back) is used again |
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
@@ -251,7 +253,8 @@ failed post check fails the case.
 `disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
 `usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
 each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
-`gpu=std|virtio`, `smp=N`, `audio=hda|ac97|virtio|none`,
+`gpu=std|virtio`, `smp=N`, `audio=hda|ac97|virtio|none`, `rng` (a virtio entropy device) or
+`rng=slow` (rate-limited to 8 bytes per 2 s),
 `boot=normal|verbose|safe|recovery|install`, `cmdline=<word>` (added to the kernel command
 line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
 extra virtio disk).

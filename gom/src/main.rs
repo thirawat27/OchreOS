@@ -3,7 +3,7 @@
 //! Commands:
 //!   build   [--arch A|all] [--debug]         kernel + apps + initrd + boot image
 //!   run     [--arch A] [--smp N] [--mem M] [--headless] [--gpu std|virtio] [--disk virtio|ahci|nvme|ide]
-//!           [--net e1000|virtio|rtl8139|none] [--audio hda|ac97|virtio|none]
+//!           [--net none|CARD[+CARD..]] (CARD: e1000|virtio|rtl8139|usb) [--audio hda|ac97|virtio|none]
 //!   debug   [--arch A]                       like run, with a GDB stub on :1234, CPU halted
 //!   test    [--arch A|all] [--board rpi4]    one headless boot test (serial markers + screenshot)
 //!   suite   [--arch A|all] [--only a,b] [--skip a,b] [--list] [--no-build]
@@ -20,7 +20,7 @@
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
 //! OCHRE_QEMU_DIR, OCHRE_ACCEL, OCHRE_GIC=2|3, OCHRE_ACPI=off, OCHRE_CPU,
-//! OCHRE_USB_HID=1, OCHRE_USB_HUB=1, OCHRE_NETDEV, OCHRE_AUDIO, OCHRE_AUDIO_DEV,
+//! OCHRE_USB_HID=1, OCHRE_USB_HUB=1, OCHRE_NETDEV, OCHRE_RNG=on|slow, OCHRE_AUDIO, OCHRE_AUDIO_DEV,
 //! OCHRE_AUDIO_WAV, OCHRE_TEST_MARKERS, OCHRE_TEST_MARKERS_AFTER,
 //! OCHRE_TEST_SCRIPT, OCHRE_BOOT_SHOTS, OCHRE_HANG_DUMP, OCHRE_BOOT_ENTRY
 //! (normal|verbose|safe|recovery), OCHRE_RPI4_FIRMWARE.

@@ -177,6 +177,9 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
                 fs::File::create(&p).and_then(|f| f.set_len(mb << 20)).map_err(|e| format!("{}: {e}", p.display()))?;
                 m.extra_disk = Some(p);
             }
+            Some(("rng", v)) if v == "on" || v == "slow" => m.rng = Some(v.into()),
+            Some(("rng", v)) => return Err(format!("bad rng '{v}' (on or slow)")),
+            None if item == "rng" => m.rng = Some("on".into()),
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
             None if item == "gic2" => m.gic = Some("2".into()),
@@ -423,6 +426,14 @@ home-file /a.txt hi there
         for bad in ["net=wifi", "net=usb+", "net=", "net=none+usb", "cmdline=", "cmdline=a b", "cmdline=x;reboot", "cmdline=USBNET", "cmdline=\u{e9}"] {
             let c = Case { machine: vec![bad.into()], ..Case::default() };
             assert!(configure(&c, Arch::Aarch64, &Opts::default()).is_err(), "{bad}");
+        }
+        let rng = Case { machine: vec!["rng".into()], ..Case::default() };
+        assert_eq!(configure(&rng, Arch::X86_64, &Opts::default()).unwrap().1.rng.as_deref(), Some("on"));
+        let slow = Case { machine: vec!["rng=slow".into()], ..Case::default() };
+        assert_eq!(configure(&slow, Arch::Aarch64, &Opts::default()).unwrap().1.rng.as_deref(), Some("slow"));
+        for bad in ["rng=fast", "rng=", "rng=on,max-bytes=1"] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
         }
         let long = Case { machine: vec![format!("cmdline={}", "a".repeat(65))], ..Case::default() };
         assert!(configure(&long, Arch::X86_64, &Opts::default()).is_err());

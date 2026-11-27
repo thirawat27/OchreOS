@@ -1,0 +1,5 @@
+about: A rate-limited virtio entropy device (8 bytes per 2 s): the short answer is mixed in and reported, nothing waits for the rest; boot and the self-test go on as usual
+arch: all
+machine: rng=slow
+markers: selftest: PASS | only 8 of 64 bytes within 2000 ms (a slow or rate-limited device)
+forbidden: panic | 64 bytes of entropy mixed
