@@ -8,6 +8,7 @@ extern crate alloc;
 mod disks;
 mod edge;
 mod files;
+mod fonts;
 mod locals;
 mod perms;
 mod polls;
@@ -474,6 +475,9 @@ fn orchestrate() -> i32 {
         check(name, ok);
     }
     for (name, ok) in disks::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in fonts::checks() {
         check(name, ok);
     }
     // The C library's test program (capps/ctest; built only where clang is installed).

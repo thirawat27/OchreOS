@@ -34,7 +34,7 @@ listed in `Cargo.lock`.
 | `libs/rt` | App runtime: entry point, heap, threads, files, windows, sockets, HTTP(S), audio, settings |
 | `libs/ui` | Widgets, dialogs, theme, the `App::run` event loop |
 | `libs/gfx` | 64-bit canvas, blending, glass, shapes, icons, wallpapers, software 3D (`g3d`) |
-| `libs/text` | Font rendering with fallback, Thai shaping, dictionary word break |
+| `libs/text` | Glyph rasterizer (TrueType and CFF outlines read on demand), font fallback (Latin/Greek/Cyrillic, Thai, CJK loaded on first use), Thai shaping, dictionary word break |
 | `libs/image` | PNG (8/16-bit, interlaced) and BMP decoders, PNG encoders, scaling |
 | `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |

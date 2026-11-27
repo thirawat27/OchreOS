@@ -2,12 +2,16 @@
 extern crate std;
 use std::fs;
 
+fn cjk() -> &'static [u8] {
+    Box::leak(fs::read(format!("{}/../../assets/fonts/NotoSansCJK-Regular.otf", env!("CARGO_MANIFEST_DIR"))).unwrap().into_boxed_slice())
+}
+
 fn main() {
     let a = |f: &str| -> &'static [u8] { Box::leak(fs::read(format!("{}/../../assets/fonts/{}", env!("CARGO_MANIFEST_DIR"), f)).unwrap().into_boxed_slice()) };
     let (r, b, m, t, tb) =
         (a("NotoSans-Regular.ttf"), a("NotoSans-Bold.ttf"), a("NotoSansMono-Regular.ttf"), a("NotoSansThai-Regular.ttf"), a("NotoSansThai-Bold.ttf"));
-    let mut fs_ = text::FontSet::new(&text::FontData { regular: r, bold: b, mono: m, thai: t, thai_bold: tb, cjk: None });
-    let (w, h) = (900i32, 420i32);
+    let mut fs_ = text::FontSet::new(&text::FontData { regular: r, bold: b, mono: m, thai: t, thai_bold: tb, cjk: Some(cjk) });
+    let (w, h) = (900i32, 620i32);
     let mut buf = vec![gfx::color::WHITE; (w * h) as usize];
     let mut c = gfx::Canvas::new(&mut buf, w, h, w);
     let lines = [
@@ -15,6 +19,9 @@ fn main() {
         ("ภาษาไทย สวัสดีครับ ที่นี่ ญี่ปุ่น ฐาน ฎีกา", 24.0),
         ("The quick brown fox — Ochre OS 0.1", 20.0),
         ("เมนู เริ่ม  Start  เครื่องคิดเลข 12345", 13.0),
+        ("Привет, мир · Ελληνικά · Tiếng Việt", 20.0),
+        ("中文字体 · ひらがなカタカナ · 한국어", 20.0),
+        ("Small 11px: Привет 中文 ภาษาไทย", 11.0),
     ];
     let mut y = 10;
     for (s, px) in lines {

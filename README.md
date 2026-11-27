@@ -25,6 +25,8 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   16 bits per channel end to end, dithered for 8-bit displays.
 - **Thai**: Noto Sans Thai with correct mark placement, dictionary word break, the
   Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
+- **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
+  Japanese and Korean (Noto Sans CJK), drawn by the system's own glyph rasterizer.
 - **Storage**: `/home` on **ext4** (extents, metadata checksums, jbd2 journal replayed
   after a crash), USB sticks on **FAT32** or ext4, a read-only system image, RAM `/tmp`.
   Damaged volumes are checked and repaired at mount.

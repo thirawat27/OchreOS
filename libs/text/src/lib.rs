@@ -1,9 +1,11 @@
-//! Text rendering: TrueType fonts via `fontdue`, a glyph cache, Thai
+//! Text rendering: TrueType and OpenType (CFF) fonts drawn by our own
+//! rasterizer (`raster`), a glyph cache, Thai
 //! shaping and line wrapping with Thai word breaking.
 #![no_std]
 
 extern crate alloc;
 
+pub mod raster;
 pub mod thai;
 pub mod wordbreak;
 
@@ -11,7 +13,6 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use fontdue::{Font, FontSettings};
 use gfx::Canvas;
 pub use thai::Variant;
 pub use wordbreak::Dict;
@@ -50,7 +51,7 @@ pub fn is_cjk(c: char) -> bool {
 }
 
 struct Face {
-    font: Font,
+    face: ttf_parser::Face<'static>,
     upem: f32,
     /// char -> glyph ids of variants (narrow, small, less)
     variants: BTreeMap<char, [u16; 3]>,
@@ -59,45 +60,46 @@ struct Face {
 }
 
 impl Face {
-    fn load(data: &[u8], with_variants: bool) -> Option<Face> {
-        let font = Font::from_bytes(data, FontSettings { scale: 40.0, ..FontSettings::default() }).ok()?;
+    fn index(&self, c: char) -> u16 {
+        self.face.glyph_index(c).map_or(0, |g| g.0)
+    }
+
+    fn load(data: &'static [u8], with_variants: bool) -> Option<Face> {
+        let face = ttf_parser::Face::parse(data, 0).ok()?;
         let mut variants = BTreeMap::new();
         let mut narrow_dx = BTreeMap::new();
-        let mut upem = 1000.0;
-        if let Ok(face) = ttf_parser::Face::parse(data, 0) {
-            upem = face.units_per_em() as f32;
-            if with_variants {
-                let mut by_name: BTreeMap<String, u16> = BTreeMap::new();
-                for g in 0..face.number_of_glyphs() {
-                    if let Some(n) = face.glyph_name(ttf_parser::GlyphId(g))
-                        && n.contains('.')
-                    {
-                        by_name.insert(String::from(n), g);
-                    }
+        let upem = face.units_per_em() as f32;
+        if with_variants {
+            let mut by_name: BTreeMap<String, u16> = BTreeMap::new();
+            for g in 0..face.number_of_glyphs() {
+                if let Some(n) = face.glyph_name(ttf_parser::GlyphId(g))
+                    && n.contains('.')
+                {
+                    by_name.insert(String::from(n), g);
                 }
-                for cp in 0x0E00u32..0x0E80 {
-                    let Some(c) = char::from_u32(cp) else { continue };
-                    let base = alloc::format!("uni{:04X}", cp);
-                    let get = |suffix: &str| by_name.get(&alloc::format!("{}.{}", base, suffix)).copied().unwrap_or(0);
-                    let narrow = get("narrow");
-                    let small = get("small");
-                    let less = {
-                        let l = get("less");
-                        if l != 0 { l } else { get("short") }
-                    };
-                    if narrow | small | less != 0 {
-                        variants.insert(c, [narrow, small, less]);
-                    }
-                    if narrow != 0
-                        && let (Some(n), Some(b)) = (face.glyph_index(c), Some(ttf_parser::GlyphId(narrow)))
-                        && let (Some(bn), Some(bb)) = (face.glyph_bounding_box(n), face.glyph_bounding_box(b))
-                    {
-                        narrow_dx.insert(c, (bb.x_min - bn.x_min) as f32);
-                    }
+            }
+            for cp in 0x0E00u32..0x0E80 {
+                let Some(c) = char::from_u32(cp) else { continue };
+                let base = alloc::format!("uni{:04X}", cp);
+                let get = |suffix: &str| by_name.get(&alloc::format!("{}.{}", base, suffix)).copied().unwrap_or(0);
+                let narrow = get("narrow");
+                let small = get("small");
+                let less = {
+                    let l = get("less");
+                    if l != 0 { l } else { get("short") }
+                };
+                if narrow | small | less != 0 {
+                    variants.insert(c, [narrow, small, less]);
+                }
+                if narrow != 0
+                    && let (Some(n), Some(b)) = (face.glyph_index(c), Some(ttf_parser::GlyphId(narrow)))
+                    && let (Some(bn), Some(bb)) = (face.glyph_bounding_box(n), face.glyph_bounding_box(b))
+                {
+                    narrow_dx.insert(c, (bb.x_min - bn.x_min) as f32);
                 }
             }
         }
-        Some(Face { font, upem, variants, narrow_dx })
+        Some(Face { face, upem, variants, narrow_dx })
     }
 }
 
@@ -173,7 +175,7 @@ impl FontSet {
             (Style::Bold, true) => 4,
             (_, true) => 3,
         };
-        let has = |s: &Self, i: u8| s.faces[i as usize].as_ref().is_some_and(|f| f.font.lookup_glyph_index(c) != 0);
+        let has = |s: &Self, i: u8| s.faces[i as usize].as_ref().is_some_and(|f| f.index(c) != 0);
         if is_cjk(c) {
             self.ensure(CJK);
             if has(self, CJK as u8) {
@@ -193,12 +195,19 @@ impl FontSet {
         primary
     }
 
+    /// Whether some font has a glyph for `c` (otherwise it is drawn as the
+    /// "missing" box).
+    pub fn covers(&mut self, c: char) -> bool {
+        let f = self.face_for(c, Style::Regular);
+        self.faces[f as usize].as_ref().is_some_and(|face| face.index(c) != 0)
+    }
+
     fn glyph(&mut self, face: u8, gid: u16, px: f32) -> Option<&Glyph> {
         let key = (face, gid, (px * 4.0) as u16);
         if !self.cache.contains_key(&key) {
             let f = self.faces[face as usize].as_ref()?;
-            let (m, bitmap) = f.font.rasterize_indexed(gid, px);
-            let g = Glyph { w: m.width as i32, h: m.height as i32, xmin: m.xmin, ymin: m.ymin, advance: m.advance_width, bitmap };
+            let b = raster::glyph(&f.face, gid, px)?;
+            let g = Glyph { w: b.width as i32, h: b.height as i32, xmin: b.xmin, ymin: b.ymin, advance: b.advance, bitmap: b.coverage };
             self.cache_bytes += g.bitmap.len() + 64;
             if self.cache_bytes > MAX_CACHE {
                 self.cache.clear();
@@ -221,7 +230,7 @@ impl FontSet {
             let ch = if s.ch == '\t' { ' ' } else { s.ch };
             let fi = self.face_for(ch, style);
             let Some(face) = self.faces[fi as usize].as_ref() else { continue };
-            let mut gid = face.font.lookup_glyph_index(ch);
+            let mut gid = face.index(ch);
             let mut dx = 0.0f32;
             let mut dy = 0.0f32;
             let scale = px / face.upem;
@@ -266,10 +275,9 @@ impl FontSet {
         let mut asc = px * 0.95;
         let mut desc = px * 0.3;
         for f in self.faces.iter().take(1).flatten() {
-            if let Some(m) = f.font.horizontal_line_metrics(px) {
-                asc = asc.max(m.ascent);
-                desc = desc.max(-m.descent);
-            }
+            let scale = px / f.upem;
+            asc = asc.max(f.face.ascender() as f32 * scale);
+            desc = desc.max(-(f.face.descender() as f32) * scale);
         }
         // Leave room for stacked Thai marks.
         let asc = asc.max(px * 1.05);
@@ -453,3 +461,62 @@ pub fn prev_boundary(s: &str, i: usize) -> usize {
 
 #[cfg(test)]
 extern crate std;
+
+#[cfg(test)]
+mod scripts {
+    use super::*;
+
+    fn read(name: &str) -> &'static [u8] {
+        let p = std::format!("{}/../../assets/fonts/{}", env!("CARGO_MANIFEST_DIR"), name);
+        std::boxed::Box::leak(std::fs::read(p).unwrap().into_boxed_slice())
+    }
+
+    fn cjk() -> &'static [u8] {
+        read("NotoSansCJK-Regular.otf")
+    }
+
+    fn set(with_cjk: bool) -> FontSet {
+        FontSet::new(&FontData {
+            regular: read("NotoSans-Regular.ttf"),
+            bold: read("NotoSans-Bold.ttf"),
+            mono: read("NotoSansMono-Regular.ttf"),
+            thai: read("NotoSansThai-Regular.ttf"),
+            thai_bold: read("NotoSansThai-Bold.ttf"),
+            cjk: if with_cjk { Some(cjk) } else { None },
+        })
+    }
+
+    const SAMPLES: [&str; 9] = ["Hello", "Привет, мир", "Ελληνικά", "Tiếng Việt", "ภาษาไทย", "中文字体", "ひらがなカタカナ", "한국어", "（全角）"];
+
+    #[test]
+    fn every_script_has_glyphs() {
+        let mut f = set(true);
+        for s in SAMPLES {
+            for c in s.chars().filter(|c| !c.is_whitespace()) {
+                assert!(f.covers(c), "{c:?} in {s:?} has no glyph");
+            }
+            for style in [Style::Regular, Style::Bold, Style::Mono] {
+                assert!(f.measure(s, 16.0, style) > 0, "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cjk_only_when_needed_and_missing_is_harmless() {
+        // Without CJK text the CJK font is never fetched.
+        let mut f = set(true);
+        f.measure("Привет ภาษาไทย", 16.0, Style::Regular);
+        assert!(!f.tried[CJK]);
+        // No CJK font at all: no glyph, but layout still works.
+        let mut none = set(false);
+        assert!(!none.covers('中'));
+        assert!(none.measure("中文", 16.0, Style::Regular) > 0);
+        // Unassigned or private code points: drawn as boxes, no panic.
+        for c in ['\u{0378}', '\u{10FFFF}', '\u{E000}', '\u{FFFF}'] {
+            assert!(!f.covers(c), "{c:?}");
+            let s = std::format!("a{c}b");
+            assert!(f.measure(&s, 16.0, Style::Regular) > 0);
+        }
+        assert_eq!(f.measure("", 16.0, Style::Regular), 0);
+    }
+}

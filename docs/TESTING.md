@@ -149,6 +149,11 @@ files (`BOOT_FILE`): the kernel starts with the ELF magic, reads at or past the 
 nothing, unknown files `EINVAL`. The kernel also probes every disk when it appears: reads
 past the end, with an overflowing LBA or of a partial sector must fail (`range checks ok`).
 
+Fonts (`apps/selftest/src/fonts.rs`): text in Cyrillic, Greek, Vietnamese, Thai, Chinese,
+Japanese and Korean has a glyph for every character and draws ink in regular and bold;
+unassigned (U+0378, U+10FFFF) and private-use characters have none, and drawing them or
+empty text does no harm.
+
 The C library (`capps/ctest/ctest.c`, built when clang is installed; without it the
 self-test says `no C programs in this build`): about 260 checks in twelve groups, each
 reported (`ctest: memory ok`): strings and character classes (also outside `unsigned
