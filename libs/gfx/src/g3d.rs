@@ -413,6 +413,10 @@ fn quad_impl(
     if !(minx.is_finite() && maxx.is_finite() && miny.is_finite() && maxy.is_finite()) {
         return;
     }
+    // Far-off corners (a quad seen almost edge-on) are clamped well outside
+    // any canvas, so the box's integer arithmetic cannot overflow.
+    let lim = |v: f32| v.clamp(-1.0e7, 1.0e7);
+    let (minx, maxx, miny, maxy) = (lim(minx), lim(maxx), lim(miny), lim(maxy));
     let bb = Rect::new(floor(minx) as i32, floor(miny) as i32, (maxx - floor(minx)) as i32 + 2, (maxy - floor(miny)) as i32 + 2).intersect(&c.clip());
     if bb.is_empty() {
         return;
@@ -475,7 +479,7 @@ fn quad_impl(
                 // perspective divisions fall where they would without runs.
                 Some((l, r)) => {
                     let l = (floor(l) as i32).clamp(bb.x, bb.right());
-                    (bb.x + (l - bb.x) / span * span, (floor(r) as i32 + 1).clamp(bb.x, bb.right()))
+                    (bb.x + (l - bb.x) / span * span, (floor(r) as i32).saturating_add(1).clamp(bb.x, bb.right()))
                 }
                 None => continue,
             }
