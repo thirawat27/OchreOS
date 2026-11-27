@@ -258,7 +258,7 @@ impl App {
         self.next.draw(&mut c, &t);
         self.today_btn.draw(&mut c, &t);
         let (y, m) = self.month;
-        let title = if th { format!("{} {}", MONTHS_TH[m as usize - 1], y + 543) } else { format!("{} {}", MONTHS_EN[m as usize - 1], y) };
+        let title = if th { format!("{} {}", MONTHS_TH[m as usize - 1], ui::year(y)) } else { format!("{} {}", MONTHS_EN[m as usize - 1], y) };
         ui::text_styled(&mut c, 216, 18, &title, 20.0, Style::Bold, t.text);
         for i in 0..7 {
             let r = self.cell(i);
@@ -287,7 +287,7 @@ impl App {
         }
         // The selected day's events.
         let head = if th {
-            format!("{} {} {}", self.sel.d, MONTHS_TH[self.sel.m as usize - 1], self.sel.y + 543)
+            format!("{} {} {}", self.sel.d, MONTHS_TH[self.sel.m as usize - 1], ui::year(self.sel.y))
         } else {
             format!("{} {} {}", self.sel.d, MONTHS_EN[self.sel.m as usize - 1], self.sel.y)
         };

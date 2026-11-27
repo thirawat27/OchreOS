@@ -81,7 +81,7 @@ fn fmt_time(t: u64) -> String {
     }
     let off = rt::config_get(abi::config::TZ_OFFSET);
     let (y, mo, d, h, mi, _) = rt::time::civil((t as i64 + off * 60) as u64);
-    let y = if ui::lang() == 1 { y + 543 } else { y };
+    let y = ui::year(y);
     format!("{}/{:02}/{:02} {:02}:{:02}", y, mo, d, h, mi)
 }
 

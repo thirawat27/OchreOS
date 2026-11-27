@@ -97,6 +97,17 @@ pub fn theme() -> Theme {
     gfx::theme_from_config(rt::config_get(abi::config::THEME))
 }
 
+/// Whether years are shown in the Buddhist era (Thai, unless Settings
+/// chose the Christian era).
+pub fn buddhist_era() -> bool {
+    lang() == 1 && rt::config_get(abi::config::ERA_CE) == 0
+}
+
+/// A Christian-era year as it is shown (Buddhist era when [`buddhist_era`]).
+pub fn year(y: i32) -> i32 {
+    if buddhist_era() { y + 543 } else { y }
+}
+
 /// Current UI language: 0 English, 1 Thai.
 pub fn lang() -> u32 {
     rt::config_get(abi::config::LANGUAGE) as u32

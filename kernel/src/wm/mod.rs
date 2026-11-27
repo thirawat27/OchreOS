@@ -1759,7 +1759,12 @@ impl Wm {
             const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
             alloc::format!("{} {} {}", D[wd], d, M[(mo as usize - 1) % 12])
         };
-        let s = alloc::format!("{:02}:{:02}|{}", h, m, date);
+        let s = if crate::config::get(abi::config::CLOCK_12H) == 1 {
+            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+            alloc::format!("{}:{:02} {}|{}", h12, m, if h < 12 { "AM" } else { "PM" }, date)
+        } else {
+            alloc::format!("{:02}:{:02}|{}", h, m, date)
+        };
         if s != self.clock {
             self.clock = s;
             self.damage_dock();

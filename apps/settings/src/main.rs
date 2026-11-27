@@ -14,7 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use abi::{Event, Rect, config, ev};
-use ui::{Button, Icon, ListEvent, ListItem, ListView, NavList, Segmented, Slider, Style, Toggle, Window, color, dialog, tr};
+use ui::{Button, Icon, ListEvent, ListItem, ListView, NavList, Segmented, Slider, Style, TextBox, Toggle, Window, color, dialog, tr};
 
 rt::entry!(main);
 
@@ -32,10 +32,27 @@ enum Page {
     Time,
     Language,
     Mouse,
+    Accounts,
+    Storage,
+    Apps,
+    Power,
     About,
 }
 
-const PAGES: [Page; 8] = [Page::Personalization, Page::Display, Page::Sound, Page::Network, Page::Time, Page::Language, Page::Mouse, Page::About];
+const PAGES: [Page; 12] = [
+    Page::Personalization,
+    Page::Display,
+    Page::Sound,
+    Page::Network,
+    Page::Time,
+    Page::Language,
+    Page::Mouse,
+    Page::Accounts,
+    Page::Storage,
+    Page::Apps,
+    Page::Power,
+    Page::About,
+];
 
 fn page_info(p: Page) -> (Icon, &'static str) {
     match p {
@@ -46,6 +63,10 @@ fn page_info(p: Page) -> (Icon, &'static str) {
         Page::Time => (Icon::TaskManager, "Date & time"),
         Page::Language => (Icon::Document, "Language & keyboard"),
         Page::Mouse => (Icon::App, "Mouse"),
+        Page::Accounts => (Icon::Logo, "Accounts"),
+        Page::Storage => (Icon::Drives, "Storage"),
+        Page::Apps => (Icon::Grid, "Default apps"),
+        Page::Power => (Icon::Power, "Power"),
         Page::About => (Icon::Info, "About"),
     }
 }
@@ -100,6 +121,38 @@ fn tz_label(off: i64, city: &str) -> String {
     format!("(UTC{}{:02}:{:02})  {}", sign, off.abs() / 60, off.abs() % 60, city)
 }
 
+fn pw_box(x: i32, y: i32, w: i32) -> TextBox {
+    let mut b = TextBox::new(x, y, w, 36);
+    b.password = true;
+    b
+}
+
+/// Mounted volumes and their space, from a read-only check of each
+/// (`summary` line of the report, see `abi::disk_check`).
+fn volumes() -> Vec<(String, String)> {
+    rt::fs::mounts()
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split(' ');
+            let (m, _src, fs) = (f.next()?, f.next()?, f.next().unwrap_or(""));
+            let space = rt::disk_check(m, 0).ok().and_then(|r| {
+                let line = r.lines().find(|l| l.starts_with("summary"))?.to_string();
+                let get = |k: &str| line.split('\t').find_map(|x| x.strip_prefix(k)?.strip_prefix('=')?.parse::<u64>().ok());
+                let (c, f, sz) = (get("clusters")?, get("free")?, get("cluster_size")?);
+                Some(format!(
+                    "{} {} {} · {} {}",
+                    dialog::human_size(c.saturating_sub(f) * sz),
+                    tr("used of"),
+                    dialog::human_size(c * sz),
+                    dialog::human_size(f * sz),
+                    tr("free")
+                ))
+            });
+            Some((format!("{m}  ({fs})"), space.unwrap_or_else(|| tr("in memory or read-only"))))
+        })
+        .collect()
+}
+
 fn cstr(b: &[u8]) -> String {
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     String::from_utf8_lossy(&b[..n]).into_owned()
@@ -132,6 +185,23 @@ struct App {
     lang: Segmented,
     // mouse
     speed: Slider,
+    // time
+    clock12: Toggle,
+    era_ce: Toggle,
+    // accounts
+    old_pw: TextBox,
+    new_pw: TextBox,
+    again_pw: TextBox,
+    change_pw: Button,
+    pw_msg: String,
+    // storage
+    volumes: Vec<(String, String)>,
+    open_disks: Button,
+    // default apps
+    app_choice: Vec<Segmented>,
+    // power
+    restart: Button,
+    shutdown: Button,
     // about
     recovery: Button,
     hover_accent: Option<usize>,
@@ -161,7 +231,7 @@ impl App {
         }
         let mut res_list = ListView::new(Rect::new(c.x + 16, c.y + 96, c.w - 32, 8 * 38));
         res_list.row_h = 38;
-        let mut tz_list = ListView::new(Rect::new(c.x + 16, c.y + 104, c.w - 32, c.h - 120));
+        let mut tz_list = ListView::new(Rect::new(c.x + 16, c.y + 226, c.w - 32, c.h - 236));
         tz_list.items = TIMEZONES.iter().map(|(o, c)| ListItem::new(&tz_label(*o, c))).collect();
         let tz = rt::config_get(config::TZ_OFFSET);
         tz_list.selected = TIMEZONES.iter().position(|t| t.0 == tz);
@@ -184,6 +254,28 @@ impl App {
             lang: Segmented::new(Rect::new(c.right() - 16 - 220, c.y + 20, 220, 34), &["English", "ไทย"], ui::lang() as usize),
             speed: Slider::new(Rect::new(c.x + 16, c.y + 80, c.w - 32, 28), 1, 10, rt::config_get(config::MOUSE_SPEED).clamp(1, 10) as i32),
             recovery: Button::new(c.right() - 16 - 200, c.y + 44, 200, 34, &tr("Repair & recovery")).with_icon(Icon::Recovery),
+            clock12: Toggle::new(c.right() - 16 - 52, c.y + 108, "", rt::config_get(config::CLOCK_12H) == 1),
+            era_ce: Toggle::new(c.right() - 16 - 52, c.y + 168, "", rt::config_get(config::ERA_CE) == 1),
+            old_pw: pw_box(c.x + 220, c.y + 130, c.w - 240),
+            new_pw: pw_box(c.x + 220, c.y + 174, c.w - 240),
+            again_pw: pw_box(c.x + 220, c.y + 218, c.w - 240),
+            change_pw: Button::new(c.right() - 16 - 200, c.y + 266, 200, 36, &tr("Change password")).primary(),
+            pw_msg: String::new(),
+            volumes: Vec::new(),
+            open_disks: Button::new(c.right() - 16 - 160, c.y + 16, 160, 34, &tr("Open Disks")).with_icon(Icon::Drives),
+            app_choice: ui::dialog::FILE_KINDS
+                .iter()
+                .enumerate()
+                .map(|(i, (kind, apps))| {
+                    let names: Vec<String> = apps.iter().map(|a| String::from(ui::icons::app_name(a, ui::lang()))).collect();
+                    let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+                    let cur = ui::dialog::app_choice(kind, rt::settings::get_str(&format!("default.{kind}")).as_deref()).unwrap_or(apps[0]);
+                    let w = 150 * apps.len() as i32;
+                    Segmented::new(Rect::new(c.right() - 16 - w, c.y + 10 + i as i32 * 62, w, 34), &refs, apps.iter().position(|a| *a == cur).unwrap_or(0))
+                })
+                .collect(),
+            restart: Button::new(c.x + 16, c.y + 170, 160, 38, &tr("Restart")).with_icon(Icon::Restart),
+            shutdown: Button::new(c.x + 186, c.y + 170, 160, 38, &tr("Shut down")).with_icon(Icon::Power),
             hover_accent: None,
             hover_thumb: None,
         };
@@ -241,6 +333,9 @@ impl App {
             self.page = PAGES[self.nav.selected];
             if self.page == Page::Display {
                 self.fill_resolutions();
+            }
+            if self.page == Page::Storage {
+                self.volumes = volumes();
             }
         }
         match self.page {
@@ -329,6 +424,14 @@ impl App {
                 if let ListEvent::Selected(i) | ListEvent::Activated(i) = self.tz_list.event(e, dbl) {
                     self.set("timezone", TIMEZONES[i].0);
                 }
+                if self.clock12.event(e) {
+                    let v = self.clock12.on as i64;
+                    self.set("clock_12h", v);
+                }
+                if self.era_ce.event(e) {
+                    let v = self.era_ce.on as i64;
+                    self.set("era_ce", v);
+                }
             }
             Page::Language => {
                 if self.lang.event(e) {
@@ -341,6 +444,51 @@ impl App {
                     let v = self.speed.value as i64;
                     let _ = rt::config_set(config::MOUSE_SPEED, v);
                     rt::settings::store("mouse_speed", v);
+                }
+            }
+            Page::Accounts => {
+                self.old_pw.event(e);
+                self.new_pw.event(e);
+                self.again_pw.event(e);
+                if self.change_pw.event(e) || self.again_pw.submitted(e) {
+                    let (old, new, again) = (self.old_pw.text().to_string(), self.new_pw.text().to_string(), self.again_pw.text().to_string());
+                    self.pw_msg = if new != again {
+                        tr("The new passwords are not the same.")
+                    } else if new.len() > abi::user::MAX_PASSWORD {
+                        tr("The new password is too long.")
+                    } else {
+                        match rt::user::change_password(&old, &new) {
+                            Ok(()) if new.is_empty() => tr("Password removed."),
+                            Ok(()) => tr("Password changed."),
+                            Err(x) if x == -abi::err::EPERM || x == -abi::err::EACCES => tr("The current password is not right."),
+                            Err(x) => format!("{}: {}", tr("Cannot change the password"), abi::err::name(x)),
+                        }
+                    };
+                    rt::log(&format!("settings: password: {}", self.pw_msg));
+                    for b in [&mut self.old_pw, &mut self.new_pw, &mut self.again_pw] {
+                        b.buf.set("");
+                    }
+                }
+            }
+            Page::Storage => {
+                if self.open_disks.event(e) {
+                    let _ = rt::proc::spawn("disks", &[]);
+                }
+            }
+            Page::Apps => {
+                for (i, s) in self.app_choice.iter_mut().enumerate() {
+                    if s.event(e) {
+                        let (kind, apps) = ui::dialog::FILE_KINDS[i];
+                        let _ = rt::settings::store_str(&format!("default.{kind}"), apps[s.selected]);
+                    }
+                }
+            }
+            Page::Power => {
+                if self.restart.event(e) && dialog::confirm(&tr("Restart"), &tr("Restart the computer now?")) {
+                    rt::reboot();
+                }
+                if self.shutdown.event(e) && dialog::confirm(&tr("Shut down"), &tr("Shut down the computer now?")) {
+                    rt::shutdown();
                 }
             }
             Page::About => {
@@ -494,7 +642,7 @@ impl App {
             Page::Time => {
                 let off = rt::config_get(config::TZ_OFFSET);
                 let (y, mo, d, h, mi, s) = rt::time::civil(rt::time::local_secs());
-                let year = if ui::lang() == 1 { y + 543 } else { y };
+                let year = ui::year(y);
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 86);
                 ui::card(&mut c, &t, r1, None);
                 ui::text_styled(&mut c, r1.x + 18, r1.y + 14, &format!("{:02}:{:02}:{:02}", h, mi, s), 30.0, Style::Bold, t.text);
@@ -503,7 +651,15 @@ impl App {
                 let tz = tz_label(off, city);
                 let tw = ui::measure(&tz);
                 ui::text(&mut c, r1.right() - tw - 18, r1.y + 34, &tz, t.text2);
-                let r2 = Rect::new(cr.x, cr.y + 94, cr.w, cr.h - 94);
+                let ra = Rect::new(cr.x, cr.y + 94, cr.w, 56);
+                ui::card(&mut c, &t, ra, None);
+                ui::text(&mut c, ra.x + 16, ra.y + 18, &tr("12-hour clock in the taskbar (AM/PM)"), t.text);
+                self.clock12.draw(&mut c, &t);
+                let rb = Rect::new(cr.x, cr.y + 154, cr.w, 56);
+                ui::card(&mut c, &t, rb, None);
+                ui::text(&mut c, rb.x + 16, rb.y + 18, &tr("Christian-era years in Thai (instead of the Buddhist era)"), t.text);
+                self.era_ce.draw(&mut c, &t);
+                let r2 = Rect::new(cr.x, cr.y + 216, cr.w, cr.h - 216);
                 ui::card(&mut c, &t, r2, None);
                 self.tz_list.draw(&mut c, &t);
             }
@@ -526,6 +682,96 @@ impl App {
                 ui::text(&mut c, r1.x + 16, r1.y + 40, &tr("Applies to relative mice (PS/2, USB)"), t.text2);
                 self.speed.draw(&mut c, &t);
             }
+            Page::Accounts => {
+                let uid = rt::user::uid();
+                let name = rt::user::name_of(uid).unwrap_or_else(|_| format!("uid {uid}"));
+                let r1 = Rect::new(cr.x, cr.y, cr.w, 80);
+                ui::card(&mut c, &t, r1, None);
+                ui::icons::draw(&mut c, Icon::Logo, r1.x + 16, r1.y + 16, 48);
+                ui::text_styled(&mut c, r1.x + 80, r1.y + 16, &name, 18.0, Style::Bold, t.text);
+                let role = if uid == 0 { tr("Administrator (root)") } else { tr("Administrator: sudo asks for your password") };
+                ui::text(&mut c, r1.x + 80, r1.y + 46, &format!("{} · uid {}", role, uid), t.text2);
+                let r2 = Rect::new(cr.x, cr.y + 92, cr.w, 230);
+                ui::card(&mut c, &t, r2, Some(&tr("Password")));
+                for (i, l) in [tr("Current password"), tr("New password"), tr("New password again")].iter().enumerate() {
+                    ui::text(&mut c, r2.x + 16, r2.y + 46 + i as i32 * 44, l, t.text2);
+                }
+                self.old_pw.draw(&mut c, &t);
+                self.new_pw.draw(&mut c, &t);
+                self.again_pw.draw(&mut c, &t);
+                self.change_pw.draw(&mut c, &t);
+                ui::text(&mut c, cr.x + 4, r2.bottom() + 14, &self.pw_msg, t.text2);
+                ui::text(
+                    &mut c,
+                    cr.x + 4,
+                    r2.bottom() + 40,
+                    &tr("Leave the new password empty to remove it. The current one is empty if none is set."),
+                    t.text2,
+                );
+            }
+            Page::Storage => {
+                let r1 = Rect::new(cr.x, cr.y, cr.w, 66);
+                ui::card(&mut c, &t, r1, None);
+                row_label(&mut c, &t, r1, &tr("Volumes"), &tr("Space on each mounted volume"));
+                self.open_disks.draw(&mut c, &t);
+                for (i, (name, space)) in self.volumes.iter().enumerate() {
+                    let r = Rect::new(cr.x, cr.y + 76 + i as i32 * 62, cr.w, 54);
+                    if r.bottom() > cr.bottom() {
+                        break;
+                    }
+                    ui::card(&mut c, &t, r, None);
+                    ui::text(&mut c, r.x + 16, r.y + 8, name, t.text);
+                    ui::text(&mut c, r.x + 16, r.y + 30, space, t.text2);
+                }
+            }
+            Page::Apps => {
+                for (i, s) in self.app_choice.iter().enumerate() {
+                    let r = Rect::new(cr.x, cr.y + i as i32 * 62, cr.w, 54);
+                    ui::card(&mut c, &t, r, None);
+                    let label = match ui::dialog::FILE_KINDS[i].0 {
+                        "text" => tr("Text files"),
+                        "web" => tr("Web pages (.html)"),
+                        "image" => tr("Pictures (.png, .bmp)"),
+                        "audio" => tr("Sound (.wav)"),
+                        _ => tr("Archives (.zip, .tar, .gz)"),
+                    };
+                    ui::text(&mut c, r.x + 16, r.y + 17, &label, t.text);
+                    s.draw(&mut c, &t);
+                }
+            }
+            Page::Power => {
+                let p = rt::power_info();
+                let r1 = Rect::new(cr.x, cr.y, cr.w, 150);
+                ui::card(&mut c, &t, r1, Some(&tr("Power")));
+                let battery = if p.batteries == 0 {
+                    tr("No battery (mains power)")
+                } else {
+                    let state = match p.battery_state {
+                        1 => tr("charging"),
+                        2 => tr("discharging"),
+                        _ => tr("not charging"),
+                    };
+                    if p.percent <= 100 { format!("{}%, {}", p.percent, state) } else { state }
+                };
+                let rows = [
+                    (tr("Battery"), battery),
+                    (
+                        tr("Power adapter"),
+                        match p.ac {
+                            1 => tr("connected"),
+                            2 => tr("not connected"),
+                            _ => tr("unknown"),
+                        },
+                    ),
+                    (tr("Power button"), if p.power_button == 1 { tr("shuts down cleanly") } else { tr("not reported by the firmware") }),
+                ];
+                for (i, (k, v)) in rows.iter().enumerate() {
+                    ui::text(&mut c, r1.x + 16, r1.y + 46 + i as i32 * 30, k, t.text2);
+                    ui::text(&mut c, r1.x + 220, r1.y + 46 + i as i32 * 30, v, t.text);
+                }
+                self.restart.draw(&mut c, &t);
+                self.shutdown.draw(&mut c, &t);
+            }
             Page::About => {
                 let si = rt::sysinfo();
                 let r1 = Rect::new(cr.x, cr.y, cr.w, 120);
@@ -534,7 +780,7 @@ impl App {
                 ui::text_styled(&mut c, r1.x + 116, r1.y + 30, "Ochre OS", 24.0, Style::Bold, t.text);
                 ui::text(&mut c, r1.x + 118, r1.y + 70, &format!("{} · {}", cstr(&si.version), tr("MIT licence")), t.text2);
                 self.recovery.draw(&mut c, &t);
-                let r2 = Rect::new(cr.x, cr.y + 130, cr.w, 230);
+                let r2 = Rect::new(cr.x, cr.y + 130, cr.w, 290);
                 ui::card(&mut c, &t, r2, Some(&tr("Device specifications")));
                 let arch = if si.arch == 1 { "x86_64" } else { "AArch64 (ARMv8-A)" };
                 let up = si.uptime_ms / 1000;
@@ -544,14 +790,22 @@ impl App {
                     (tr("Kernel heap"), dialog::human_size(si.kernel_heap)),
                     (tr("Processes"), format!("{}", si.nproc)),
                     (tr("Uptime"), format!("{}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60)),
-                    (tr("Graphics"), format!("{} × {} · 64-bit colour", rt::win::screen_info().width, rt::win::screen_info().height)),
+                    (tr("Graphics"), {
+                        let s = rt::win::screen_info();
+                        format!("{} × {} · {}", s.width, s.height, if s.flags & 1 != 0 { "virtio-gpu" } else { "framebuffer" })
+                    }),
+                    (tr("Sound"), {
+                        let a = rt::audio::info();
+                        if a.present != 0 { cstr(&a.driver) } else { tr("none") }
+                    }),
+                    (tr("Disks"), rt::disks().iter().map(|d| format!("{} {}", d.name, dialog::human_size(d.bytes()))).collect::<Vec<_>>().join(", ")),
                 ];
                 for (i, (k, v)) in rows.iter().enumerate() {
                     let y = r2.y + 48 + i as i32 * 29;
                     ui::text(&mut c, r2.x + 16, y, k, t.text2);
                     ui::text(&mut c, r2.x + 200, y, v, t.text);
                 }
-                let r3 = Rect::new(cr.x, cr.y + 370, cr.w, (cr.h - 370).min(130));
+                let r3 = Rect::new(cr.x, cr.y + 430, cr.w, (cr.h - 430).min(130));
                 if r3.h > 50 {
                     ui::card(&mut c, &t, r3, Some(&tr("Storage")));
                     let mut y = r3.y + 46;
@@ -628,6 +882,10 @@ fn main() -> i32 {
             "language" => Page::Language,
             "mouse" => Page::Mouse,
             "about" => Page::About,
+            "accounts" => Page::Accounts,
+            "storage" => Page::Storage,
+            "apps" => Page::Apps,
+            "power" => Page::Power,
             _ => Page::Personalization,
         };
         app.page = p;

@@ -19,12 +19,38 @@ pub fn key_of(name: &str) -> Option<usize> {
         "volume" => VOLUME,
         "mouse_speed" => MOUSE_SPEED,
         "effects" => EFFECTS,
+        "clock_12h" => CLOCK_12H,
+        "era_ce" => ERA_CE,
         _ => return None,
     })
 }
 
+/// A text setting (`name=value` in settings.ini), e.g. a default app.
+pub fn get_str(name: &str) -> Option<String> {
+    let s = fs::read_to_string(PATH).ok()?;
+    s.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == name).then(|| String::from(v.trim()))
+    })
+}
+
+/// Write a text setting. Names and values are single words (letters,
+/// digits, `_`, `-`, `.`): anything else is refused with `EINVAL`.
+pub fn store_str(name: &str, v: &str) -> Result<(), isize> {
+    let word = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.');
+    if !word(name) || !word(v) {
+        return Err(-abi::err::EINVAL);
+    }
+    write_line(name, v);
+    Ok(())
+}
+
 /// Write `name=value` to settings.ini (replacing an existing line).
 pub fn store(name: &str, v: i64) {
+    write_line(name, &alloc::format!("{}", v));
+}
+
+fn write_line(name: &str, v: &str) {
     let old = fs::read_to_string(PATH).unwrap_or_default();
     let mut out = String::new();
     let mut found = false;

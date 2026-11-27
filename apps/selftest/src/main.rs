@@ -481,6 +481,7 @@ fn orchestrate() -> i32 {
     for (name, ok) in fonts::checks() {
         check(name, ok);
     }
+    check("settings: refusals", settings_refusals());
     // The C library's test program (capps/ctest; built only where clang is installed).
     if rt::fs::exists("/sys/apps/ctest") {
         check("C library (ctest)", proc::spawn("/sys/apps/ctest", &[]).and_then(proc::wait) == Ok(0));
@@ -534,4 +535,37 @@ fn wm_stats_report() -> i32 {
     );
     rt::log(&line);
     if s.frames > 0 && s.compose_ns_max >= s.compose_ns_last { 0 } else { 1 }
+}
+
+/// Settings that must be refused without changing anything: switches set
+/// to values other than 0/1, text settings that are not single words, and
+/// default apps in settings.ini that are not among the apps for that kind
+/// of file (so an edited file can never make Files run another program).
+/// Nothing valid is written: the real settings stay as they are.
+fn settings_refusals() -> bool {
+    use rt::abi::{config, err};
+    let before = (rt::config_get(config::CLOCK_12H), rt::config_get(config::ERA_CE), rt::config_get(config::EFFECTS));
+    let ok = [
+        rt::config_set(config::CLOCK_12H, 2) == Err(-err::EINVAL),
+        rt::config_set(config::ERA_CE, -1) == Err(-err::EINVAL),
+        rt::config_set(config::EFFECTS, 7) == Err(-err::EINVAL),
+        rt::config_set(99, 1) == Err(-err::EINVAL),
+        (rt::config_get(config::CLOCK_12H), rt::config_get(config::ERA_CE), rt::config_get(config::EFFECTS)) == before,
+        rt::settings::store_str("a b", "x") == Err(-err::EINVAL),
+        rt::settings::store_str("default.text", "x\ny") == Err(-err::EINVAL),
+        rt::settings::store_str("default.text", "") == Err(-err::EINVAL),
+        ui::dialog::app_choice("text", Some("../../sys/apps/sudo")) == Some("notepad"),
+        ui::dialog::app_choice("text", Some("browser")) == Some("browser"),
+        ui::dialog::app_choice("image", Some("paint")) == Some("paint"),
+        ui::dialog::app_choice("image", Some("terminal")) == Some("imageview"),
+        ui::dialog::app_choice("nothing", Some("notepad")).is_none(),
+        ui::dialog::file_kind("A.ZIP") == Some("archive") && ui::dialog::file_kind("noext").is_none(),
+    ];
+    match ok.iter().position(|x| !x) {
+        None => true,
+        Some(i) => {
+            println!("selftest: settings refusal {} failed", i);
+            false
+        }
+    }
 }

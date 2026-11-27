@@ -1061,6 +1061,10 @@ pub mod config {
     pub const VOLUME: usize = 7;
     /// Mouse speed 1..10
     pub const MOUSE_SPEED: usize = 8;
+    /// The tray clock in 12-hour form (1) instead of 24-hour (0).
+    pub const CLOCK_12H: usize = 10;
+    /// Years in the Christian era (1) even in Thai, instead of the Buddhist era (0).
+    pub const ERA_CE: usize = 11;
 }
 
 /// Socket kinds.

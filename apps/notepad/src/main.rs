@@ -213,7 +213,7 @@ fn build_menu(wrap: bool, status: bool) -> MenuBar {
 
 fn time_date() -> String {
     let (y, mo, d, h, mi, _) = rt::time::civil(rt::time::local_secs());
-    if ui::lang() == 1 { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, y + 543) } else { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, y) }
+    if ui::lang() == 1 { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, ui::year(y)) } else { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, y) }
 }
 
 fn main() -> i32 {

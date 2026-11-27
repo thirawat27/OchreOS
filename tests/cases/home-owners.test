@@ -1,0 +1,6 @@
+about: A /home made on another computer (files owned by uid 1001, as on CI runners) is handed to the desktop's account on first boot; the folder becomes root's and sticky, and the self-test's owner checks pass
+arch: all
+fixture: foreign-owners
+markers: ext4: /home: set up for users | selftest: PASS
+forbidden: panic | selftest: perm home | cannot set up owners
+script:

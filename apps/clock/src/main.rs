@@ -82,7 +82,7 @@ fn date_text(secs: u64) -> String {
     let (y, m, d, ..) = rt::time::civil(secs);
     let wd = ((secs / 86400) % 7) as usize;
     if ui::lang() == 1 {
-        format!("{} ที่ {} {} พ.ศ. {}", DAYS_TH[wd], d, MONTHS_TH[(m - 1) as usize], y + 543)
+        format!("{} ที่ {} {} {} {}", DAYS_TH[wd], d, MONTHS_TH[(m - 1) as usize], if ui::buddhist_era() { "พ.ศ." } else { "ค.ศ." }, ui::year(y))
     } else {
         format!("{} {} {} {}", DAYS_EN[wd], d, MONTHS_EN[(m - 1) as usize], y)
     }

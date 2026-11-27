@@ -427,9 +427,12 @@ pub fn partition_added(part: &Arc<dyn BlockDevice>, removable: bool) -> bool {
 
 /// Set up the owners of a `/home` made before Ochre had users: the folder
 /// itself becomes root's, writable by everyone and sticky (like `/tmp`, so
-/// the private `/home/.ochre` cannot be moved away by others), and what in it
-/// root owned (files Ochre wrote) goes to the desktop's account. Runs once:
-/// afterwards the folder is already root's and sticky.
+/// the private `/home/.ochre` cannot be moved away by others), and everything
+/// in it goes to the desktop's account: files Ochre wrote (root's) and files
+/// a tool on another computer put there (`mkfs.ext4 -d` keeps the owner the
+/// files had on that computer, e.g. uid 1001 on a CI runner, which means
+/// nothing here). Runs once: afterwards the folder is already root's and
+/// sticky.
 fn prepare_home(vol: &Ext4Volume) {
     let r = vol.op(|fs| {
         let root = fs.root();
@@ -447,7 +450,7 @@ fn prepare_home(vol: &Ext4Volume) {
                 if e.meta.kind == ext4::FileKind::Dir {
                     stack.push(e.node);
                 }
-                if e.meta.uid == 0 {
+                if (e.meta.uid, e.meta.gid) != (abi::user::DEFAULT_UID, abi::user::DEFAULT_GID) {
                     fs.set_attr(e.node, None, Some((abi::user::DEFAULT_UID, abi::user::DEFAULT_GID)))?;
                     changed += 1;
                 }

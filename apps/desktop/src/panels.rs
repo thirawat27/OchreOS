@@ -315,7 +315,7 @@ impl Calendar {
         ui::text_styled(&mut c, 20, 14, &format!("{:02}:{:02}:{:02}", hh, mi, ss), 30.0, Style::Bold, t.text);
         let wd = weekday(ty, tm, td) as usize;
         let today = if th {
-            format!("วัน{} {} {} {}", ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"][wd], td, MONTHS_TH[tm as usize - 1], ty + 543)
+            format!("วัน{} {} {} {}", ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"][wd], td, MONTHS_TH[tm as usize - 1], ui::year(ty))
         } else {
             format!("{}, {} {} {}", ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][wd], td, MONTHS_EN[tm as usize - 1], ty)
         };
@@ -323,7 +323,7 @@ impl Calendar {
         c.hline(16, 88, CW - 32, t.border);
         // month header + navigation
         let title = if th {
-            format!("{} {}", MONTHS_TH[self.month as usize - 1], self.year + 543)
+            format!("{} {}", MONTHS_TH[self.month as usize - 1], ui::year(self.year))
         } else {
             format!("{} {}", MONTHS_EN[self.month as usize - 1], self.year)
         };

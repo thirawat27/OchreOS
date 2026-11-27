@@ -1,0 +1,47 @@
+about: Settings' new pages: Accounts, Storage (space of each volume), Default apps, Power, and Date & time with the 12-hour clock and era switches; the self-test checks that bad switch values, odd text settings and foreign default apps are refused
+arch: all
+machine: usb-hid
+markers: selftest: PASS | selftest: settings: refusals
+after: settings: password: The new passwords are not the same.
+forbidden: panic | recovery: crash report | (settings) killed | settings: password: Password changed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type settings accounts
+key ret
+sleep 4000
+shot settings-accounts
+move 950 280
+click
+sleep 300
+move 950 324
+click
+type abc
+move 950 368
+click
+type abd
+move 1060 415
+click
+sleep 1500
+shot settings-password
+move 333 456
+click
+sleep 6000
+shot settings-storage
+move 333 494
+click
+sleep 1500
+shot settings-apps
+move 333 532
+click
+sleep 1500
+shot settings-power
+move 333 304
+click
+sleep 1500
+shot settings-time

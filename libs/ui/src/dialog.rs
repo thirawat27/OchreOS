@@ -266,18 +266,43 @@ pub fn human_size(s: u64) -> String {
     }
 }
 
-/// The application that opens a file, by extension.
-pub fn app_for(path: &str) -> Option<&'static str> {
+/// Kinds of files that have a default app, the apps that can open each
+/// (the first is the default) and the settings.ini name (`default.<kind>`).
+pub const FILE_KINDS: [(&str, &[&str]); 5] = [
+    ("text", &["notepad", "browser"]),
+    ("web", &["browser", "notepad"]),
+    ("image", &["imageview", "paint", "browser"]),
+    ("audio", &["wavplay"]),
+    ("archive", &["archives"]),
+];
+
+/// The kind of a file, by extension.
+pub fn file_kind(path: &str) -> Option<&'static str> {
     let n = path.to_ascii_lowercase();
     let ext = n.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     Some(match ext {
-        "png" | "bmp" => "imageview",
-        "wav" => "wavplay",
-        "htm" | "html" => "browser",
-        "zip" | "tar" | "gz" | "tgz" => "archives",
-        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "notepad",
+        "png" | "bmp" => "image",
+        "wav" => "audio",
+        "htm" | "html" => "web",
+        "zip" | "tar" | "gz" | "tgz" => "archive",
+        "txt" | "md" | "ini" | "conf" | "cfg" | "log" | "csv" | "json" | "rs" | "c" | "h" | "toml" | "sh" | "xml" => "text",
         _ => return None,
     })
+}
+
+/// The app for a kind: `chosen` (from Settings) if it is one of the apps
+/// that can open that kind, the default otherwise (so a bad or edited
+/// settings.ini can never run something else).
+pub fn app_choice(kind: &str, chosen: Option<&str>) -> Option<&'static str> {
+    let (_, apps) = FILE_KINDS.iter().find(|k| k.0 == kind)?;
+    Some(chosen.and_then(|c| apps.iter().copied().find(|a| *a == c)).unwrap_or(apps[0]))
+}
+
+/// The application that opens a file: by kind, as chosen in Settings.
+pub fn app_for(path: &str) -> Option<&'static str> {
+    let kind = file_kind(path)?;
+    let chosen = rt::settings::get_str(&alloc::format!("default.{kind}"));
+    app_choice(kind, chosen.as_deref())
 }
 
 /// Open a file with the right application (or run it when it is a program).

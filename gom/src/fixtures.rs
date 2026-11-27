@@ -110,6 +110,7 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
             "home-errors" => damage_home(arch)?,
+            "foreign-owners" => foreign_owners(arch)?,
             other => return Err(format!("unknown fixture '{other}'")),
         }
     }
@@ -157,6 +158,20 @@ fn damage_home(arch: Arch) -> Result<(), String> {
     // while the file still uses it.
     for req in ["ssv state 2".to_string(), "ssv errors_count 1".to_string(), format!("freeb {block}")] {
         host_ok(hostcmd::command("debugfs").args(["-w", "-R", &req]).arg(&spec), "debugfs")?;
+    }
+    Ok(())
+}
+
+/// A fresh /home whose files belong to an account Ochre does not have, as
+/// `mkfs.ext4 -d` leaves them when the build runs as an ordinary user (uid
+/// 1001 on GitHub's runners).
+fn foreign_owners(arch: Arch) -> Result<(), String> {
+    make_data_disk(arch, true);
+    let spec = ext4_spec(&data_disk_path(arch));
+    for path in ["/", "/Documents", "/Documents/welcome.txt", "/Pictures", "/Music", "/apps"] {
+        for field in ["uid", "gid"] {
+            host_ok(hostcmd::command("debugfs").args(["-w", "-R", &format!("sif {path} {field} 1001")]).arg(&spec), "debugfs")?;
+        }
     }
     Ok(())
 }
