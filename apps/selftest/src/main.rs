@@ -583,12 +583,13 @@ fn cpu_time_accounted() -> bool {
     let dt = (t1 - t0) as u64 * c1.len() as u64;
     let acc: u64 = c1.iter().zip(c0.iter()).map(|(a, b)| (a.busy_ms + a.idle_ms).saturating_sub(b.busy_ms + b.idle_ms)).sum();
     let wall_ok = acc * 100 >= dt * 80 && acc * 100 <= dt * 120;
-    // Spin for 200 ms. Time charged to processes while they run (not only when a
-    // CPU switches threads) plus idle time must cover the window on every CPU,
-    // and our own share must show right away. On a busy single CPU our share can
-    // be well under 200 ms, so only the total is held to the wall clock.
+    // Spin for 200 ms. Busy plus idle time of every CPU must cover the window
+    // (time is charged while a thread runs, not only when a CPU switches
+    // threads), and our own share must show right away. Kernel threads such as
+    // the window manager are in the CPUs' busy time but in no process, and on a
+    // busy single CPU our share can be well under 200 ms.
     let me = rt::proc::getpid();
-    let idle = |c: &[abi::CpuStat]| -> u64 { c.iter().map(|c| c.idle_ms).sum() };
+    let spent = |c: &[rt::abi::CpuStat]| -> u64 { c.iter().map(|c| c.busy_ms + c.idle_ms).sum() };
     let (ps0, cs0, start) = (rt::proc::ps(), rt::cpu_stats(), rt::time::uptime_ms());
     let mut x = 0u64;
     while rt::time::uptime_ms() - start < 200 {
@@ -596,14 +597,10 @@ fn cpu_time_accounted() -> bool {
     }
     core::hint::black_box(x);
     let (ps1, cs1, end) = (rt::proc::ps(), rt::cpu_stats(), rt::time::uptime_ms());
-    let mine = |ps: &[abi::ProcInfo]| ps.iter().find(|p| p.pid == me).map(|p| p.cpu_ms).unwrap_or(0);
+    let mine = |ps: &[rt::abi::ProcInfo]| ps.iter().find(|p| p.pid == me).map(|p| p.cpu_ms).unwrap_or(0);
     let spun = mine(&ps1).saturating_sub(mine(&ps0));
-    // Processes that ended in the window take their time with them: count only
-    // those present at both ends.
-    let common0: u64 = ps0.iter().filter(|p| ps1.iter().any(|q| q.pid == p.pid)).map(|p| p.cpu_ms).sum();
-    let common1: u64 = ps1.iter().filter(|p| ps0.iter().any(|q| q.pid == p.pid)).map(|p| p.cpu_ms).sum();
     let window = (end - start) as u64 * cs1.len() as u64;
-    let covered = common1.saturating_sub(common0) + idle(&cs1).saturating_sub(idle(&cs0));
+    let covered = spent(&cs1).saturating_sub(spent(&cs0));
     rt::log(&alloc::format!("selftest: cpu accounting: {acc} of {dt} ms over {} cpus; spin window {covered} of {window} ms covered, {spun} ms ours", c1.len()));
     wall_ok && spun >= 40 && covered * 100 >= window * 70 && covered * 100 <= window * 130
 }

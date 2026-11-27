@@ -54,6 +54,7 @@ Status: ✅ done · 🔨 in progress · ⬜ not started
 | The compositor painted everything under the Alt+Tab switcher | wallpaper, every window with its shadow, the dock and the tray were drawn each frame and then covered by the switcher's opaque picture | nothing under the switcher is drawn while it is open | `tests/cases/switcher.test` |
 | `%e` printed three exponent digits for exponent 0 (`1.5e+000`) | wrong `printf` output | at least two digits, no extra zero | `ctest` "formatting" |
 | User-memory checks refused an empty range whose address was outside user space | Rust passes a dangling pointer for `""` and empty slices, so an empty argument (e.g. `symlink("", …)`) was taken for a bad pointer and killed the program; whether it happened depended on where the compiler placed `""` | an empty range is never checked (`mm/user.rs`) | self-test "symlink refusals and loops" (an empty target at address 1) |
+| Self-test "CPU time fully accounted" failed in safe mode (one CPU) | the check expected the self-test's 200 ms spin to be charged at least 120 ms, but on one CPU it shares the CPU with the window manager (a kernel thread) while the desktop starts; the accounting was right | the check asks that busy plus idle time of every CPU covers the spin window and that our share shows | `safe-mode` case on both arches |
 
 ## After the core
 
@@ -83,4 +84,4 @@ State on 2026-11-27. `main` = `b3b4682` (CI green); branch `main-0tphh2` is ahea
 | `BUG: sleeping lock waited on with interrupts off` | fixed (bug table) | — |
 | Rust `std` phase 2 | done (row 11b) | listening sockets and UDP for std programs |
 | Browser engine `libs/web` | done (row in *After the core*) | floats, positioning, JPEG images, forms |
-| Whole-system sweep | a full local suite was started and stopped after 17 runs (all passed so far) | run `cargo gom suite --arch all` to the end and fix every failure |
+| Whole-system sweep | full local suite on 2026-11-27: 94 of 96 runs passed; the two failures were `safe-mode` on both arches, from the new CPU-accounting self-test check assuming a whole CPU (fixed: bug table); safe-mode and boot pass again | run it again before each merge to `main` |
