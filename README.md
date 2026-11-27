@@ -123,10 +123,10 @@ Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `gom/src/main.rs`.
 
 Hardware acceleration is used by default when the guest has the host's
-architecture: KVM on Linux (if `/dev/kvm` can be opened), the Windows Hypervisor
-Platform on Windows (turn on the optional Windows feature *Windows Hypervisor
-Platform*), HVF on macOS, falling back to software emulation (TCG) when the accelerator
-cannot start; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one and `OCHRE_ACCEL=tcg`
+architecture: KVM on Linux (if `/dev/kvm` can be opened) and HVF on macOS, falling
+back to software emulation (TCG) when the accelerator cannot start. Windows uses TCG:
+QEMU's Windows Hypervisor Platform accelerator stops inside the UEFI firmware
+("WHPX: Failed to emulate MMIO access") before the system loads; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one and `OCHRE_ACCEL=tcg`
 forces emulation (the CI suite uses it so results do not depend on the runner). CI
 boots the system under KVM on every push. Task Manager's Performance tab shows the display's frames per second and time per
 frame.

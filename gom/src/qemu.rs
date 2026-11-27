@@ -269,8 +269,11 @@ pub fn default_accels(arch: Arch) -> Vec<String> {
         // KVM only if this user can open it (QEMU would print an error first).
         std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").ok().map(|_| "kvm")
     } else if cfg!(windows) {
-        // Windows Hypervisor Platform (an optional Windows feature).
-        Some("whpx,kernel-irqchip=off")
+        // Not WHPX: QEMU's WHPX cannot run the UEFI firmware (edk2 stops at
+        // its first emulated MMIO access, "Failed to emulate MMIO access"),
+        // and `-accel tcg` only catches an accelerator that fails to start,
+        // not one that fails mid-run. `OCHRE_ACCEL=whpx` still names it.
+        None
     } else if cfg!(target_os = "macos") {
         Some("hvf")
     } else {
