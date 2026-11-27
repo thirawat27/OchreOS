@@ -243,6 +243,12 @@ ICONS["sudoku"] = app("#9b8cff", "#4b32c8", (
     '<text x="176" y="142" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#2b2f36" text-anchor="middle">3</text>'
     '<text x="128" y="190" font-family="DejaVu Sans, sans-serif" font-size="34" font-weight="bold" fill="#e0561f" text-anchor="middle">9</text>'))
 
+# Chess: a knight on a two-tone board.
+ICONS["chess"] = app("#d9a066", "#8a5a2b", (
+    "".join(f'<rect x="{56 + c * 36}" y="{56 + r * 36}" width="36" height="36" fill="{"#f3e2c4" if (r + c) % 2 == 0 else "#b07a46"}"/>' for r in range(4) for c in range(4))
+    + '<path d="M96 196 Q94 168 116 150 Q108 144 96 150 Q82 152 84 140 Q88 124 110 112 L114 98 L124 108 Q160 112 164 156 Q166 180 160 196 Z" fill="#2d2925" stroke="#fbf6ea" stroke-width="5" stroke-linejoin="round"/>'
+    '<circle cx="112" cy="128" r="5" fill="#fbf6ea"/>'))
+
 # Repair & Recovery: a shield with a wrench.
 ICONS["recovery"] = app("#5ee0a8", "#14806a", (
     '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'

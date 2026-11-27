@@ -1,0 +1,28 @@
+[package]
+name = "chess"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "chess"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Chess"
+title-th = "หมากรุก"
+summary = "Thai chess (makruk) and international chess against the computer, with a friend, or computer against computer"
+summary-th = "หมากรุกไทยและหมากรุกสากล เล่นกับคอมพิวเตอร์ เล่นสองคน หรือให้ AI เล่นกันเอง"
+category = "games"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
+chess-rules = { path = "../../libs/chess-rules" }
+image = { path = "../../libs/image" }

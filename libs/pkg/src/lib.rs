@@ -38,7 +38,7 @@ pub const MAX_ENTRIES: usize = 2000;
 pub const MAX_PACKAGE: u64 = 32 << 20;
 /// Largest icon in a package.
 pub const MAX_ICON: u64 = 1 << 20;
-/// Longest field value (titles, summaries, origin).
+/// Longest field value in characters (titles, summaries, origin).
 pub const MAX_FIELD: usize = 200;
 /// Longest package name.
 pub const MAX_NAME: usize = 32;
@@ -293,7 +293,7 @@ impl Manifest {
 }
 
 fn check_value(key: &str, v: &str) -> Result<()> {
-    if v.len() > MAX_FIELD || v.chars().any(|c| c.is_control()) || v.trim() != v {
+    if v.chars().count() > MAX_FIELD || v.chars().any(|c| c.is_control()) || v.trim() != v {
         return Err(Error::BadField(key.to_string()));
     }
     Ok(())

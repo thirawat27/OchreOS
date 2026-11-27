@@ -1,0 +1,10 @@
+[package]
+name = "chess-rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Rules and a playing engine for Thai chess (makruk) and international
+# chess: legal moves, notation, FEN, end of game, alpha-beta search.
+# no_std + alloc, no dependencies; host-tested with perft counts.
+[dependencies]

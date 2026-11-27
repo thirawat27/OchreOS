@@ -187,6 +187,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chess"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "chess-rules",
+ "image",
+ "rt",
+ "ui",
+]
+
+[[package]]
+name = "chess-rules"
+version = "0.1.0"
+
+[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

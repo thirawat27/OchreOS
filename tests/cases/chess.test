@@ -1,0 +1,83 @@
+about: Chess from the App Store: Thai chess (makruk) and international chess rules (perft counts, mate, illegal moves and positions refused), the engine finds a mate and wins a hanging piece, engine-against-engine games end legally; the window plays computer against computer
+arch: all
+machine: usb-hid
+fixture: fresh-home
+markers: selftest: PASS
+after: pkg: installed chess 1.0.0 from builtin | chess: perft makruk 3 = 12012 | chess: perft chess 3 = 8902 | (checkmate, black wins) | chess: refused: move 3 "Ke3" is not legal | chess: makruk after e4 d5 exd5: | chess: refused: move 1 "e3e5" is not legal | each side needs exactly one king | bad castling rights | chess: best move Ra8# | chess: best move Nxd5 | chess: refused: the levels are easy, medium and hard | chess: refused: the move limit must be 1 to 1000 | chess: refused: unknown game "xiangqi" | chess: ai-vs-ai makruk:  | chess: ai-vs-ai chess:  | chess: new chess game, ai vs ai | chess: white  | chess: black 
+forbidden: panic | recovery: crash report | (chess) killed | chess: refused: the engine chose an illegal move
+timeout: 420
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type pkg install chess
+key ret
+sleep 5000
+type chess --perft makruk 3
+key ret
+sleep 4000
+type chess --perft chess 3
+key ret
+sleep 4000
+type chess --play chess f3 e5 g4 Qh4
+key ret
+sleep 3000
+type chess --play chess e4 e5 Ke3
+key ret
+sleep 3000
+type chess --play makruk e4 d5 exd5
+key ret
+sleep 3000
+type chess --play makruk e3e5
+key ret
+sleep 3000
+type chess --fen chess 8/8/8/8/8/8/8/8 w - - 0 1
+key ret
+sleep 3000
+type chess --fen makruk r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1
+key ret
+sleep 3000
+type chess --best chess medium 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1
+key ret
+sleep 6000
+type chess --best makruk medium 4k3/8/8/3r4/8/2N5/8/4K3 w - - 0 1
+key ret
+sleep 8000
+type chess --aivsai chess silly 10 1
+key ret
+sleep 2500
+type chess --aivsai chess easy 0 1
+key ret
+sleep 2500
+type chess --aivsai xiangqi easy 10 1
+key ret
+sleep 2500
+type chess --aivsai makruk easy 40 7
+key ret
+sleep 6000
+type chess --aivsai chess easy 40 3
+key ret
+sleep 6000
+type chess
+key ret
+sleep 6000
+shot chess-start
+move 605 535
+click
+sleep 500
+move 605 391
+click
+sleep 8000
+shot chess-played
+changed chess-start chess-played 281 68 576 576
+move 1135 178
+click
+sleep 12000
+shot chess-aivsai
+sleep 6000
+shot chess-aivsai2
+changed chess-aivsai chess-aivsai2 281 68 576 576

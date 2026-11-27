@@ -67,12 +67,21 @@ fn versions() {
     assert_eq!(action(Some(&v("2")), &v("1.9")), Action::Downgrade);
 }
 
+fn t_with(m: &Manifest, title_th: &str) -> String {
+    let mut m = m.clone();
+    m.title_th = Some(title_th.into());
+    m.to_text()
+}
+
 #[test]
 fn manifest_round_trip_and_refusals() {
     let m = manifest("units", "1.2.0", "x86_64");
     assert_eq!(parse_manifest(&m.to_text()), Ok(m.clone()));
     assert_eq!(m.title_in("th"), "แปลงหน่วย");
     assert_eq!(m.summary_in("th"), m.summary);
+    // Thai text is counted in characters, not bytes.
+    let long_th = t_with(&m, &"ก".repeat(200));
+    assert!(parse_manifest(&long_th).is_ok());
     // Unknown keys are ignored; comments and blank lines too.
     assert!(parse_manifest(&format!("# made by hand\n\n{}homepage: x\n", m.to_text())).is_ok());
     let t = m.to_text();
@@ -86,6 +95,7 @@ fn manifest_round_trip_and_refusals() {
         format!("{t}name: other\n"),
         format!("{t}no colon here\n"),
         t.replace("title: Unit Converter", &format!("title: {}", "x".repeat(201))),
+        t.replace("title: Unit Converter", &format!("title: {}", "ก".repeat(201))),
         "x".repeat(20_000),
     ];
     for (i, c) in cases.iter().enumerate() {

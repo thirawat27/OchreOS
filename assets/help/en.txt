@@ -22,7 +22,7 @@ Files, Notepad, Terminal, Browser, Photos, Paint, Music, Calculator, Clock, Cale
 Programs can be written in Rust or in C; see docs/C.md in the source for C.
 
 # App Store
-The App Store installs more apps, such as Unit Converter and Sudoku, and keeps them up to date: Discover lists what is offered, Installed what you have, Updates the newer versions. Installed apps appear in the Start menu and can be removed again.
+The App Store installs more apps, such as Unit Converter, Sudoku and Chess (Thai and international, against the computer, with a friend, or computer against computer), and keeps them up to date: Discover lists what is offered, Installed what you have, Updates the newer versions. Installed apps appear in the Start menu and can be removed again.
 Every list of apps must be signed by a key the system trusts, and every app must be exactly the file that list names; anything else is refused. In the Terminal, pkg does the same: pkg list, pkg install NAME, pkg remove NAME, pkg upgrade, and pkg source add URL for another repository.
 
 # Clock and calendar
