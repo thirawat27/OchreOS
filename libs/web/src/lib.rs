@@ -23,6 +23,7 @@
 extern crate alloc;
 
 pub mod css;
+pub mod data_url;
 pub mod dom;
 pub mod html;
 pub mod layout;
@@ -31,6 +32,7 @@ pub mod style;
 
 pub use css::values::Color;
 pub use css::{Stylesheet, parse_declarations, parse_stylesheet, parse_stylesheet_with};
+pub use data_url::data_url;
 pub use dom::{Attr, Document, Node, NodeData, NodeId, StyleSource};
 pub use html::parse_html;
 pub use layout::{Layout, layout};

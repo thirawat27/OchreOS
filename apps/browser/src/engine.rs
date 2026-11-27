@@ -1,6 +1,6 @@
 //! Pages through libs/web: HTML parsed into a DOM, the page's style sheets
-//! (`<style>` and `<link rel=stylesheet>`, fetched) and images (PNG, BMP)
-//! loaded, laid out with Ochre's fonts and Thai word breaking, and painted
+//! (`<style>` and `<link rel=stylesheet>`, fetched) and images (JPEG, PNG,
+//! GIF, BMP; from the network, files or `data:` URLs) loaded, laid out with Ochre's fonts and Thai word breaking, and painted
 //! from the display list.
 
 use alloc::string::{String, ToString};
@@ -13,12 +13,24 @@ use web::DisplayItem;
 /// At most this many style sheets and images are fetched for a page.
 const MAX_SHEETS: usize = 8;
 const MAX_IMAGES: usize = 24;
-const MAX_RESOURCE: usize = 4 << 20;
+const MAX_RESOURCE: usize = 8 << 20;
+/// Images larger than this (by the header) are not decoded at all.
+const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+/// Decoded images are scaled down to fit this box (the size used for layout
+/// stays the image's own).
+const KEEP_W: u32 = 1600;
+const KEEP_H: u32 = 1600;
+/// Pixels kept for all images of a page together (8 bytes each).
+const PAGE_PIXELS: u64 = 12_000_000;
 
 pub struct Image {
     pub src: String,
+    /// The image's own size (CSS pixels for layout).
     pub w: i32,
     pub h: i32,
+    /// The pixels kept, possibly scaled down: pw x ph.
+    pub pw: i32,
+    pub ph: i32,
     pub px: Vec<Px>,
 }
 
@@ -31,9 +43,11 @@ pub struct Page {
     pub base: String,
 }
 
-/// Bytes of `url` (http, https or a file), at most MAX_RESOURCE.
+/// Bytes of `url` (http, https, a file or a `data:` URL), at most MAX_RESOURCE.
 fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
-    let data = if let Some(p) = url.strip_prefix("file://").or(url.starts_with('/').then_some(url)) {
+    let data = if let Some((_, d)) = web::data_url(url) {
+        d
+    } else if let Some(p) = url.strip_prefix("file://").or(url.starts_with('/').then_some(url)) {
         rt::fs::read(p).ok()?
     } else if url.starts_with("http://") || url.starts_with("https://") {
         let r = rt::http::get(url).ok()?;
@@ -64,16 +78,47 @@ pub fn prepare(html: &str, base: &str) -> Page {
         }
     }
     let mut images: Vec<Image> = Vec::new();
+    let mut budget = PAGE_PIXELS;
     for src in doc.image_sources() {
         if images.len() >= MAX_IMAGES || images.iter().any(|i| i.src == src) {
             continue;
         }
-        let u = super::resolve(&base, &src);
-        if let Some(im) = fetch_bytes(&u).and_then(|d| image::decode(&d).ok()) {
-            let px = im.pixels.iter().map(|&p| color::argb8(p)).collect();
-            images.push(Image { src: src.clone(), w: im.width as i32, h: im.height as i32, px });
-            rt::println!("browser: image {} ({}x{})", u, im.width, im.height);
+        let inline = src.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
+        let u = if inline { src.clone() } else { super::resolve(&base, &src) };
+        let shown = if inline { "data: URL" } else { u.as_str() };
+        let Some(d) = fetch_bytes(&u) else { continue };
+        match image::dimensions(&d) {
+            Some((w, h)) if u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS => {}
+            Some((w, h)) => {
+                rt::println!("browser: image {} too large ({}x{})", shown, w, h);
+                continue;
+            }
+            None => {
+                rt::println!("browser: image {} not in a known format", shown);
+                continue;
+            }
         }
+        let im = match image::decode(&d) {
+            Ok(im) => im,
+            Err(e) => {
+                rt::println!("browser: image {}: {}", shown, e);
+                continue;
+            }
+        };
+        let (w, h) = (im.width, im.height);
+        // Keep at most what a screen shows, and only while the page's budget lasts.
+        let f = (f64::from(KEEP_W) / f64::from(w)).min(f64::from(KEEP_H) / f64::from(h)).min(1.0);
+        let (kw, kh) = (((f64::from(w) * f) as u32).max(1), ((f64::from(h) * f) as u32).max(1));
+        let need = u64::from(kw) * u64::from(kh);
+        if need > budget {
+            rt::println!("browser: image {} skipped: page image memory used up", shown);
+            continue;
+        }
+        budget -= need;
+        let im = if (kw, kh) == (w, h) { im } else { im.scaled(kw, kh) };
+        let px = im.pixels.iter().map(|&p| color::argb8(p)).collect();
+        images.push(Image { src: src.clone(), w: w as i32, h: h as i32, pw: kw as i32, ph: kh as i32, px });
+        rt::println!("browser: image {} ({}x{})", shown, w, h);
     }
     Page { doc, sheets, images, base }
 }
@@ -177,7 +222,7 @@ pub fn paint(c: &mut Canvas, l: &Laid, images: &[Image], ox: i32, oy: i32, hover
             DisplayItem::Image { x, y, w, h, src } => {
                 let r = abi::Rect::new(ox + x, oy + y, *w, *h);
                 match images.iter().find(|i| &i.src == src) {
-                    Some(i) => c.blit_scaled(&i.px, i.w, i.h, r, true),
+                    Some(i) => c.blit_scaled(&i.px, i.pw, i.ph, r, true),
                     None => {
                         c.fill_rect(r, color::rgb(235, 235, 235));
                         c.rect(r, color::rgb(190, 190, 190));

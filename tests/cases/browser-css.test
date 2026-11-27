@@ -1,8 +1,8 @@
-about: The Browser renders a styled page (inline and linked CSS, a PNG; a missing style sheet and a broken image are skipped) and follows a link inside it
+about: The Browser renders a styled page (inline and linked CSS; PNG, a progressive JPEG turned by its EXIF orientation, an interlaced transparent GIF, a data: URL image; a missing style sheet and a broken image are skipped) and follows a link inside it
 fixture: http
 machine: usb-hid
 markers: selftest: PASS
-after: browser: style sheet http://${HOST_IP}:${HTTP_PORT}/style.css | browser: image http://${HOST_IP}:${HTTP_PORT}/logo.png (16x16) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/styled.html (not secure) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure)
+after: browser: style sheet http://${HOST_IP}:${HTTP_PORT}/style.css | browser: image http://${HOST_IP}:${HTTP_PORT}/logo.png (16x16) | browser: image http://${HOST_IP}:${HTTP_PORT}/photo.jpg (32x48) | browser: image http://${HOST_IP}:${HTTP_PORT}/anim.gif (20x12) | browser: image data: URL (6x6) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/styled.html (not secure) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure)
 forbidden: missing.css | broken.png ( | (browser) killed | recovery: crash report
 script:
 key meta_l

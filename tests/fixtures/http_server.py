@@ -17,9 +17,13 @@ prints `HTTP_PORT=<port>` and then `ready`. Routes:
   /style.css           the linked style sheet
   /logo.png            a 16x16 PNG
   /broken.png          bytes that are not an image
+  /photo.jpg           a progressive JPEG stored sideways (EXIF orientation 6):
+                       48x32 stored, shown 32x48
+  /anim.gif            an interlaced GIF with a transparent colour (20x12)
   /deep.html           hostile: 20000 nested elements, unclosed tags, a huge
                        selector list and an unterminated CSS string
 """
+import base64
 import gzip
 import http.server
 import socketserver
@@ -44,7 +48,9 @@ STYLED = b"""<!DOCTYPE html><html><head><title>Styled page</title>
 </head><body>
 <h1 class="banner">ochre-styled-ok</h1>
 <div class="card"><p>Inside a styled card. <a href="/next.html">Next page</a></p>
-<img src="/logo.png" width="64" height="64" alt="logo"> <img src="/broken.png" alt="broken"></div>
+<img src="/logo.png" width="64" height="64" alt="logo"> <img src="/broken.png" alt="broken">
+<img src="/photo.jpg" alt="photo"> <img src="/anim.gif" width="60" height="36" alt="gif">
+<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAFElEQVR4nGOskFvAgAqYGDAANYUAipYBQsHp7qoAAAAASUVORK5CYII=" width="24" height="24" alt="inline"></div>
 <ul><li>one</li><li>two</li></ul>
 <p style="color: #2e7d32; font-weight: bold">Inline style</p>
 </body></html>
@@ -66,6 +72,9 @@ def png(w, h):
 
 
 LOGO = png(16, 16)
+# Made with Pillow (see the route list): fixed bytes, so the server needs no imaging library.
+PHOTO = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wgARCAAgADADASIAAhEBAxEB/8QAGgAAAgMBAQAAAAAAAAAAAAAABQYBAgMABP/EABgBAAMBAQAAAAAAAAAAAAAAAAMEBQAG/9oADAMBAAIQAxAAAAHErzRLyOGc0m8C05Xbba2hCK8sP1JJwNcFleZae//EAB0QAAEFAAMBAAAAAAAAAAAAAAQAAQUQFAMVNBH/2gAIAQEAAQUCAE1LqEcDm4rganPI9MoGpzyPTIAvKu3Rx2niXyv/xAAgEQAABQQDAQAAAAAAAAAAAAACAwQFEQABEyEGMVGB/9oACAEDAQE/AW9vTnJwjGHf32rtVj12ArVomnXjwUpOYkUx3NN7gnJThAMW/vtWdgp1+cvYYi9O/ICjyMJFu+6//8QAIBEAAAYBBQEAAAAAAAAAAAAAAQIDBAURABITQVFh8P/aAAgBAgEBPwGcnHzV8dJI9FCuA6DzImUUPH7642axDGcoKymg4ZOQb50+OqkSyjXIdB7kXFKljthYKNd/VjKMOmprU4z/xAAkEAAABAMJAQAAAAAAAAAAAAABAhESACDBAxATIzI0QXKBov/aAAgBAQAGPwI+YxqcLG4+IA+K5RTTJbeVuL3oMlt5W4vegyHy3uTlI2/3AEwmoK6pP//EACEQAAEDAgcBAAAAAAAAAAAAAGEAEBEBQSAhUaHR8PEx/9oACAEBAAE/IeUKmSF09IGryWqQ001wdsaK7NXZ+2NH22tcIVEgrp4RNXmtUFoN/9oADAMBAAIAAwAAABCPTotub//EABwRAQACAwEBAQAAAAAAAAAAAAERMQAhQVFhcf/aAAgBAwEBPxCegplkUjjFYKrydsHXduwD3FKBRCf0gK8ebnI6AmSFaeEVl8oaIY1MTGxB+13FSPZIg8De3rQVLX//xAAfEQEAAQMEAwAAAAAAAAAAAAABEQAhMUFRcaGRsfD/2gAIAQIBAT8QwXwJcs3U5XWhs6BYJ2LAdVEMLhPTM+eqwXwYcE2Q5HSg0aQuPEyS96NsbA1d+Puf/8QAHxAAAgIABwEAAAAAAAAAAAAAAREQQQAgIVGx8PEx/9oACAEBAAE/EO2ANiXKBpNaVkbb1GssoohHsgh1V8yFEAhqMCWcO2ANzfCBpNbVASTxggEI41rj/9k=")
+ANIM = base64.b64decode("R0lGODlhFAAMAIEAAAAAAACgUP///wAAACH5BAEAAAAALAAAAAAUAAwAAAg6AAEIHEiwoMGDCA8KCMCwocOGBgMIWPjwYUSGEytCLPgwY8WLHSluJKgRo0iQJTOiLCkxocuXMAEEBAA7")
 DEEP = (b"<!DOCTYPE html><title>Deep page</title><style>"
         + b",".join(b"div.c%d > span" % i for i in range(5000)) + b"{color:red}"
         + b" body { margin: 0 } p { color: blue; background: url(\"x"
@@ -135,6 +144,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.page(LOGO, ctype="image/png")
         elif self.path == "/deep.html":
             self.page(DEEP)
+        elif self.path == "/photo.jpg":
+            self.page(PHOTO, ctype="image/jpeg")
+        elif self.path == "/anim.gif":
+            self.page(ANIM, ctype="image/gif")
         elif self.path == "/broken.png":
             self.page(b"this is not a png", ctype="image/png")
         else:

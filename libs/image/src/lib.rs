@@ -8,6 +8,10 @@
 //! * **BMP** decoding of the common Windows bitmap variants (1/4/8-bit
 //!   palettized, 16/24/32-bit direct colour, bit-field masks, RLE4/RLE8,
 //!   top-down and bottom-up) and encoding of 24-bit bottom-up bitmaps.
+//! * **JPEG** decoding: baseline and progressive Huffman, any sampling
+//!   factors, restart intervals, greyscale, YCbCr, RGB, CMYK and YCCK, and the
+//!   EXIF orientation (applied).
+//! * **GIF** decoding of the first frame (transparency, interlacing).
 //!
 //! Decoded images are always returned as 32-bit `0xAARRGGBB` pixels, which is
 //! the native layout of most linear framebuffers. The library never casts
@@ -32,15 +36,21 @@ extern crate std;
 
 mod bmp;
 mod crc;
+mod gif;
+mod jpeg;
 mod png;
 mod scale;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_jpeg;
 
 use alloc::vec::Vec;
 
 pub use bmp::{decode_bmp, encode_bmp};
+pub use gif::decode_gif;
+pub use jpeg::{MAX_SCAN_WORK, decode_jpeg};
 pub use png::{decode_png, decode_png64, encode_png, encode_png16};
 
 /// Largest accepted width or height of a decoded image, in pixels.
@@ -92,17 +102,42 @@ impl core::fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
-/// Decodes a PNG or BMP image, detecting the format from its signature.
+/// Decodes a PNG, JPEG, GIF or BMP image, detecting the format from its
+/// signature.
 ///
-/// Returns [`Error::Format`] if the data starts with neither the PNG signature
-/// nor the `BM` BMP magic.
+/// Returns [`Error::Format`] if the data starts with none of their signatures.
 pub fn decode(data: &[u8]) -> Result<Image, Error> {
     if data.starts_with(&png::SIGNATURE) {
         decode_png(data)
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        decode_jpeg(data)
+    } else if data.starts_with(b"GIF8") {
+        decode_gif(data)
     } else if data.starts_with(b"BM") {
         decode_bmp(data)
     } else {
         Err(Error::Format)
+    }
+}
+
+/// Width and height from the header alone (no decoding), for deciding whether
+/// to decode at all. None if the format is not recognised or the header is
+/// cut short. For JPEG this is the size as stored (before EXIF rotation).
+pub fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.starts_with(&png::SIGNATURE) {
+        let ihdr = data.get(16..24)?;
+        Some((u32::from_be_bytes([ihdr[0], ihdr[1], ihdr[2], ihdr[3]]), u32::from_be_bytes([ihdr[4], ihdr[5], ihdr[6], ihdr[7]])))
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        jpeg::jpeg_size(data)
+    } else if data.starts_with(b"GIF8") {
+        gif::gif_size(data)
+    } else if data.starts_with(b"BM") {
+        let h = data.get(18..26)?;
+        let w = i32::from_le_bytes([h[0], h[1], h[2], h[3]]);
+        let hh = i32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        Some((w.unsigned_abs(), hh.unsigned_abs()))
+    } else {
+        None
     }
 }
 
