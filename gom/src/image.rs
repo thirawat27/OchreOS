@@ -239,8 +239,8 @@ pub fn boot_entry_from_env() -> Option<String> {
 
 /// The Limine configuration for the boot image, with `entry` (one of
 /// [`BOOT_ENTRIES`]) as the default entry.
-fn limine_conf(entry: Option<&str>) -> String {
-    let mut conf = String::from(LIMINE_CONF) + INSTALL_ENTRY;
+fn limine_conf(entry: Option<&str>, args: Option<&str>) -> String {
+    let mut conf = with_cmdline(&(String::from(LIMINE_CONF) + INSTALL_ENTRY), args);
     let Some(want) = entry.filter(|e| *e != "normal") else { return conf };
     match BOOT_ENTRIES.iter().position(|e| *e == want) {
         Some(i) => {
@@ -253,6 +253,22 @@ fn limine_conf(entry: Option<&str>) -> String {
         }
     }
     conf
+}
+
+/// Add `args` to the kernel command line of every entry of a Limine
+/// configuration (appended to an entry's `cmdline:`, or a new one after its
+/// `path:`).
+fn with_cmdline(conf: &str, args: Option<&str>) -> String {
+    let Some(args) = args else { return conf.to_string() };
+    let mut out = String::new();
+    for entry in conf.split_inclusive("\n/") {
+        if !entry.contains("    path: ") || entry.contains("    cmdline: ") {
+            out.push_str(&entry.replace("    cmdline: ", &format!("    cmdline: {args} ")));
+        } else {
+            out.push_str(&entry.replacen("    path: boot():/boot/kernel\n", &format!("    path: boot():/boot/kernel\n    cmdline: {args}\n"), 1));
+        }
+    }
+    out
 }
 
 fn limine_dir() -> PathBuf {
@@ -273,6 +289,11 @@ fn limine_tool() -> String {
 }
 
 pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
+    make_boot_image_with(arch, entry, None)
+}
+
+/// [`make_boot_image`] with extra kernel command line words in every entry.
+pub fn make_boot_image_with(arch: Arch, entry: Option<String>, args: Option<&str>) -> PathBuf {
     let entry = entry.as_deref();
     let b = build_dir();
     let kernel = b.join(format!("kernel-{}", arch.name()));
@@ -285,7 +306,7 @@ pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
             fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
             fs::copy(&kernel, iso_root.join("boot/kernel")).unwrap();
             fs::copy(&initrd, iso_root.join("boot/initrd.tar")).unwrap();
-            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry)).unwrap();
+            fs::write(iso_root.join("boot/limine/limine.conf"), limine_conf(entry, args)).unwrap();
             fs::copy(root().join("assets/boot/menu.png"), iso_root.join("boot/limine/menu.png")).unwrap();
             for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
                 fs::copy(limine_dir().join(f), iso_root.join("boot/limine").join(f)).unwrap();
@@ -321,7 +342,7 @@ pub fn make_boot_image(arch: Arch, entry: Option<String>) -> PathBuf {
             mcopy(&spec, &kernel, "::/boot/kernel");
             mcopy(&spec, &initrd, "::/boot/initrd.tar");
             let conf = b.join("limine.conf");
-            fs::write(&conf, limine_conf(entry)).unwrap();
+            fs::write(&conf, limine_conf(entry, args)).unwrap();
             mcopy(&spec, &conf, "::/boot/limine/limine.conf");
             mcopy(&spec, &root().join("assets/boot/menu.png"), "::/boot/limine/menu.png");
             img
@@ -825,5 +846,20 @@ mod tests {
         fs::remove_file(d.join("Cargo.toml")).unwrap();
         assert_eq!(bin_names(&d, "x"), ["x"]);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn extra_kernel_arguments_reach_every_entry() {
+        let plain = limine_conf(None, None);
+        assert_eq!(plain, String::from(LIMINE_CONF) + INSTALL_ENTRY);
+        let c = limine_conf(None, Some("usbnet=rndis"));
+        let entries = plain.matches("    path: boot():/boot/kernel").count();
+        assert_eq!(c.matches("usbnet=rndis").count(), entries);
+        // The normal entry gets a command line, the others keep theirs.
+        assert!(c.contains("/Ochre OS\n    protocol: limine\n    path: boot():/boot/kernel\n    cmdline: usbnet=rndis\n"));
+        assert!(c.contains("    cmdline: usbnet=rndis verbose\n"));
+        assert!(c.contains("    cmdline: usbnet=rndis recovery\n"));
+        assert!(c.contains("    cmdline: usbnet=rndis install\n"));
+        assert_eq!(c.matches("    cmdline: ").count(), entries);
     }
 }

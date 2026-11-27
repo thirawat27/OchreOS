@@ -1,0 +1,27 @@
+about: A USB network adapter as the only card (QEMU's usb-net, CDC-ECM): DHCP, IPv6 SLAAC, HTTP and ping through it; the USB keyboard and tablet beside it are not taken for network cards
+arch: all
+fixture: http
+machine: net=usb, usb-hid
+markers: selftest: PASS | -> hid | CDC-ECM adapter, interfaces 0/1 (alt 1) | net: using usb-ecm | (DHCP) | net: IPv6 SLAAC address
+after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | /chunked -> 200 | /missing -> 404 | terminal: ping ${HOST_IP}: 3 sent
+forbidden: panic | dropped a received frame | send failed | (terminal) killed | usb-rndis | net: e1000 | net: virtio
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/missing
+key ret
+sleep 4000
+type ping ${HOST_IP} 3
+key ret
+sleep 5000

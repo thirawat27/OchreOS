@@ -7,7 +7,7 @@ cargo gom suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `hostcmd`, `gom`).
+   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `usbnet`, `hostcmd`, `gom`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.
@@ -84,6 +84,10 @@ the whole suite.
 | `terminal-pty` | core | programs run by the Terminal see a terminal of the window's size and are its foreground process; raw keys (a, ↑ as `ESC [ A`, Ctrl+C as `03`), then line mode again |
 | `gpu-virtio` | core | x86_64 on the paravirtual GPU (the default display): hardware cursor, 1280×800, 1920×1080 and back to 1600×900; 9000×9000 and 0×0 are refused |
 | `net-rtl8139` | compatibility | DHCP, IPv6, HTTP and ping through a Realtek RTL8139; a 404 and a closed port give errors |
+| `net-usb` | compatibility | QEMU's USB network adapter (CDC-ECM) as the only card: DHCP, IPv6 SLAAC, HTTP (a 404 too) and ping; the USB keyboard and tablet beside it are not taken for network cards, no frame is dropped |
+| `net-usb-rndis` | compatibility | the same adapter through RNDIS (Android tethering's protocol, chosen with the kernel word `usbnet=rndis`): initialise, MAC query, packet filter, DHCP, SLAAC, HTTP; a closed port gives an error |
+| `net-usb-unplug` | incident | the adapter is unplugged while in use: the network goes down cleanly and a request gets an error; another adapter plugged in gets DHCP and serves HTTP |
+| `net-usb-spare` | core | a PCI card and the USB adapter: the PCI card (link up) stays in use and the adapter is a spare; with the PCI cable pulled the adapter takes over and serves HTTP; when it is unplugged the PCI card (cable back) is used again |
 | `audio-capture` | core | the self-test's tone reaches the sound card (recorded to a WAV file) |
 | `disk-ide` | compatibility | `/home` on a parallel ATA disk (PIIX3, x86_64); reads past the end, with an overflowing LBA or of a partial sector are refused (every boot checks this on each disk: `range checks FAILED` fails a case) |
 | `install` | core | the installer (boot entry *install*) on a blank 512 MiB disk; that disk then starts by itself through UEFI and passes the self-test |
@@ -244,9 +248,13 @@ failed post check fails the case.
 | `foreign-owners` | a fresh `/home` whose files belong to uid/gid 1001 (what `mkfs.ext4 -d` leaves when the build runs as an ordinary user, as on CI runners) | |
 
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
-`disk=virtio|ahci|nvme|ide`, `net=e1000|virtio|rtl8139|none`, `gpu=std|virtio`, `smp=N`,
-`audio=hda|ac97|virtio|none`, `boot=normal|verbose|safe|recovery|install`, `disk2=<MiB>` (a
-blank extra virtio disk).
+`disk=virtio|ahci|nvme|ide`, `net=none` or cards joined by `+` (`e1000`, `virtio`, `rtl8139`,
+`usb` for QEMU's `usb-net`, `user` for the architecture's default PCI card; e.g. `net=user+usb`;
+each card has its own user network, the devices are `nic0`, `nic1`, ... and `usbnet<N>`),
+`gpu=std|virtio`, `smp=N`, `audio=hda|ac97|virtio|none`,
+`boot=normal|verbose|safe|recovery|install`, `cmdline=<word>` (added to the kernel command
+line of every boot entry; lower-case letters, digits and `=._-`), `disk2=<MiB>` (a blank
+extra virtio disk).
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click` / `dclick` (or `click x y`: move, then
@@ -297,6 +305,15 @@ Tips:
   bits, `chmod`/`chown` refusals).
 - `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
+- `libs/usbnet`: CDC-ECM and RNDIS functions found in configuration descriptors (the three
+  RNDIS class codes, a data interface without a union descriptor); ACM modems, mass
+  storage, HID and vendor interfaces, missing or wrong-class data interfaces, interrupt
+  pipes instead of bulk ones and zero packet sizes are refused; every truncation and
+  single-byte change of a descriptor never panics; RNDIS messages built and parsed,
+  responses with short or oversized lengths and data offsets outside the message refused;
+  packet messages with MessageLength 0, data outside the message or overflowing offsets
+  end the transfer, frames under 14 or over 1514 bytes are dropped; MAC address strings
+  (not hex, too short, multicast); ECM notifications; how frames end with a short packet.
 - `libs/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
   back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
   paths and drive letters refused (also from archives made by Python's zipfile and

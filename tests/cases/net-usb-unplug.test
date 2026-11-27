@@ -1,0 +1,31 @@
+about: Hot-unplug of the USB network adapter while in use: the network goes down cleanly (a request gets an error, no crash), and plugging an adapter in again brings DHCP and HTTP back
+arch: all
+fixture: http
+machine: net=usb
+markers: selftest: PASS | net: using usb-ecm | (DHCP)
+after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | usb-net: usb-ecm removed | net: usb-ecm removed, network down | terminal: http: http://${HOST_IP}:${HTTP_PORT}/unplugged: | /chunked -> 200
+forbidden: panic | (terminal) killed | transfer failed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+# Pull the adapter out.
+qmp {"execute":"device_del","arguments":{"id":"usbnet0"}}
+wait net: usb-ecm removed, network down
+type http get http://${HOST_IP}:${HTTP_PORT}/unplugged
+key ret
+sleep 3000
+# Plug one in again (same QEMU network).
+qmp {"execute":"device_add","arguments":{"driver":"usb-net","netdev":"net0","bus":"xhci.0","id":"usbnet7"}}
+waitn 2 net: using usb-ecm
+waitn 2 (DHCP)
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked
+key ret
+sleep 4000

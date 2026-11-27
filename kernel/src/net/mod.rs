@@ -30,7 +30,7 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use smoltcp::iface::{Config, Interface, PollResult, SocketHandle, SocketSet};
 use smoltcp::phy::{self, ChecksumCapabilities, DeviceCapabilities, Medium};
@@ -109,6 +109,10 @@ struct Stack {
     last_traffic: u64,
     /// IPv6 addresses and router as last logged, to report SLAAC changes.
     v6_seen: (Vec<Ipv6Cidr>, Option<Ipv6Address>),
+    /// Which stack this is: a new one is made when the card changes, and
+    /// smoltcp handles (DNS queries, ping sockets) held across calls are
+    /// only valid in the stack that made them.
+    generation: u64,
 }
 
 static STACK: SpinLock<Option<Stack>> = SpinLock::named("netstack", None);
@@ -116,6 +120,7 @@ static STACK: SpinLock<Option<Stack>> = SpinLock::named("netstack", None);
 static SOCK_WQ: WaitQueue = WaitQueue::new();
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_IDENT: AtomicU16 = AtomicU16::new(0x4f43);
+static GENERATION: AtomicU64 = AtomicU64::new(1);
 static NTP_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn now_ns() -> u64 {
@@ -234,6 +239,7 @@ impl Stack {
             started_ns: t,
             last_traffic: t,
             v6_seen: (Vec::new(), None),
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -403,26 +409,77 @@ impl Stack {
 
 // ---- network thread ------------------------------------------------------------------
 
-/// Start the network thread (if a card was found). Called from `kmain`.
+/// Start the network thread. Called from `kmain`; the thread waits for a
+/// card if none was found (a USB adapter may be plugged in later).
 pub fn start() {
-    let Some(dev) = device::take_first() else {
-        klog!("net: no network card");
-        return;
-    };
-    crate::sched::spawn_kernel("net", move || net_main(dev));
+    if !device::has_pending() {
+        klog!("net: no network card yet");
+    }
+    crate::sched::spawn_kernel("net", net_main);
 }
 
-fn net_main(dev: Box<dyn NetDevice>) {
-    let has_irq = dev.has_irq();
-    *STACK.lock() = Some(Stack::new(dev));
+/// How long the card in use must have had no link before a spare with one
+/// replaces it (cards may report no link for a moment while negotiating).
+const LINK_SWITCH_MS: u64 = 3_000;
+
+/// Pick the card to use (see `device`): drop an unplugged one, replace one
+/// without link by a spare that has a link, start with the best spare when
+/// there is none. Returns whether a card is in use.
+fn manage_card(g: &mut Option<Stack>, down_since: &mut Option<u64>, seen: &mut usize) -> bool {
+    let t = now_ns();
+    let registered = device::registered();
+    if let Some(s) = g.as_ref() {
+        if registered != *seen && s.dev.link_up() {
+            klog!("net: {} stays in use (link up); spare cards: {}", s.dev.name(), device::spare_names().join(", "));
+        }
+        if s.dev.is_gone() {
+            klog!("net: {} removed, network down", s.dev.name());
+            *g = None;
+        } else if s.dev.link_up() {
+            *down_since = None;
+        } else if t - *down_since.get_or_insert(t) > LINK_SWITCH_MS * 1_000_000
+            && let Some(new) = device::take_with_link()
+        {
+            let old = g.take().unwrap().dev;
+            klog!("net: {} has no link, switching to {}", old.name(), new.name());
+            device::put_back(old);
+            *g = Some(Stack::new(new));
+            *down_since = None;
+        }
+    }
+    if g.is_none()
+        && let Some(dev) = device::take_best()
+    {
+        klog!("net: using {}", dev.name());
+        *g = Some(Stack::new(dev));
+        *down_since = None;
+    }
+    *seen = registered;
+    g.is_some()
+}
+
+fn net_main() {
     let mut last_wake = 0u64;
+    let mut down_since = None;
+    let mut seen = 0;
     loop {
         device::take_kick();
-        let (changed, delay, busy, configured) = {
+        let state = {
             let mut g = STACK.lock();
-            let Some(s) = g.as_mut() else { return };
-            let (changed, delay) = s.poll();
-            (changed, delay, now_ns() - s.last_traffic < 1_000_000_000, s.cfg.is_some())
+            if manage_card(&mut g, &mut down_since, &mut seen) {
+                let s = g.as_mut().unwrap();
+                let (changed, delay) = s.poll();
+                Some((changed, delay, now_ns() - s.last_traffic < 1_000_000_000, s.cfg.is_some(), s.dev.has_irq()))
+            } else {
+                None
+            }
+        };
+        let Some((changed, delay, busy, configured, has_irq)) = state else {
+            // No card: socket waiters see ENETDOWN; wait for one to be registered.
+            SOCK_WQ.wake_all();
+            crate::poll::notify();
+            NET_WQ.wait_until(device::kicked);
+            continue;
         };
         let t = now_ns();
         // Socket waiters re-check on changes, and at least every 250 ms.
@@ -702,27 +759,37 @@ fn resolve(name: &str, timeout_ms: u64, any: bool) -> Result<IpAddress, isize> {
 
 /// One DNS query; the first address of the record type asked for.
 fn query(name: &str, qtype: DnsQueryType, until: u64) -> Result<IpAddress, isize> {
-    let q = with_stack(|s| {
+    let (q, generation) = with_stack(|s| {
         let cx = s.iface.context();
-        s.sockets.get_mut::<dns::Socket>(s.dns).start_query(cx, name, qtype).map_err(|_| -err::EINVAL)
+        s.sockets.get_mut::<dns::Socket>(s.dns).start_query(cx, name, qtype).map_err(|_| -err::EINVAL).map(|q| (q, s.generation))
     })??;
     device::notify();
-    let r = wait_for(until, |s| match s.sockets.get_mut::<dns::Socket>(s.dns).get_query_result(q) {
-        Ok(addrs) => Some(
-            addrs
-                .iter()
-                .copied()
-                .find(|a| match qtype {
-                    DnsQueryType::Aaaa => matches!(a, IpAddress::Ipv6(_)),
-                    _ => matches!(a, IpAddress::Ipv4(_)),
-                })
-                .ok_or(-err::EHOSTUNREACH),
-        ),
-        Err(dns::GetQueryResultError::Pending) => None,
-        Err(dns::GetQueryResultError::Failed) => Some(Err(-err::EHOSTUNREACH)),
+    let r = wait_for(until, |s| {
+        if s.generation != generation {
+            // The card changed meanwhile: the query went with the old stack.
+            return Some(Err(-err::ENETDOWN));
+        }
+        match s.sockets.get_mut::<dns::Socket>(s.dns).get_query_result(q) {
+            Ok(addrs) => Some(
+                addrs
+                    .iter()
+                    .copied()
+                    .find(|a| match qtype {
+                        DnsQueryType::Aaaa => matches!(a, IpAddress::Ipv6(_)),
+                        _ => matches!(a, IpAddress::Ipv4(_)),
+                    })
+                    .ok_or(-err::EHOSTUNREACH),
+            ),
+            Err(dns::GetQueryResultError::Pending) => None,
+            Err(dns::GetQueryResultError::Failed) => Some(Err(-err::EHOSTUNREACH)),
+        }
     });
     if r == Err(-err::ETIMEDOUT) || r == Err(-err::EINTR) {
-        let _ = with_stack(|s| s.sockets.get_mut::<dns::Socket>(s.dns).cancel_query(q));
+        let _ = with_stack(|s| {
+            if s.generation == generation {
+                s.sockets.get_mut::<dns::Socket>(s.dns).cancel_query(q)
+            }
+        });
     }
     r
 }
@@ -735,7 +802,7 @@ fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
     let ident = NEXT_IDENT.fetch_add(1, Ordering::Relaxed);
     let caps = ChecksumCapabilities::default();
     let payload = *b"Ochre ping payload 0123456789abc";
-    let handle = with_stack(|s| -> Result<SocketHandle, isize> {
+    let (handle, generation) = with_stack(|s| -> Result<(SocketHandle, u64), isize> {
         let rx = icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 4], vec![0u8; 1024]);
         let tx = icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 4], vec![0u8; 1024]);
         let h = s.sockets.add(icmp::Socket::new(rx, tx));
@@ -761,11 +828,14 @@ fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
             s.sockets.remove(h);
             return Err(e);
         }
-        Ok(h)
+        Ok((h, s.generation))
     })??;
     let t0 = now_ns();
     device::notify();
     let r = wait_for(until, |s| {
+        if s.generation != generation {
+            return Some(Err(-err::ENETDOWN));
+        }
         let sock = s.sockets.get_mut::<icmp::Socket>(handle);
         while let Ok((data, from)) = sock.recv() {
             if from != ip {
@@ -790,7 +860,11 @@ fn ping(ip: IpAddress, seq: u16, timeout_ms: u64) -> Result<u64, isize> {
         }
         None
     });
-    let _ = with_stack(|s| s.sockets.remove(handle));
+    let _ = with_stack(|s| {
+        if s.generation == generation {
+            s.sockets.remove(handle);
+        }
+    });
     r
 }
 

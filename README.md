@@ -33,7 +33,8 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 - **Network**: DHCP, DNS, TCP, UDP, ping, NTP, IPv6 (SLAAC), and **HTTPS** (TLS 1.3 / 1.2
   with certificate verification).
 - **Drivers**: virtio (block, GPU, net, input, sound), AHCI, NVMe, parallel ATA (IDE),
-  xHCI USB (keyboard, mouse, tablet, storage, nested hubs, hot-plug), e1000, Realtek
+  xHCI USB (keyboard, mouse, tablet, storage, network adapters and phone tethering
+  through CDC-ECM / RNDIS, nested hubs, hot-plug), e1000, Realtek
   RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, PS/2, VirtualBox
   guest integration (mouse, display size).
 - **C programs**: a C library written from the C standard and POSIX (`stdio`,

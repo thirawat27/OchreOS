@@ -247,10 +247,10 @@ A device whose interrupt cannot be set up is polled.
 | Area | Drivers (`kernel/src/drivers`) |
 |---|---|
 | Storage | virtio-blk, AHCI, NVMe, parallel ATA / IDE (PIO, LBA28/48, x86 I/O ports), USB mass storage; every request is range-checked by the block layer (`block::in_range`), and each disk is probed with out-of-range reads when it is registered |
-| USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), hot-plug |
+| USB | xHCI, hubs (nested), HID keyboard / mouse / tablet (report-descriptor driven), network adapters (CDC-ECM and RNDIS, i.e. phone tethering; framing in the host-tested `libs/usbnet`), hot-plug |
 | Input | PS/2, virtio-input, USB HID |
 | Display | virtio-gpu (2D, hardware cursor, mode setting), Bochs/QEMU standard VGA (mode setting), or the firmware framebuffer |
-| Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net; TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC) |
+| Network | e1000, Realtek RTL8139 and RTL8168/8111, virtio-net, USB (CDC-ECM, RNDIS); TCP/IP by smoltcp (DHCP, DNS, TCP, UDP, ICMP, SNTP, IPv6 SLAAC). One card is in use: the first with a link; the others are spares that take over when it is unplugged or has had no link for 3 s (`net/device.rs`); a change of card starts a new interface (sockets closed, DHCP again) |
 | Audio | Intel HDA, AC'97 (x86), virtio-sound; a mixer thread resamples and mixes up to 16 streams |
 | Guest integration | VirtualBox VMMDev (`vbox.rs`): absolute mouse and display-size hints from the host; QEMU has no VMMDev, so it is untested |
 

@@ -1,0 +1,31 @@
+about: A PCI card and a USB adapter together: the PCI card with link stays in use and the adapter waits as a spare; when the PCI card loses its link the adapter takes over (HTTP through it), and when the adapter is pulled the PCI card (link back) is used again
+arch: all
+fixture: http
+machine: net=user+usb
+markers: selftest: PASS | stays in use (link up); spare cards: usb-ecm | (DHCP)
+after: has no link, switching to usb-ecm | ${HOST_IP}:${HTTP_PORT}/ -> 200 | net: usb-ecm removed, network down | /chunked -> 200
+forbidden: panic | (terminal) killed | net: using usb-ecm
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+# The PCI card's cable is pulled: after a few seconds the adapter is used.
+qmp {"execute":"set_link","arguments":{"name":"nic0","up":false}}
+wait has no link, switching to usb-ecm
+waitn 2 (DHCP)
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+# Cable back in; the adapter keeps working until it is pulled out.
+qmp {"execute":"set_link","arguments":{"name":"nic0","up":true}}
+sleep 2000
+qmp {"execute":"device_del","arguments":{"id":"usbnet1"}}
+wait net: usb-ecm removed, network down
+waitn 3 (DHCP)
+type http get http://${HOST_IP}:${HTTP_PORT}/chunked
+key ret
+sleep 4000
