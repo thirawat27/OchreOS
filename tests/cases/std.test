@@ -1,0 +1,17 @@
+about: Programs built with Rust's standard library (target <arch>-unknown-ochre): arguments, println, HashMap with random keys, Instant, SystemTime and sleep, files and folders (write, append, seek, metadata, rename, copy, read_dir, working directory) and the file system's refusals as std errors
+arch: all
+markers: selftest: PASS
+after: hello: args ["one", "two"] | hello: std checks PASS
+forbidden: panic | recovery: crash report | (hello) killed | : FAILED
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type hello one two
+key ret
+sleep 5000
+shot std-hello

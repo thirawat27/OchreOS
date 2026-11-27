@@ -1,0 +1,22 @@
+{
+  "arch": "aarch64",
+  "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+  "llvm-target": "aarch64-unknown-none",
+  "os": "ochre",
+  "vendor": "unknown",
+  "features": "+v8a,+neon",
+  "executables": true,
+  "linker": "rust-lld",
+  "linker-flavor": "gnu-lld",
+  "panic-strategy": "abort",
+  "relocation-model": "static",
+  "position-independent-executables": false,
+  "crt-objects-fallback": "false",
+  "has-thread-local": false,
+  "singlethread": true,
+  "frame-pointer": "always",
+  "max-atomic-width": 128,
+  "stack-probes": { "kind": "inline" },
+  "target-pointer-width": 64,
+  "metadata": { "description": "Ochre OS applications with the standard library", "std": true, "host_tools": false, "tier": 3 }
+}

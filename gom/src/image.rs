@@ -488,6 +488,8 @@ pub fn build_all(arch: Arch, o: &Opts) {
     let k = build_kernel(arch, o.release);
     let mut apps = build_apps(arch, o.release);
     apps.extend(crate::cc::build_programs(arch, o.release));
+    // Programs using Rust's standard library (stdapps/, target <arch>-unknown-ochre).
+    apps.extend(crate::stdport::build(arch, o.release));
     let b = build_dir();
     fs::copy(&k, b.join(format!("kernel-{}", arch.name()))).unwrap();
     build_initrd(arch, &apps);

@@ -204,6 +204,11 @@ Packages and indexes: `libs/pkg`. The index is signed with Ed25519; the key is
 and the system trusts the public keys in `/sys/pkg/keys`. On the device:
 `pkg list | install NAME | remove NAME | upgrade | source add URL`.
 
+Programs can also use Rust's standard library: put a crate in `stdapps/` (an ordinary
+`fn main` with `std::fs`, `std::collections`, `println!`, ...); `cargo gom build` builds
+it for `<arch>-unknown-ochre`, Ochre's own platform in std (`libs/std-ochre`). Threads,
+networking and starting processes from std are not there yet.
+
 Programs can also be written in C: `cargo gom cc --arch x86_64 hello.c` builds one
 against Ochre's C library, and folders under `capps/` are built into the system image.
 What the library has and where it differs from other systems (programs start with

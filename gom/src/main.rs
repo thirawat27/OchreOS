@@ -34,6 +34,7 @@ mod image;
 mod qemu;
 mod qmp;
 mod repo;
+mod stdport;
 mod suite;
 mod tar;
 
@@ -365,6 +366,13 @@ fn main() {
             }
         }
         "cc" => cc_command(&opts),
+        "std" => {
+            for a in opts.arches() {
+                for (n, p) in stdport::build(a, opts.release) {
+                    println!("built {n} for {} ({})", a.name(), p.display());
+                }
+            }
+        }
         "lint" => lint(),
         "put" => {
             let Some((dst, srcs)) = opts.positional.split_last().filter(|(_, s)| !s.is_empty()) else {
