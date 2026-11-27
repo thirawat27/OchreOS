@@ -109,6 +109,7 @@ dependencies = [
  "abi",
  "gfx",
  "image",
+ "js",
  "rt",
  "text",
  "ui",
@@ -673,6 +674,13 @@ dependencies = [
  "rt",
  "sha256",
  "ui",
+]
+
+[[package]]
+name = "js"
+version = "0.1.0"
+dependencies = [
+ "cmath",
 ]
 
 [[package]]
@@ -1405,6 +1413,9 @@ dependencies = [
 [[package]]
 name = "web"
 version = "0.1.0"
+dependencies = [
+ "js",
+]
 
 [[package]]
 name = "webpki-roots"

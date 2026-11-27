@@ -1,0 +1,9 @@
+[package]
+name = "js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A JavaScript interpreter: lexer, parser, tree-walking evaluator with a collected heap, and the standard built-ins"
+
+[dependencies]
+cmath = { path = "../cmath" }

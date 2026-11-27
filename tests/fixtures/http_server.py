@@ -21,6 +21,10 @@ prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
   /photo.jpg           a progressive JPEG stored sideways (EXIF orientation 6):
                        48x32 stored, shown 32x48
   /anim.gif            an interlaced GIF with a transparent colour (20x12)
+  /js.html             JavaScript: an external script (/app.js), DOM changes,
+                       a click handler on a large button, a timer
+  /app.js              the external script
+  /js-hostile.html     an endless loop, a script that throws, a script after them
   /deep.html           hostile: 20000 nested elements, unclosed tags, a huge
                        selector list and an unterminated CSS string
 """
@@ -74,6 +78,34 @@ def png(w, h):
 
 
 LOGO = png(16, 16)
+JS_PAGE = b"""<!DOCTYPE html><html><head><title>JS page</title><script src="/app.js"></script></head>
+<body style="margin: 0">
+<button id="b" style="display: block; width: 400px; height: 120px; font-size: 24px">Click me</button>
+<h1 id="h">waiting</h1><p id="out">not clicked</p><ul id="list"></ul>
+<script>
+  document.getElementById('h').textContent = 'ochre-js-ok ' + [1, 2, 3].map(x => x * 2).join('-');
+  document.getElementById('b').addEventListener('click', e => {
+    document.getElementById('out').textContent = 'clicked at ' + e.clientX;
+    document.body.style.background = '#d8f5d0';
+    console.log('ochre-js-click');
+  });
+  setTimeout(() => { document.title = 'Timer fired'; console.log('ochre-js-timer'); }, 300);
+  for (const n of ['alpha', 'beta']) {
+    const li = document.createElement('li');
+    li.textContent = n;
+    document.getElementById('list').appendChild(li);
+  }
+  console.log('ochre-js-ran', navigator.userAgent.includes('Ochre'), window.fromApp);
+</script></body></html>
+"""
+APP_JS = b"window.fromApp = 'app-loaded'; console.log('ochre-js-external');\n"
+JS_HOSTILE = b"""<!DOCTYPE html><html><body><p id="p">before</p>
+<script>while (true) {}</script>
+<script>throw new TypeError('ochre-js-thrown')</script>
+<script>function r() { return r() } try { r() } catch (e) { console.log('ochre-js-recursion', e.name) }</script>
+<script>document.getElementById('p').textContent = 'after'; console.log('ochre-js-survived')</script>
+</body></html>
+"""
 # Made with Pillow (see the route list): fixed bytes, so the server needs no imaging library.
 PHOTO = base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wgARCAAgADADASIAAhEBAxEB/8QAGgAAAgMBAQAAAAAAAAAAAAAABQYBAgMABP/EABgBAAMBAQAAAAAAAAAAAAAAAAMEBQAG/9oADAMBAAIQAxAAAAHErzRLyOGc0m8C05Xbba2hCK8sP1JJwNcFleZae//EAB0QAAEFAAMBAAAAAAAAAAAAAAQAAQUQFAMVNBH/2gAIAQEAAQUCAE1LqEcDm4rganPI9MoGpzyPTIAvKu3Rx2niXyv/xAAgEQAABQQDAQAAAAAAAAAAAAACAwQFEQABEyEGMVGB/9oACAEDAQE/AW9vTnJwjGHf32rtVj12ArVomnXjwUpOYkUx3NN7gnJThAMW/vtWdgp1+cvYYi9O/ICjyMJFu+6//8QAIBEAAAYBBQEAAAAAAAAAAAAAAQIDBAURABITQVFh8P/aAAgBAgEBPwGcnHzV8dJI9FCuA6DzImUUPH7642axDGcoKymg4ZOQb50+OqkSyjXIdB7kXFKljthYKNd/VjKMOmprU4z/xAAkEAAABAMJAQAAAAAAAAAAAAABAhESACDBAxATIzI0QXKBov/aAAgBAQAGPwI+YxqcLG4+IA+K5RTTJbeVuL3oMlt5W4vegyHy3uTlI2/3AEwmoK6pP//EACEQAAEDAgcBAAAAAAAAAAAAAGEAEBEBQSAhUaHR8PEx/9oACAEBAAE/IeUKmSF09IGryWqQ001wdsaK7NXZ+2NH22tcIVEgrp4RNXmtUFoN/9oADAMBAAIAAwAAABCPTotub//EABwRAQACAwEBAQAAAAAAAAAAAAERMQAhQVFhcf/aAAgBAwEBPxCegplkUjjFYKrydsHXduwD3FKBRCf0gK8ebnI6AmSFaeEVl8oaIY1MTGxB+13FSPZIg8De3rQVLX//xAAfEQEAAQMEAwAAAAAAAAAAAAABEQAhMUFRcaGRsfD/2gAIAQIBAT8QwXwJcs3U5XWhs6BYJ2LAdVEMLhPTM+eqwXwYcE2Q5HSg0aQuPEyS96NsbA1d+Puf/8QAHxAAAgIABwEAAAAAAAAAAAAAAREQQQAgIVGx8PEx/9oACAEBAAE/EO2ANiXKBpNaVkbb1GssoohHsgh1V8yFEAhqMCWcO2ANzfCBpNbVASTxggEI41rj/9k=")
 ANIM = base64.b64decode("R0lGODlhFAAMAIEAAAAAAACgUP///wAAACH5BAEAAAAALAAAAAAUAAwAAAg6AAEIHEiwoMGDCA8KCMCwocOGBgMIWPjwYUSGEytCLPgwY8WLHSluJKgRo0iQJTOiLCkxocuXMAEEBAA7")
@@ -146,6 +178,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.page(LOGO, ctype="image/png")
         elif self.path == "/deep.html":
             self.page(DEEP)
+        elif self.path == "/js.html":
+            self.page(JS_PAGE)
+        elif self.path == "/app.js":
+            self.page(APP_JS, ctype="text/javascript")
+        elif self.path == "/js-hostile.html":
+            self.page(JS_HOSTILE)
         elif self.path == "/photo.jpg":
             self.page(PHOTO, ctype="image/jpeg")
         elif self.path == "/anim.gif":

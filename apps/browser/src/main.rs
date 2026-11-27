@@ -296,9 +296,32 @@ struct Browser {
     fwd: Vec<String>,
     scroll: i32,
     hover_link: Option<String>,
+    /// The last `alert()` of the page, shown in the status bar.
+    alert: Option<String>,
+    viewport: (i32, i32),
 }
 
+/// Window timer that runs the page's JavaScript timers.
+const JS_TIMER: u32 = 7;
+
 impl Browser {
+    /// After scripts ran: show alerts, start or stop the timer tick, and
+    /// report a navigation the page asked for.
+    fn after_scripts(&mut self) -> Option<String> {
+        engine::drain_console(&mut self.page);
+        let d = self.page.script.dom();
+        if let Some(a) = d.alerts.drain(..).last() {
+            rt::println!("browser: alert: {}", a);
+            self.alert = Some(a);
+        }
+        let nav = d.navigate.take();
+        rt::win::timer_set(JS_TIMER, if self.page.script.next_timer().is_some() { 20 } else { 0 });
+        if let Some(t) = self.page.doc().title().filter(|t| !t.trim().is_empty()) {
+            self.title = t;
+        }
+        nav.map(|u| resolve(&self.page.base, &u))
+    }
+
     fn load(&mut self, url: &str, push: bool) {
         let p = fetch(url);
         if push && !self.url.is_empty() {
@@ -309,11 +332,24 @@ impl Browser {
             self.url = p.url.clone();
         }
         self.sec = p.sec;
-        self.page = engine::prepare(&p.html, &p.url);
-        self.title = self.page.doc.title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.url.clone());
+        self.page = engine::prepare(&p.html, &p.url, self.viewport);
+        self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.url.clone());
         self.lay = None;
         self.scroll = 0;
         self.hover_link = None;
+        self.alert = None;
+        // A page that navigates while loading (a redirect by script) goes on once.
+        if let Some(next) = self.after_scripts()
+            && next != self.url
+        {
+            rt::println!("browser: script navigates to {}", next);
+            let p = fetch(&next);
+            self.url = p.url.clone();
+            self.sec = p.sec;
+            self.page = engine::prepare(&p.html, &p.url, self.viewport);
+            self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.url.clone());
+            let _ = self.after_scripts();
+        }
     }
 }
 
@@ -323,12 +359,14 @@ fn main() -> i32 {
         url: String::new(),
         sec: Security::Local,
         title: String::new(),
-        page: engine::prepare("", HOME),
+        page: engine::prepare("", HOME, (1000, 600)),
         lay: None,
         back: Vec::new(),
         fwd: Vec::new(),
         scroll: 0,
         hover_link: None,
+        alert: None,
+        viewport: (1000, 600),
     };
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
     br.load(&start, false);
@@ -347,7 +385,18 @@ fn main() -> i32 {
         addr.rect.x = ADDR_X + badge_w;
         addr.rect.w = w - addr.rect.x - 14;
         let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
+        br.viewport = (view.w, view.h);
         let mut go: Option<(String, bool)> = None;
+        // The page's timers.
+        if e.kind == ev::TIMER && e.code == JS_TIMER {
+            br.page.script.tick(engine::now_ms());
+            if br.page.script.take_dirty() {
+                br.lay = None;
+            }
+            if let Some(u) = br.after_scripts() {
+                go = Some((u, true));
+            }
+        }
         if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
             && let Some(u) = br.back.pop()
         {
@@ -385,9 +434,29 @@ fn main() -> i32 {
             }
             addr.focused = false;
         }
+        // A click goes to the page's scripts first; a link is followed unless
+        // a handler called preventDefault().
+        let mut prevented = false;
+        if e.kind == ev::MOUSE_DOWN
+            && view.contains(e.x, e.y)
+            && let Some(lay) = br.lay.as_ref()
+        {
+            let (px, py) = (e.x - view.x, e.y - view.y + br.scroll);
+            if let Some(n) = web::node_at(&lay.boxes, px, py) {
+                let extra =
+                    [("clientX", js::Value::Num((e.x - view.x) as f64)), ("clientY", js::Value::Num((e.y - view.y) as f64)), ("button", js::Value::Num(0.0))];
+                prevented = br.page.script.dispatch(n, "click", Some(&extra));
+                if br.page.script.take_dirty() {
+                    br.lay = None;
+                }
+                if let Some(u) = br.after_scripts() {
+                    go = Some((u, true));
+                }
+            }
+        }
         // content interaction
         if br.lay.is_none() || lay_w != w {
-            br.lay = Some(engine::lay_out(&br.page, w));
+            br.lay = Some(engine::lay_out(&mut br.page, w));
             lay_w = w;
         }
         let lay = br.lay.as_ref().unwrap();
@@ -407,7 +476,7 @@ fn main() -> i32 {
         match e.kind {
             ev::WHEEL if view.contains(e.x, e.y) => br.scroll = (br.scroll + e.code as i32 * 60).clamp(0, max_scroll),
             ev::MOUSE_MOVE => br.hover_link = link_at(e.x, e.y, br.scroll),
-            ev::MOUSE_DOWN => {
+            ev::MOUSE_DOWN if !prevented && go.is_none() => {
                 if let Some(l) = link_at(e.x, e.y, br.scroll) {
                     go = Some((l, true));
                 }
@@ -435,7 +504,7 @@ fn main() -> i32 {
             win.set_title(&format!("{} — {}", tr("Loading…"), tr("Browser")));
             br.load(&u, push);
             addr.set_text(if br.url == HOME { "" } else { &br.url });
-            br.lay = Some(engine::lay_out(&br.page, w));
+            br.lay = Some(engine::lay_out(&mut br.page, w));
         }
         let title = format!("{} — {}", br.title, tr("Browser"));
         if title != last_title {
@@ -472,9 +541,10 @@ fn main() -> i32 {
         let sy = h - STATUS_H;
         c.fill_rect(Rect::new(0, sy, w, STATUS_H), t.bg);
         c.hline(0, sy, w, t.border);
-        let status = match &br.hover_link {
-            Some(l) => l.clone(),
-            None => match lay.layout.links.len() {
+        let status = match (&br.hover_link, &br.alert) {
+            (Some(l), _) => l.clone(),
+            (None, Some(a)) => format!("{}: {}", tr("Page says"), a),
+            (None, None) => match lay.layout.links.len() {
                 0 => tr("No links"),
                 1 => tr("1 link"),
                 n => format!("{} {}", n, tr("links")),

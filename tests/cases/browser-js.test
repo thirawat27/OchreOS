@@ -1,0 +1,33 @@
+about: JavaScript in the Browser: an external and inline scripts change the page, a click runs a handler, a timer fires; a hostile page (endless loop, throwing script, runaway recursion) is contained and the scripts after it still run
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: js: ochre-js-external | browser: js: ochre-js-ran true app-loaded | browser: js: ochre-js-timer | browser: js: ochre-js-click | browser: js: error: script took too long | browser: js: error: TypeError: ochre-js-thrown | browser: js: ochre-js-recursion RangeError | browser: js: ochre-js-survived
+forbidden: (browser) killed | recovery: crash report | panicked
+timeout: 240
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/js.html
+key ret
+wait browser: js: ochre-js-ran
+sleep 2500
+shot browser-js
+click 400 150
+sleep 2500
+shot browser-js-clicked
+changed browser-js browser-js-clicked 202 96 1000 300
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/js-hostile.html
+key ret
+wait browser: js: ochre-js-survived
+sleep 1500
+shot browser-js-hostile

@@ -34,9 +34,10 @@ pub struct Image {
     pub px: Vec<Px>,
 }
 
-/// A page ready for layout.
+/// A page ready for layout: its document lives in the script host, which
+/// scripts change.
 pub struct Page {
-    pub doc: web::Document,
+    pub script: web::ScriptHost,
     pub sheets: Vec<web::Stylesheet>,
     pub images: Vec<Image>,
     /// Links and resources resolve against this (the page URL or its `<base href>`).
@@ -61,9 +62,38 @@ fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
     (data.len() <= MAX_RESOURCE).then_some(data)
 }
 
-pub fn prepare(html: &str, base: &str) -> Page {
+impl Page {
+    pub fn doc(&self) -> &web::Document {
+        self.script.doc()
+    }
+}
+
+/// Wall-clock time for scripts (Date.now).
+pub fn now_ms() -> f64 {
+    rt::time::now_ms() as f64
+}
+
+/// Hand script output to the log (the test suite reads it there).
+pub fn drain_console(p: &mut Page) {
+    for l in p.script.take_console() {
+        rt::println!("browser: js: {}", l);
+    }
+}
+
+pub fn prepare(html: &str, base: &str, viewport: (i32, i32)) -> Page {
     let doc = web::parse_html(html, &web::Limits::default());
+    let url = base.to_string();
     let base = doc.base_href().map(|b| super::resolve(base, b)).unwrap_or_else(|| base.to_string());
+    // Scripts run first: they may add style sheets and images.
+    let mut script = web::ScriptHost::new(doc, &url, viewport, now_ms());
+    let sbase = base.clone();
+    script.run_scripts(&mut |src| {
+        let u = super::resolve(&sbase, src);
+        let d = fetch_bytes(&u)?;
+        rt::println!("browser: script {}", u);
+        Some(String::from_utf8_lossy(&d).into_owned())
+    });
+    let doc = script.doc();
     let mut sheets = Vec::new();
     for src in doc.style_sources().into_iter().take(MAX_SHEETS) {
         match src {
@@ -121,7 +151,9 @@ pub fn prepare(html: &str, base: &str) -> Page {
         images.push(Image { src: src.clone(), w: w as i32, h: h as i32, pw: kw as i32, ph: kh as i32, px });
         rt::println!("browser: image {} ({}x{})", shown, w, h);
     }
-    Page { doc, sheets, images, base }
+    let mut p = Page { script, sheets, images, base };
+    drain_console(&mut p);
+    p
 }
 
 /// Fully transparent pixels take the colour (not the alpha) of an opaque
@@ -186,14 +218,20 @@ pub struct Laid {
     /// The page canvas colour: the root or body background, which CSS spreads over
     /// the whole viewport (white when neither has one).
     pub canvas: Px,
+    /// Element boxes for finding the element under the pointer.
+    pub boxes: Vec<(web::dom::NodeId, web::Rect)>,
 }
 
-pub fn lay_out(p: &Page, width: i32) -> Laid {
+pub fn lay_out(p: &mut Page, width: i32) -> Laid {
     let mut m = Measure { images: &p.images };
-    let layout = web::layout(&p.doc, &p.sheets, width, &mut m);
+    let layout = web::layout(p.script.doc(), &p.sheets, width, &mut m);
     let items = web::display_list(&layout);
     let canvas = canvas_color(&items, width).unwrap_or(color::rgb(255, 255, 255));
-    Laid { layout, items, canvas }
+    let boxes = web::node_boxes(&layout);
+    // Scripts can ask for element boxes (getBoundingClientRect).
+    let d = p.script.dom();
+    d.rects = boxes.iter().map(|(n, r)| (*n, (r.x, r.y, r.w, r.h))).collect();
+    Laid { layout, items, canvas, boxes }
 }
 
 /// The background of a box spanning the page's full width from the top: the

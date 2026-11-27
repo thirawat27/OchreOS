@@ -225,6 +225,7 @@ Cannot open page = เปิดหน้าเว็บไม่ได้
 This page can't be reached = ไม่สามารถเข้าถึงหน้านี้ได้
 Go to the start page = ไปที่หน้าเริ่มต้น
 No network connection. = ไม่มีการเชื่อมต่อเครือข่าย
+Page says = หน้าเว็บแจ้งว่า
 The connection timed out. = การเชื่อมต่อหมดเวลา
 The server refused the connection. = เซิร์ฟเวอร์ปฏิเสธการเชื่อมต่อ
 Network error = ข้อผิดพลาดเครือข่าย

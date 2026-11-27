@@ -68,6 +68,7 @@ the whole suite.
 | `tls` | security | TLS 1.3 and 1.2 succeed; expired, wrong-name and self-signed certificates are refused |
 | `browser` | core | the Browser loads a page |
 | `browser-css` | core | a page with inline and linked CSS and PNG, JPEG (progressive, EXIF-rotated), GIF (interlaced, transparent) and `data:` URL images is rendered and a link in it is followed; a missing style sheet and a file that is not an image are skipped |
+| `browser-js` | core | JavaScript in the Browser: an external and inline scripts change the page, a click runs a handler (text and background change), a timer changes the title; a hostile page (endless loop, throwing script, runaway recursion) is contained and later scripts still run |
 | `browser-hostile` | security | 20000 nested elements, unclosed tags, a 5000-selector rule and an unterminated CSS string: the Browser lays the page out and still opens the next one |
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |

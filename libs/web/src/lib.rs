@@ -28,6 +28,7 @@ pub mod dom;
 pub mod html;
 pub mod layout;
 pub mod paint;
+pub mod script;
 pub mod style;
 
 pub use css::values::Color;
@@ -36,7 +37,8 @@ pub use data_url::data_url;
 pub use dom::{Attr, Document, Node, NodeData, NodeId, StyleSource};
 pub use html::parse_html;
 pub use layout::{Layout, layout};
-pub use paint::{DisplayItem, Rect, display_list};
+pub use paint::{DisplayItem, Rect, display_list, node_at, node_boxes};
+pub use script::ScriptHost;
 
 use alloc::vec::Vec;
 

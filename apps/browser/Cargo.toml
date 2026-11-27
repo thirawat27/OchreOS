@@ -18,3 +18,4 @@ gfx = { path = "../../libs/gfx" }
 text = { path = "../../libs/text" }
 web = { path = "../../libs/web" }
 image = { path = "../../libs/image" }
+js = { path = "../../libs/js" }

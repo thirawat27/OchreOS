@@ -22,7 +22,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p chess-rules -p web -p tls -p hostcmd -p gom
+        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p pkg -p chess-rules -p js -p web -p tls -p hostcmd -p gom
 
   boot:
     name: Boot cases (${{ matrix.arch }})
@@ -51,7 +51,7 @@ jobs:
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
           --skip host-unit-tests
-          --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network
+          --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network,browser-js
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5

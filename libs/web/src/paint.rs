@@ -44,7 +44,7 @@ fn rect(x: i64, y: i64, w: i64, h: i64) -> Rect {
 }
 
 /// Walks the box tree in paint order without recursion.
-fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, paint: bool) {
+fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, paint: bool, mut nodes: Option<&mut Vec<(crate::dom::NodeId, Rect)>>) {
     let Some(root) = l.root else { return };
     if paint && !l.background.is_transparent() {
         items.push(DisplayItem::Rect { x: 0, y: 0, w: l.viewport_w, h: l.height.max(0), color: l.background });
@@ -64,6 +64,12 @@ fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, 
     while let Some((id, ax, ay)) = stack.pop() {
         let b = &l.boxes[id];
         let st = &l.styles[b.style as usize];
+        if let (Some(ns), Some(n)) = (nodes.as_deref_mut(), b.node)
+            && b.inner != Inner::Inline
+            && b.inner != Inner::Text
+        {
+            ns.push((n, rect(ax, ay, b.w, b.h)));
+        }
         // The root's background (or the body's, when the root has none) is the canvas.
         let is_canvas = id == root
             || (root_bg_transparent
@@ -167,7 +173,7 @@ fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, 
 pub fn display_list(layout: &Layout) -> Vec<DisplayItem> {
     let mut items = Vec::new();
     let mut links = Vec::new();
-    walk(layout, &mut items, &mut links, true);
+    walk(layout, &mut items, &mut links, true, None);
     items
 }
 
@@ -175,6 +181,19 @@ pub fn display_list(layout: &Layout) -> Vec<DisplayItem> {
 pub fn link_regions(layout: &Layout) -> Vec<(Rect, u32)> {
     let mut items = Vec::new();
     let mut links = Vec::new();
-    walk(layout, &mut items, &mut links, false);
+    walk(layout, &mut items, &mut links, false, None);
     links
+}
+
+/// Absolute border boxes of the elements that have one (blocks and atomic
+/// inlines), parents before children.
+pub fn node_boxes(layout: &Layout) -> Vec<(crate::dom::NodeId, Rect)> {
+    let (mut items, mut links, mut nodes) = (Vec::new(), Vec::new(), Vec::new());
+    walk(layout, &mut items, &mut links, false, Some(&mut nodes));
+    nodes
+}
+
+/// The innermost element box under (x, y).
+pub fn node_at(boxes: &[(crate::dom::NodeId, Rect)], x: i32, y: i32) -> Option<crate::dom::NodeId> {
+    boxes.iter().rev().find(|(_, r)| r.contains(x, y)).map(|(n, _)| *n)
 }

@@ -632,8 +632,9 @@ pub mod layout {
     pub const MMAP_BASE: usize = 0x0000_1000_0000_0000;
     /// Top of the main thread's stack (exclusive).
     pub const STACK_TOP: usize = 0x0000_7fff_ff00_0000;
-    /// Size of a thread stack.
-    pub const STACK_SIZE: usize = 1024 * 1024;
+    /// Size of the main thread's stack (filled lazily: unused pages cost nothing).
+    /// Interpreters such as the Browser's JavaScript recurse deeply.
+    pub const STACK_SIZE: usize = 8 * 1024 * 1024;
     /// Exclusive upper bound of user addresses.
     pub const USER_MAX: usize = 0x0000_8000_0000_0000;
 }

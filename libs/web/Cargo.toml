@@ -6,3 +6,4 @@ license.workspace = true
 description = "HTML and CSS engine: parsing, style, layout and a display list"
 
 [dependencies]
+js = { path = "../js" }
