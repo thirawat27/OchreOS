@@ -7,6 +7,7 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::ochre::log;
 use std::time::{Duration, Instant, SystemTime};
 
+mod procs;
 mod threads;
 
 fn check(name: &str, ok: bool, failed: &mut u32) {
@@ -18,6 +19,30 @@ fn check(name: &str, ok: bool, failed: &mut u32) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Child modes used by the process checks.
+    match args.get(1).map(|s| s.as_str()) {
+        Some("--echo") => {
+            println!("echo: {:?}", &args[2..]);
+            return;
+        }
+        Some("--exit") => std::process::exit(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1)),
+        Some("--cat") => {
+            let mut s = String::new();
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s);
+            print!("{s}");
+            eprintln!("cat: done");
+            return;
+        }
+        Some("--pwd") => {
+            println!("{}", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default());
+            return;
+        }
+        Some("--sleep") => {
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+        _ => {}
+    }
     println!("hello from std on Ochre, args: {:?}", &args[1..]);
     log(&format!("hello: args {:?}", &args[1..]));
     let mut failed = 0;
@@ -71,6 +96,7 @@ fn main() {
     check("remove_dir_all", fs::remove_dir_all(&dir).is_ok() && !dir.exists(), f);
 
     threads::run(&mut |name, ok| check(name, ok, f));
+    procs::run(&mut |name, ok| check(name, ok, f));
 
     eprintln!("std checks: {} failed", failed);
     log(&format!("hello: std checks {}", if failed == 0 { "PASS".to_string() } else { format!("FAILED ({failed})") }));

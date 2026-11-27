@@ -205,8 +205,9 @@ and the system trusts the public keys in `/sys/pkg/keys`. On the device:
 
 Programs can also use Rust's standard library: put a crate in `stdapps/` (an ordinary
 `fn main` with `std::fs`, `std::collections`, `println!`, ...); `cargo gom build` builds
-it for `<arch>-unknown-ochre`, Ochre's own platform in std (`libs/std-ochre`). Threads,
-networking and starting processes from std are not there yet.
+it for `<arch>-unknown-ochre`, Ochre's own platform in std (`libs/std-ochre`): files,
+threads and locks, channels, thread-locals, environment variables and child processes
+work; `std::net` does not yet.
 
 Programs can also be written in C: `cargo gom cc --arch x86_64 hello.c` builds one
 against Ochre's C library, and folders under `capps/` are built into the system image.

@@ -81,6 +81,22 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "    target_os = \"ochre\" => {\n        mod ochre;\n        #[expect(dead_code)]\n        mod unsupported;\n        mod imp {\n            pub use super::ochre::{chdir, getcwd, home_dir, temp_dir};\n            pub use super::unsupported::{JoinPathsError, SplitPaths, current_exe, join_paths, split_paths};\n        }\n    }\n",
     ),
     (
+        "src/sys/env/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
+    ),
+    ("src/sys/env/mod.rs", "    target_os = \"xous\",\n))]\nmod common;", "    target_os = \"ochre\",\n"),
+    (
+        "src/sys/pipe/mod.rs",
+        "    target_os = \"motor\" => {\n        mod motor;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::{Pipe, pipe};\n    }\n",
+    ),
+    (
+        "src/sys/process/mod.rs",
+        "    target_os = \"motor\" => {\n        mod motor;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n",
+    ),
+    (
         "src/sys/exit.rs",
         "        any(target_family = \"unix\", target_os = \"wasi\") => unsafe {\n            libc::exit(code as crate::ffi::c_int)",
         "        target_os = \"ochre\" => crate::sys::pal::exit(code),\n",
