@@ -20,23 +20,51 @@ use crate::{Arch, build_dir, root, run_cmd};
 const PATCHES: &[(&str, &str, &str)] = &[
     ("build.rs", "        || target_os == \"zkvm\"", "        || target_os == \"ochre\"\n"),
     ("src/os/mod.rs", "#[cfg(target_os = \"xous\")]\npub mod xous;", "#[cfg(target_os = \"ochre\")]\npub mod ochre;\n"),
-    ("src/sys/pal/mod.rs", "    target_os = \"zkvm\" => {\n        mod zkvm;", "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use self::ochre::*;\n    }\n"),
-    ("src/sys/alloc/mod.rs", "    target_os = \"zkvm\" => {\n        mod zkvm;", "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n"),
-    ("src/sys/args/mod.rs", "    target_os = \"zkvm\" => {\n        mod zkvm;", "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n"),
-    ("src/sys/stdio/mod.rs", "    target_os = \"zkvm\" => {\n        mod zkvm;", "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n"),
-    ("src/sys/random/mod.rs", "    target_os = \"zkvm\" => {\n        mod zkvm;", "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::fill_bytes;\n    }\n"),
+    (
+        "src/sys/pal/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use self::ochre::*;\n    }\n",
+    ),
+    (
+        "src/sys/alloc/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n",
+    ),
+    (
+        "src/sys/args/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
+    ),
+    (
+        "src/sys/stdio/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
+    ),
+    (
+        "src/sys/random/mod.rs",
+        "    target_os = \"zkvm\" => {\n        mod zkvm;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::fill_bytes;\n    }\n",
+    ),
     (
         "src/sys/io/error/mod.rs",
         "    any(target_os = \"vexos\", target_family = \"wasm\", target_os = \"zkvm\", target_os = \"trusty\") => {",
         "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
     ),
-    ("src/sys/time/mod.rs", "    target_os = \"vexos\" => {\n        mod vexos;", "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n"),
+    (
+        "src/sys/time/mod.rs",
+        "    target_os = \"vexos\" => {\n        mod vexos;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n",
+    ),
     (
         "src/sys/thread/mod.rs",
         "    target_os = \"vexos\" => {\n        mod vexos;",
         "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::{sleep, yield_now};\n        #[expect(dead_code)]\n        mod unsupported;\n        pub use unsupported::{\n            DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, current_os_id, set_name,\n        };\n    }\n",
     ),
-    ("src/sys/fs/mod.rs", "    target_os = \"vexos\" => {\n        mod vexos;", "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n"),
+    (
+        "src/sys/fs/mod.rs",
+        "    target_os = \"vexos\" => {\n        mod vexos;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n",
+    ),
     (
         "src/sys/paths/mod.rs",
         "    target_os = \"windows\" => {\n        mod windows;",
