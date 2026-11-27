@@ -74,11 +74,11 @@ Status: ✅ done · 🔨 in progress · ⬜ not started
 
 ## Paused work (to continue)
 
-State when work was paused (2026-11-27). `main` = `6b930cf` (CI green); branch `main-0tphh2` is ahead.
+State on 2026-11-27. `main` = `b3b4682` (CI green); branch `main-0tphh2` is ahead (std phase 2, browser engine: waiting for CI).
 
 | Item | State | Next step |
 |---|---|---|
-| Pointer drawn by the compositor, gliding window drags (`74dbe24`) | done, `window-drag` passes on both arches locally | wait for CI (runs 40/41), then fast-forward `main` |
+| Pointer drawn by the compositor, gliding window drags (`74dbe24`) | done, in `main` | — |
 | Faster Alt+Tab switcher and 3D quads (`f6db101`) | `libs/gfx` span-based `textured_quad` (host: about 2.5x faster, tested against the old version), snapshots shrunk once, cached backdrop, faded nearest-texel reflections; `tests/cases/switcher.test` written | passes on both arches; also nothing is drawn under the switcher now. Under software emulation (TCG) a switcher frame still takes about 150 ms (cards and reflections are about 1.7 million pixels); natively about 8 ms. Next: draw the cards from smaller textures or at half resolution while the carousel moves |
 | `BUG: sleeping lock waited on with interrupts off` | fixed (bug table) | — |
 | Rust `std` phase 2 | done (row 11b) | listening sockets and UDP for std programs |
