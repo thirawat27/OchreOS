@@ -15,8 +15,32 @@ fn ink(s: &str, style: text::Style) -> usize {
 
 const SAMPLES: [&str; 8] = ["Привет, мир", "Ελληνικά", "Tiếng Việt", "ภาษาไทย", "中文字体", "ひらがなカタカナ", "한국어", "Ünïcödé"];
 
-pub fn checks() -> [(&'static str, bool); 2] {
-    [("fonts: every script draws", scripts()), ("fonts: missing glyphs harmless", missing())]
+pub fn checks() -> [(&'static str, bool); 3] {
+    [("fonts: every script draws", scripts()), ("fonts: missing glyphs harmless", missing()), ("graphics: vector dither exact", dither())]
+}
+
+/// The vector (SSE2 / NEON) conversion to 32-bit pixels gives exactly what
+/// the per-pixel formula gives, at every alignment.
+fn dither() -> bool {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let src: alloc::vec::Vec<u64> = (0..131)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        })
+        .collect();
+    let mut out = vec![0u32; src.len()];
+    for x0 in 0..4 {
+        for y in 0..4 {
+            gfx::dither_row(&src, &mut out, x0, y);
+            if out.iter().enumerate().any(|(i, &o)| o != gfx::dither(src[i], x0 + i, y)) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn scripts() -> bool {

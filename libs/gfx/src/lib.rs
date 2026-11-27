@@ -367,26 +367,121 @@ mod simd_neon {
 
 // ---- output -----------------------------------------------------------------------
 
+/// `a + (b - a) * t / 256` for each 16-bit channel, `t` in 0..=255. The
+/// channels are taken two at a time, 32 bits apart, so the products (at
+/// most 24 bits) never reach the next channel.
+#[inline]
+fn lerp8(a: Px, b: Px, t: u64) -> Px {
+    const M: u64 = 0x0000_ffff_0000_ffff;
+    let it = 256 - t;
+    let lo = (((a & M) * it + (b & M) * t) >> 8) & M;
+    let hi = ((((a >> 16) & M) * it + ((b >> 16) & M) * t) >> 8) & M;
+    lo | (hi << 16)
+}
+
 /// 4x4 Bayer matrix scaled to 0..256 (8-bit LSB space).
 const BAYER: [[u32; 4]; 4] = [[0, 128, 32, 160], [192, 64, 224, 96], [48, 176, 16, 144], [240, 112, 208, 80]];
 
 /// Convert a 64-bit pixel to 8-bit 0x00RRGGBB with ordered dithering at (x, y).
+///
+/// A 16-bit channel `v` is `v / 257` in 8 bits, with the remainder as a
+/// fraction of 256: `v * 256 / 257`, computed as `v * 65281 >> 16`
+/// (65281 / 65536 is 256 / 257 to within 1/16 777 216, and exact for every
+/// 8-bit value scaled by 257). Rounding up when the fraction is above the
+/// Bayer threshold `t` is adding `255 - t` and dropping 8 bits; three
+/// multiplications and no division per pixel.
 #[inline]
 pub fn dither(p: Px, x: usize, y: usize) -> u32 {
-    let t = BAYER[y & 3][x & 3];
-    let q = |v: u32| -> u32 {
-        let scaled = v * 255;
-        let base = scaled / 65535;
-        let frac = (scaled % 65535) * 256 / 65535;
-        if frac > t && base < 255 { base + 1 } else { base }
-    };
+    let up = 255 - BAYER[y & 3][x & 3];
+    let q = |v: u32| -> u32 { (((v * 65281) >> 16) + up).min(65535) >> 8 };
     (q(color::r(p)) << 16) | (q(color::g(p)) << 8) | q(color::b(p))
 }
 
-/// Convert a row with dithering.
+/// Convert a row with dithering (`x0`, `y`: the row's position on screen,
+/// for the dither pattern).
 pub fn dither_row(src: &[Px], dst: &mut [u32], x0: usize, y: usize) {
-    for (i, (d, &s)) in dst.iter_mut().zip(src).enumerate() {
-        *d = dither(s, x0 + i, y);
+    let n = src.len().min(dst.len());
+    // One pixel by itself if the row starts at an odd x, so pairs start at
+    // even positions (the vector code takes two pixels at a time).
+    let mut i = 0;
+    if x0 & 1 == 1 && n > 0 {
+        dst[0] = dither(src[0], x0, y);
+        i = 1;
+    }
+    i += simd_dither::row(&src[i..n], &mut dst[i..n], x0 + i, y);
+    for k in i..n {
+        dst[k] = dither(src[k], x0 + k, y);
+    }
+}
+
+/// The Bayer offsets (`255 - threshold`) of the pixel pair starting at even
+/// `x` of row `y`, as eight 16-bit lanes (B G R A for each pixel; 0 for A).
+#[allow(dead_code)]
+fn pair_offsets(x: usize, y: usize) -> [u16; 8] {
+    let a = (255 - BAYER[y & 3][x & 3]) as u16;
+    let b = (255 - BAYER[y & 3][(x + 1) & 3]) as u16;
+    [a, a, a, 0, b, b, b, 0]
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+mod simd_dither {
+    use super::Px;
+    use core::arch::x86_64::*;
+
+    /// Pixels done (an even number); `x0` is even.
+    pub fn row(src: &[Px], dst: &mut [u32], x0: usize, y: usize) -> usize {
+        let n = src.len() & !1;
+        let offs = [super::pair_offsets(x0, y), super::pair_offsets(x0 + 2, y)];
+        unsafe {
+            let off = [_mm_loadu_si128(offs[0].as_ptr() as *const __m128i), _mm_loadu_si128(offs[1].as_ptr() as *const __m128i)];
+            let k = _mm_set1_epi16(65281u16 as i16);
+            let rgb = _mm_set1_epi32(0x00ff_ffff);
+            let mut i = 0;
+            while i < n {
+                let p = _mm_loadu_si128(src.as_ptr().add(i) as *const __m128i);
+                // (v * 65281) >> 16, plus the offset (saturating), >> 8.
+                let v = _mm_srli_epi16(_mm_adds_epu16(_mm_mulhi_epu16(p, k), off[(i >> 1) & 1]), 8);
+                let bytes = _mm_and_si128(_mm_packus_epi16(v, v), rgb);
+                _mm_storel_epi64(dst.as_mut_ptr().add(i) as *mut __m128i, bytes);
+                i += 2;
+            }
+        }
+        n
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod simd_dither {
+    use super::Px;
+    use core::arch::aarch64::*;
+
+    /// Pixels done (an even number); `x0` is even.
+    pub fn row(src: &[Px], dst: &mut [u32], x0: usize, y: usize) -> usize {
+        let n = src.len() & !1;
+        let offs = [super::pair_offsets(x0, y), super::pair_offsets(x0 + 2, y)];
+        unsafe {
+            let off = [vld1q_u16(offs[0].as_ptr()), vld1q_u16(offs[1].as_ptr())];
+            let k = vdup_n_u16(65281);
+            let mut i = 0;
+            while i < n {
+                let p = vld1q_u16(src.as_ptr().add(i) as *const u16);
+                let lo = vshrn_n_u32::<16>(vmull_u16(vget_low_u16(p), k));
+                let hi = vshrn_n_u32::<16>(vmull_u16(vget_high_u16(p), k));
+                let v = vshrq_n_u16::<8>(vqaddq_u16(vcombine_u16(lo, hi), off[(i >> 1) & 1]));
+                let bytes = vreinterpret_u32_u8(vmovn_u16(v));
+                let rgb = vand_u32(bytes, vdup_n_u32(0x00ff_ffff));
+                vst1_u32(dst.as_mut_ptr().add(i), rgb);
+                i += 2;
+            }
+        }
+        n
+    }
+}
+
+#[cfg(not(any(all(target_arch = "x86_64", target_feature = "sse2"), all(target_arch = "aarch64", target_feature = "neon"))))]
+mod simd_dither {
+    pub fn row(_src: &[super::Px], _dst: &mut [u32], _x0: usize, _y: usize) -> usize {
+        0
     }
 }
 
@@ -799,11 +894,10 @@ impl<'a> Canvas<'a> {
                 0
             };
             let row = (y * self.stride) as usize;
-            for x in vis.x..vis.right() {
-                // Skip the area covered by the window itself.
-                if r.contains(x, y) && x >= r.x + rad && x < r.right() - rad {
-                    continue;
-                }
+            // The window covers its own middle: skip those columns.
+            let (skip0, skip1) = if y >= r.y && y < r.bottom() { (r.x + rad, r.right() - rad) } else { (0, 0) };
+            let cols = (vis.x..vis.right()).filter(|&x| x < skip0 || x >= skip1);
+            for x in cols {
                 let dx = if x < inner.x {
                     inner.x - x
                 } else if x >= inner.right() {
@@ -893,32 +987,32 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Scaled blit with bilinear filtering of 64-bit pixels.
+    /// Scaled blit with bilinear filtering of 64-bit pixels. Source positions
+    /// are worked out once per column and once per row; the filtering itself
+    /// is two-lane integer arithmetic with 8-bit weights (no division).
     pub fn blit_scaled(&mut self, src: &[Px], sw: i32, sh: i32, dst: Rect, blend: bool) {
-        if sw <= 0 || sh <= 0 || dst.is_empty() {
+        if sw <= 0 || sh <= 0 || dst.is_empty() || src.len() < sw as usize * sh as usize {
             return;
         }
         let r = dst.intersect(&self.clip);
+        if r.is_empty() {
+            return;
+        }
+        // Source position of pixel centre i of n destination pixels, in 1/256 px.
+        let pos = |i: i32, n: i32, s: i32| -> (usize, usize, u64) {
+            let f = ((i as i64 * 2 + 1) * s as i64 * 128 / n as i64 - 128).clamp(0, (s as i64 - 1) * 256);
+            let p0 = (f >> 8) as i32;
+            (p0 as usize, (p0 + 1).min(s - 1) as usize, (f & 0xff) as u64)
+        };
+        let cols: alloc::vec::Vec<(usize, usize, u64)> = (r.x..r.right()).map(|x| pos(x - dst.x, dst.w, sw)).collect();
         for y in r.y..r.bottom() {
-            let fy = ((y - dst.y) as i64 * 2 + 1) * sh as i64 * 128 / dst.h as i64 - 128; // 1/256 px
-            let fy = fy.clamp(0, (sh as i64 - 1) * 256);
-            let y0 = (fy >> 8) as i32;
-            let y1 = (y0 + 1).min(sh - 1);
-            let ty = (fy & 0xff) as u32 * 257;
-            for x in r.x..r.right() {
-                let fx = ((x - dst.x) as i64 * 2 + 1) * sw as i64 * 128 / dst.w as i64 - 128;
-                let fx = fx.clamp(0, (sw as i64 - 1) * 256);
-                let x0 = (fx >> 8) as i32;
-                let x1 = (x0 + 1).min(sw - 1);
-                let tx = (fx & 0xff) as u32 * 257;
-                let p00 = src[(y0 * sw + x0) as usize];
-                let p01 = src[(y0 * sw + x1) as usize];
-                let p10 = src[(y1 * sw + x0) as usize];
-                let p11 = src[(y1 * sw + x1) as usize];
-                let top = color::mix(p00, p01, tx);
-                let bot = color::mix(p10, p11, tx);
-                let p = color::mix(top, bot, ty);
-                let d = &mut self.buf[(y * self.stride + x) as usize];
+            let (y0, y1, ty) = pos(y - dst.y, dst.h, sh);
+            let (row0, row1) = (&src[y0 * sw as usize..][..sw as usize], &src[y1 * sw as usize..][..sw as usize]);
+            let d0 = (y * self.stride + r.x) as usize;
+            for (d, &(x0, x1, tx)) in self.buf[d0..d0 + r.w as usize].iter_mut().zip(&cols) {
+                let top = lerp8(row0[x0], row0[x1], tx);
+                let bot = lerp8(row1[x0], row1[x1], tx);
+                let p = lerp8(top, bot, ty);
                 *d = if blend { blend_px(*d, p) } else { p | OPAQUE };
             }
         }
@@ -942,6 +1036,22 @@ impl<'a> Canvas<'a> {
             } else {
                 None
             };
+            if corner_dy.is_none() {
+                // Away from the corners: the backdrop row, then the tint
+                // over it with the vector blend.
+                let row = (y * self.stride) as usize;
+                let b0 = (y * bstride + vis.x) as usize;
+                let Some(bsrc) = backdrop.get(b0..b0 + vis.w as usize) else { continue };
+                let dst = &mut self.buf[row + vis.x as usize..row + vis.right() as usize];
+                for (d, &b) in dst.iter_mut().zip(bsrc) {
+                    *d = b | OPAQUE;
+                }
+                let tints = [tint; 64];
+                for chunk in dst.chunks_mut(64) {
+                    blend_row(chunk, &tints[..chunk.len()]);
+                }
+                continue;
+            }
             for x in vis.x..vis.right() {
                 let mut cov = 65535;
                 if let Some(dy) = corner_dy {
@@ -1123,6 +1233,91 @@ mod tests {
                 assert!((x - y).abs() <= 3, "px {} {:x} {:x}", i, a[i], b[i]);
             }
         }
+    }
+
+    /// The division-based formula the fast one replaces.
+    fn dither_reference(p: Px, x: usize, y: usize) -> u32 {
+        let t = BAYER[y & 3][x & 3];
+        let q = |v: u32| -> u32 {
+            let scaled = v * 255;
+            let base = scaled / 65535;
+            let frac = (scaled % 65535) * 256 / 65535;
+            if frac > t && base < 255 { base + 1 } else { base }
+        };
+        (q(color::r(p)) << 16) | (q(color::g(p)) << 8) | q(color::b(p))
+    }
+
+    #[test]
+    fn fast_dither_matches_the_reference() {
+        // Every 16-bit value at every threshold: the same 8-bit result, or
+        // one step off where the fraction lands exactly on the threshold.
+        let mut off = 0;
+        for v in 0..=65535u64 {
+            for (x, y) in [(0, 0), (1, 0), (2, 1), (3, 3), (1, 2), (0, 3)] {
+                let p = (0xffff << 48) | (v << 32) | (v << 16) | v;
+                let (a, b) = (dither(p, x, y) & 0xff, dither_reference(p, x, y) & 0xff);
+                assert!(a.abs_diff(b) <= 1, "v {v} at {x},{y}: {a} vs {b}");
+                off += (a != b) as u32;
+            }
+        }
+        assert!(off < 2000, "{off} values differ");
+        // 8-bit colours come back unchanged at every position.
+        for c in 0..=255u32 {
+            for x in 0..4 {
+                for y in 0..4 {
+                    assert_eq!(dither(color::hex(c << 16 | c << 8 | c), x, y), c << 16 | c << 8 | c);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vector_dither_rows_match_pixel_by_pixel() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let src: std::vec::Vec<Px> = (0..203)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            })
+            .collect();
+        for x0 in [0, 1, 2, 3, 6, 7] {
+            for y in 0..4 {
+                for len in [0, 1, 2, 3, 64, 203] {
+                    let mut out = std::vec![0u32; len];
+                    dither_row(&src[..len], &mut out, x0, y);
+                    for (i, &o) in out.iter().enumerate() {
+                        assert_eq!(o, dither(src[i], x0 + i, y), "x0 {x0} y {y} i {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_blit_filters_and_refuses_bad_sources() {
+        let src: std::vec::Vec<Px> = [0x000000, 0xffffff, 0xffffff, 0x000000].iter().map(|&c| color::hex(c)).collect();
+        let mut buf = std::vec![0u64; 16];
+        let mut c = Canvas::new(&mut buf, 4, 4, 4);
+        c.blit_scaled(&src, 2, 2, Rect::new(0, 0, 4, 4), false);
+        // Corners keep their colour, the middle is grey.
+        assert_eq!(color::to_rgb8(c.get(0, 0)), 0);
+        assert!(color::r(c.get(3, 0)) > 0xf000);
+        let mid = color::r(c.get(1, 1));
+        assert!(mid > 0x2000 && mid < 0xe000, "{mid:x}");
+        // Same size: an exact copy.
+        let mut one = std::vec![0u64; 4];
+        Canvas::new(&mut one, 2, 2, 2).blit_scaled(&src, 2, 2, Rect::new(0, 0, 2, 2), false);
+        assert_eq!(one, src);
+        // A source shorter than its size, or empty sizes: nothing drawn, no panic.
+        let mut z = std::vec![7u64; 16];
+        let mut c = Canvas::new(&mut z, 4, 4, 4);
+        c.blit_scaled(&src[..3], 2, 2, Rect::new(0, 0, 4, 4), false);
+        c.blit_scaled(&src, 0, 2, Rect::new(0, 0, 4, 4), false);
+        c.blit_scaled(&src, 2, 2, Rect::new(0, 0, 0, 4), false);
+        c.blit_scaled(&src, 2, 2, Rect::new(-100, -100, 50, 50), false);
+        assert!(z.iter().all(|&p| p == 7));
     }
 
     #[test]

@@ -91,6 +91,8 @@ pub mod sys {
     pub const WM_CONFIG: usize = 61;
     pub const WIN_INFO: usize = 62;
     pub const TIMER_SET: usize = 63;
+    /// Compositor statistics: `(*mut WmStats)` -> 0.
+    pub const WM_STATS: usize = 64;
     // network
     pub const SOCKET: usize = 70;
     pub const CONNECT: usize = 71;
@@ -1002,6 +1004,25 @@ pub struct ScreenInfo {
     pub refresh: u32,
 }
 
+/// What the compositor has done since boot (`WM_STATS`): frames composed,
+/// time spent composing them (nanoseconds), pixels redrawn.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WmStats {
+    pub frames: u64,
+    pub compose_ns_total: u64,
+    pub compose_ns_max: u64,
+    pub compose_ns_last: u64,
+    pub pixels: u64,
+    /// Of `compose_ns_total`: converting to the display's format and copying
+    /// out (`present`), and handing the frame to the display (`flush`, e.g.
+    /// a virtio-gpu transfer).
+    pub present_ns_total: u64,
+    pub flush_ns_total: u64,
+    /// Redrawn areas that a window hid completely (nothing under it drawn).
+    pub occluded: u64,
+}
+
 /// Information about a window (for taskbar-like tools).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1163,6 +1184,7 @@ mod tests {
         assert_eq!(core::mem::size_of::<PowerInfo>(), 4 + 6 + 2);
         assert_eq!(core::mem::size_of::<Stat>(), 8 + 8 + 4 + 4 + 2 + 1 + 1 + 1 + 3);
         assert_eq!(core::mem::size_of::<ScreenInfo>(), 6 * 4);
+        assert_eq!(core::mem::size_of::<WmStats>(), 8 * 8);
         assert_eq!(core::mem::size_of::<WinInfo>(), 4 + 4 + 16 + 4 + 4 + 64);
         assert_eq!(core::mem::size_of::<NetInfo>(), 4 + 4 + 4 + 4 + 4 + 4 + 6 + 2 + 8 + 8 + 16);
         assert_eq!(core::mem::size_of::<NetInfo6>(), 4 + 4 + 64 + 4 + 16);

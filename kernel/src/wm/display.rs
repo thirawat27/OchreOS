@@ -42,10 +42,20 @@ unsafe impl Send for LinearFb {}
 /// Convert a row of 64-bit pixels to 32-bit with dithering.
 pub fn convert_row(src: &[Px], dst: *mut u32, x0: usize, y: usize, shifts: (u8, u8, u8)) {
     let std = shifts == (16, 8, 0);
-    for (i, &p) in src.iter().enumerate() {
-        let v = gfx::dither(p, x0 + i, y);
-        let v = if std { v } else { ((v >> 16) & 0xff) << shifts.0 | ((v >> 8) & 0xff) << shifts.1 | (v & 0xff) << shifts.2 };
-        unsafe { dst.add(i).write_volatile(v) };
+    // Converted 256 pixels at a time (vector code in gfx), then copied out.
+    let mut tmp = [0u32; 256];
+    for (k, chunk) in src.chunks(tmp.len()).enumerate() {
+        let off = k * tmp.len();
+        let out = &mut tmp[..chunk.len()];
+        gfx::dither_row(chunk, out, x0 + off, y);
+        if !std {
+            for v in out.iter_mut() {
+                *v = ((*v >> 16) & 0xff) << shifts.0 | ((*v >> 8) & 0xff) << shifts.1 | (*v & 0xff) << shifts.2;
+            }
+        }
+        for (i, &v) in out.iter().enumerate() {
+            unsafe { dst.add(off + i).write_volatile(v) };
+        }
     }
 }
 

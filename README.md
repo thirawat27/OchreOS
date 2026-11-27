@@ -83,7 +83,7 @@ Cargo and QEMU run natively; the Linux disk-image tools run inside WSL.
 2. Install WSL with Debian or Ubuntu, and in it the image tools:
 
    ```powershell
-   wsl -e sudo apt-get install -y mtools dosfstools xorriso e2fsprogs gcc
+   wsl -e sudo apt-get install -y mtools dosfstools xorriso e2fsprogs gcc clang lld
    ```
 
 3. For the TLS tests: `python -m pip install cryptography`.
@@ -114,8 +114,13 @@ Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=kvm|whpx|hvf` and the boot-test variables are listed in
 `gom/src/main.rs`.
 
-Without hardware acceleration QEMU emulates every instruction, which is slow for the
-3D app; the rest of the system is usable.
+Hardware acceleration is used by default when the guest has the host's architecture:
+KVM on Linux (if `/dev/kvm` can be opened), the Windows Hypervisor Platform on Windows
+(turn on the optional Windows feature *Windows Hypervisor Platform*), HVF on macOS.
+QEMU falls back to software emulation (TCG) when the accelerator cannot start;
+`OCHRE_ACCEL=tcg` forces it. Under TCG every instruction is emulated, which is slow for
+the 3D app and makes animations less smooth; the rest of the system is usable. Task
+Manager's Performance tab shows the display's frames per second and time per frame.
 
 ### Boot menu
 

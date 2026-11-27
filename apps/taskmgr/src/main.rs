@@ -28,10 +28,11 @@ struct Sample {
     at: u64,
     procs: Vec<ProcInfo>,
     cpus: Vec<abi::CpuStat>,
+    wm: abi::WmStats,
 }
 
 fn sample() -> Sample {
-    Sample { at: rt::time::uptime_ms(), procs: rt::proc::ps(), cpus: rt::cpu_stats() }
+    Sample { at: rt::time::uptime_ms(), procs: rt::proc::ps(), cpus: rt::cpu_stats(), wm: rt::win::wm_stats() }
 }
 
 struct Row {
@@ -50,6 +51,10 @@ struct Mgr {
     core_hist: Vec<Vec<f32>>, // per core, 0..1
     mem_hist: Vec<f32>,
     total_hist: Vec<f32>,
+    /// Display: frames per second and milliseconds per composed frame over
+    /// the last sample.
+    fps: f32,
+    frame_ms: f32,
 }
 
 impl Mgr {
@@ -57,6 +62,9 @@ impl Mgr {
         let now = sample();
         let dt = (now.at - self.prev.at).max(1) as f32;
         let ncpu = now.cpus.len().max(1) as f32;
+        let frames = now.wm.frames.saturating_sub(self.prev.wm.frames);
+        self.fps = frames as f32 * 1000.0 / dt;
+        self.frame_ms = if frames == 0 { 0.0 } else { now.wm.compose_ns_total.saturating_sub(self.prev.wm.compose_ns_total) as f32 / frames as f32 / 1e6 };
         let mut rows = Vec::new();
         for p in &now.procs {
             if p.state == 3 {
@@ -125,7 +133,15 @@ fn graph(c: &mut gfx::Canvas, t: &gfx::Theme, r: Rect, hist: &[f32], col: gfx::P
 
 fn main() -> i32 {
     let mut win = Window::with_flags(&tr("Task Manager"), -1, -1, W, H, abi::win::CENTER | abi::win::RESIZABLE);
-    let mut m = Mgr { prev: sample(), rows: Vec::new(), core_hist: Vec::new(), mem_hist: alloc::vec![0.0; HISTORY], total_hist: alloc::vec![0.0; HISTORY] };
+    let mut m = Mgr {
+        prev: sample(),
+        rows: Vec::new(),
+        core_hist: Vec::new(),
+        mem_hist: alloc::vec![0.0; HISTORY],
+        total_hist: alloc::vec![0.0; HISTORY],
+        fps: 0.0,
+        frame_ms: 0.0,
+    };
     rt::time::sleep_ms(200);
     m.update();
     let mut tabs = Segmented::new(Rect::new(16, 12, 260, 34), &[&tr("Processes"), &tr("Performance")], 0);
@@ -219,6 +235,7 @@ fn main() -> i32 {
             tr("Memory"),
             dialog::human_size(si.total_mem - si.free_mem)
         );
+        let summary = if tabs.selected == 1 { format!("{}   ·   {} {:.0} fps, {:.1} ms", summary, tr("Display"), m.fps, m.frame_ms) } else { summary };
         let sw = ui::measure(&summary);
         ui::text(&mut c, w - sw - 20, 21, &summary, t.text2);
         if tabs.selected == 0 {

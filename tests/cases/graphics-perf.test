@@ -1,0 +1,35 @@
+about: Smoothness: the compositor's frame time while windows open, move, maximise and the Alt+Tab switcher animates; WM_STATS counts frames and time (Task Manager shows fps and ms per frame)
+arch: all
+markers: selftest: PASS | selftest: graphics: vector dither exact
+after: selftest: wm:
+forbidden: panic | (taskmgr) killed | (terminal) killed | (desktop) killed
+script:
+key meta_l
+sleep 1500
+type taskmgr
+sleep 500
+key ret
+wait apps/taskmgr
+sleep 2000
+key tab
+key right
+sleep 1000
+key meta_l+up
+sleep 1500
+key meta_l+up
+sleep 1500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+key alt+tab
+sleep 1500
+key alt+tab
+sleep 1500
+type selftest wmstats
+key ret
+sleep 2500
+shot graphics-perf

@@ -240,6 +240,28 @@ fn rpi4_args(o: &Opts, m: &Machine, headless: bool) -> (PathBuf, Vec<String>) {
     (qemu_bin("qemu-system-aarch64"), a)
 }
 
+/// The hardware accelerators to try, in order, for a guest of `arch` on this
+/// host (QEMU falls back to the next `-accel` when one cannot start, so the
+/// last is always software emulation). `OCHRE_ACCEL` overrides the choice.
+pub fn default_accels(arch: Arch) -> Vec<String> {
+    let same = (arch == Arch::X86_64 && cfg!(target_arch = "x86_64")) || (arch == Arch::Aarch64 && cfg!(target_arch = "aarch64"));
+    if !same {
+        return vec![];
+    }
+    let first = if cfg!(target_os = "linux") {
+        // KVM only if this user can open it (QEMU would print an error first).
+        std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").ok().map(|_| "kvm")
+    } else if cfg!(windows) {
+        // Windows Hypervisor Platform (an optional Windows feature).
+        Some("whpx,kernel-irqchip=off")
+    } else if cfg!(target_os = "macos") {
+        Some("hvf")
+    } else {
+        None
+    };
+    first.map(|f| vec![f.to_string(), "tcg".to_string()]).unwrap_or_default()
+}
+
 /// The QEMU command line for `arch`.
 pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf, Vec<String>) {
     if o.board == "rpi4" {
@@ -248,6 +270,11 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     let b = build_dir();
     let (code, vars) = firmware(arch);
     let mut a: Vec<String> = Vec::new();
+    let accels: Vec<String> = match &m.accel {
+        Some(x) => vec![x.clone()],
+        None => default_accels(arch),
+    };
+    let accelerated = accels.iter().any(|x| x != "tcg");
     let mut push = |s: &str| a.push(s.to_string());
     let bin = match arch {
         Arch::X86_64 => {
@@ -266,11 +293,13 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             push("-machine");
             push(&machine);
             push("-cpu");
-            push(m.cpu.as_deref().unwrap_or("cortex-a76"));
+            // A named core cannot run under KVM or HVF; `max` is the host's
+            // there and a full emulated core under TCG.
+            push(m.cpu.as_deref().unwrap_or(if accelerated { "max" } else { "cortex-a76" }));
             qemu_bin("qemu-system-aarch64")
         }
     };
-    if let Some(accel) = &m.accel {
+    for accel in &accels {
         push("-accel");
         push(accel);
     }

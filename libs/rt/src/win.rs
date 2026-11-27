@@ -63,6 +63,13 @@ pub fn clip_get() -> alloc::string::String {
     alloc::string::String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// What the compositor has done since boot (frames, time spent, pixels).
+pub fn wm_stats() -> abi::WmStats {
+    let mut s = abi::WmStats::default();
+    call1(sys::WM_STATS, &mut s as *mut abi::WmStats as usize);
+    s
+}
+
 pub fn screen_info() -> ScreenInfo {
     let mut s = ScreenInfo::default();
     call1(sys::SCREEN_INFO, &mut s as *mut ScreenInfo as usize);

@@ -256,6 +256,12 @@ A device whose interrupt cannot be set up is polled.
 
 ## Window server
 
+The compositor counts its work (`WM_STATS`: frames, time composing, of it the time
+converting to the display format and handing frames over, pixels, areas a window hid);
+Task Manager shows frames per second and milliseconds per frame. For each damaged
+rectangle it starts at the topmost opaque window that covers it (no wallpaper or windows
+under it are drawn). Pixels are converted to the display's 32-bit format with SSE2/NEON.
+
 Runs in the kernel as a thread (`kernel/src/wm`). Apps create windows (`WIN_CREATE`),
 draw into a shared 64-bit-per-pixel buffer and call `WIN_PRESENT` for the changed
 rectangle; the compositor redraws damaged areas at up to 60 Hz, only while something

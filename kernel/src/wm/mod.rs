@@ -118,6 +118,18 @@ impl Window {
             0
         }
     }
+    /// Whether this window, as drawn, hides everything below it inside `r`:
+    /// a framed window without glass is opaque except for its rounded
+    /// corners (frame, title bar and client are all drawn opaque).
+    fn hides(&self, r: &Rect) -> bool {
+        if self.minimized || !self.framed() || self.flags & win::GLASS != 0 || !self.presented {
+            return false;
+        }
+        let (w, rad) = (self.rect, self.radius());
+        let inside = |o: Rect| r.x >= o.x && r.y >= o.y && r.right() <= o.right() && r.bottom() <= o.bottom();
+        inside(Rect::new(w.x, w.y + rad, w.w, w.h - 2 * rad)) || inside(Rect::new(w.x + rad, w.y, w.w - 2 * rad, w.h))
+    }
+
     /// Area affected by drawing this window (shadow included).
     fn paint_rect(&self) -> Rect {
         if self.has_shadow() {
@@ -210,6 +222,7 @@ pub struct Wm {
     last_click: (u64, i32, i32, u32),
     clock: String,
     frames: u64,
+    stats: abi::WmStats,
     last_frame: u64,
     mouse_speed: i32,
     wallpaper_kind: i64,
@@ -461,6 +474,7 @@ fn wm_main(display: Box<dyn Display>) {
         last_click: (0, 0, 0, 0),
         clock: String::new(),
         frames: 0,
+        stats: abi::WmStats::default(),
         last_frame: 0,
         mouse_speed: 5,
         wallpaper_kind: -1,
@@ -533,6 +547,11 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let n = text::floor_char(&s, s.len().min(a[1]));
             user::copy_to_user(a[0], &s.as_bytes()[..n])?;
             return Ok(n as isize);
+        }
+        sys::WM_STATS => {
+            let st = WM.lock().as_ref().map(|w| w.stats).ok_or(-err::ENODEV)?;
+            user::write_val(a[0], &st)?;
+            return Ok(0);
         }
         sys::SCREEN_INFO => {
             let g = WM.lock();
@@ -2081,7 +2100,9 @@ impl Wm {
     }
 
     fn compose(&mut self) {
+        let t0 = crate::hal::now_ns();
         let damage = core::mem::take(&mut self.damage);
+        let pixels: u64 = damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum();
         let (w, h) = (self.w, self.h);
         let animated: Vec<u32> = self.anims.iter().filter(|a| a.ghost.is_none()).map(|a| a.win).collect();
         let ids_low: Vec<u32> = self.windows.iter().filter(|x| x.layer() < 2 && !animated.contains(&x.id)).map(|x| x.id).collect();
@@ -2095,9 +2116,17 @@ impl Wm {
             {
                 let mut c = gfx::Canvas::new(&mut back, w, h, w);
                 c.set_clip(*r);
-                c.blit(&self.wallpaper, w, h, w, 0, 0);
                 let dragged = self.drag.map(|d| d.id);
-                for &id in &ids_low {
+                // Start at the topmost window that hides this whole area:
+                // the wallpaper and the windows under it would be painted
+                // over anyway.
+                let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(r)));
+                if first.is_none() {
+                    c.blit(&self.wallpaper, w, h, w, 0, 0);
+                } else {
+                    self.stats.occluded += 1;
+                }
+                for &id in &ids_low[first.unwrap_or(0)..] {
                     if Some(id) == dragged
                         && let Some(sr) = self.snap
                     {
@@ -2138,9 +2167,20 @@ impl Wm {
                 }
             }
             self.back = back;
+            let tp = crate::hal::now_ns();
             self.display.present(&self.back, w as usize, *r);
+            self.stats.present_ns_total += crate::hal::now_ns().saturating_sub(tp);
         }
+        let tf = crate::hal::now_ns();
         self.display.flush();
+        self.stats.flush_ns_total += crate::hal::now_ns().saturating_sub(tf);
         self.frames += 1;
+        let dt = crate::hal::now_ns().saturating_sub(t0);
+        let s = &mut self.stats;
+        s.frames += 1;
+        s.compose_ns_total = s.compose_ns_total.saturating_add(dt);
+        s.compose_ns_max = s.compose_ns_max.max(dt);
+        s.compose_ns_last = dt;
+        s.pixels = s.pixels.saturating_add(pixels);
     }
 }

@@ -120,7 +120,7 @@ pub fn dispatch(num: usize, a: [usize; 6], f: &mut TrapFrame) -> isize {
         sys::FSYNC => sys_fsync(a[0]),
         sys::MOUNTS => sys_mounts(a[0], a[1]),
         // ---- windows
-        sys::WIN_CREATE..=sys::TIMER_SET => crate::wm::syscall(num, a),
+        sys::WIN_CREATE..=sys::WM_STATS => crate::wm::syscall(num, a),
         // ---- network
         sys::SOCKET..=sys::NET_INFO6 => crate::net::syscall(num, a),
         // ---- audio
