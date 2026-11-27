@@ -1,0 +1,5 @@
+about: A virtio entropy device: found, 64 bytes mixed into the kernel's random generator; GETRANDOM in the self-test still gives fresh bytes
+arch: all
+machine: rng
+markers: selftest: PASS | virtio-rng 00: | 64 bytes of entropy mixed into the random pool
+forbidden: panic | identical bytes | (a slow or rate-limited device)

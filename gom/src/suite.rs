@@ -153,7 +153,21 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
     for item in &case.machine {
         match item.split_once('=') {
             Some(("disk", v)) => o.disk = v.into(),
-            Some(("net", v)) => o.net = v.into(),
+            Some(("net", v)) => {
+                crate::qemu::nic_devices(v, arch)?;
+                o.net = v.into();
+            }
+            Some(("cmdline", v)) => {
+                // Words for the kernel command line (e.g. `usbnet=rndis`).
+                let ok = !v.is_empty() && v.len() <= 64 && v.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"=._-".contains(&c));
+                if !ok {
+                    return Err(format!("bad kernel command line word '{v}'"));
+                }
+                m.cmdline = Some(match m.cmdline.take() {
+                    Some(c) => format!("{c} {v}"),
+                    None => v.to_string(),
+                });
+            }
             Some(("gpu", v)) => o.gpu = v.into(),
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
@@ -174,6 +188,10 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
                 fs::File::create(&p).and_then(|f| f.set_len(mb << 20)).map_err(|e| format!("{}: {e}", p.display()))?;
                 m.extra_disk = Some(p);
             }
+            Some(("rng", v)) if v == "on" || v == "slow" => m.rng = Some(v.into()),
+            Some(("rng", v)) => return Err(format!("bad rng '{v}' (on or slow)")),
+            None if item == "rng" => m.rng = Some("on".into()),
+            None if item == "sdcard" => m.sdcard = true,
             None if item == "usb-hid" => m.usb_hid = true,
             None if item == "usb-hub" => m.usb_hub = true,
             None if item == "gic2" => m.gic = Some("2".into()),
@@ -208,8 +226,8 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
         let (o, m, boot, wav, vars) = configure(case, arch, base)?;
         let mut fx = fixtures::setup(arch, &case.fixtures)?;
         fx.vars.extend(vars);
-        if boot.is_some() {
-            image::make_boot_image(arch, boot.clone());
+        if boot.is_some() || m.cmdline.is_some() {
+            image::make_boot_image_with(arch, boot.clone(), m.cmdline.as_deref());
         }
         image::make_data_disk(arch, false);
         let check = Check {
@@ -223,7 +241,7 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
             ..Check::default()
         };
         let out = qemu::boot_test(arch, &o, &m, &check);
-        if boot.is_some() {
+        if boot.is_some() || m.cmdline.is_some() {
             image::make_boot_image(arch, None); // back to the normal default entry
         }
         // Keep the log of every case for the report.
@@ -254,8 +272,27 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 17] =
-    ["abi", "gfx", "text", "image", "fat", "ext4", "gpt", "sha256", "aml", "cmath", "archive", "pkg", "chess-rules", "web", "tls", "hostcmd", "gom"];
+const HOST_CRATES: [&str; 19] = [
+    "abi",
+    "gfx",
+    "text",
+    "image",
+    "fat",
+    "ext4",
+    "gpt",
+    "sha256",
+    "aml",
+    "cmath",
+    "archive",
+    "pkg",
+    "chess-rules",
+    "web",
+    "tls",
+    "usbnet",
+    "sdcard",
+    "hostcmd",
+    "gom",
+];
 
 fn host_tests() -> CaseResult {
     let t0 = Instant::now();
@@ -425,6 +462,27 @@ home-file /a.txt hi there
             let c = Case { machine: vec![bad.into()], ..Case::default() };
             assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
         }
+        // Network cards and kernel command line words.
+        let net = Case { machine: vec!["net=e1000+usb".into(), "cmdline=usbnet=rndis".into(), "cmdline=verbose".into()], ..Case::default() };
+        let (o, m, _, _, _) = configure(&net, Arch::X86_64, &Opts::default()).unwrap();
+        assert_eq!(o.net, "e1000+usb");
+        assert_eq!(m.cmdline.as_deref(), Some("usbnet=rndis verbose"));
+        for bad in ["net=wifi", "net=usb+", "net=", "net=none+usb", "cmdline=", "cmdline=a b", "cmdline=x;reboot", "cmdline=USBNET", "cmdline=\u{e9}"] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::Aarch64, &Opts::default()).is_err(), "{bad}");
+        }
+        let rng = Case { machine: vec!["rng".into()], ..Case::default() };
+        assert_eq!(configure(&rng, Arch::X86_64, &Opts::default()).unwrap().1.rng.as_deref(), Some("on"));
+        let slow = Case { machine: vec!["rng=slow".into()], ..Case::default() };
+        assert_eq!(configure(&slow, Arch::Aarch64, &Opts::default()).unwrap().1.rng.as_deref(), Some("slow"));
+        let sd = Case { machine: vec!["sdcard".into()], ..Case::default() };
+        assert!(configure(&sd, Arch::Aarch64, &Opts::default()).unwrap().1.sdcard);
+        for bad in ["rng=fast", "rng=", "rng=on,max-bytes=1", "sdcard=", "sdcard=ro", "sd-card"] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
+        }
+        let long = Case { machine: vec![format!("cmdline={}", "a".repeat(65))], ..Case::default() };
+        assert!(configure(&long, Arch::X86_64, &Opts::default()).is_err());
     }
 
     #[test]

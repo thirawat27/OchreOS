@@ -477,7 +477,9 @@ impl Device {
     }
 
     /// Bulk transfer of `len` bytes at `off` in `buf` on endpoint `addr`.
-    /// Returns the bytes actually transferred.
+    /// Returns the bytes actually transferred. A `timeout_ms` of `u64::MAX`
+    /// waits until the transfer completes or the device is unplugged (a
+    /// network adapter's receive pipe).
     pub fn bulk(&self, addr: u8, buf: &DmaBuf, off: usize, len: usize, timeout_ms: u64) -> Result<usize, UsbError> {
         let ep = self.ep(super::dci(addr)).ok_or(UsbError::Gone)?;
         let _g = ep.lock.lock();
@@ -580,6 +582,19 @@ struct CmdResult {
     trb: u64,
     cc: u8,
     slot: u8,
+}
+
+/// The class driver (other than the network driver) that handles interface `i`.
+fn class_driver(i: &InterfaceDesc) -> Option<&'static str> {
+    if super::hub::matches(i) {
+        Some("hub")
+    } else if super::hid::matches(i) {
+        Some("hid")
+    } else if super::storage::matches(i) {
+        Some("storage")
+    } else {
+        None
+    }
 }
 
 // ---- controller -----------------------------------------------------------------
@@ -890,7 +905,9 @@ impl Xhci {
             if now_ns() >= deadline {
                 return false;
             }
-            if !self.done_wq.wait_until_timeout(Some(deadline), &mut cond) && now_ns() < deadline {
+            // u64::MAX: no deadline (see `Device::bulk`).
+            let limit = (deadline != u64::MAX).then_some(deadline);
+            if !self.done_wq.wait_until_timeout(limit, &mut cond) && now_ns() < deadline {
                 // Woken early (e.g. the calling process was killed): don't spin.
                 sched::sleep_ms(1);
             }
@@ -1119,7 +1136,7 @@ impl Xhci {
             *pg = Some(Pending { trbs: pas.iter().zip(td).map(|(&pa, t)| (pa, t.off, t.len)).collect(), control, actual: total, result: None });
         }
         self.ring_doorbell(dev.slot, ep.dci as u32);
-        let deadline = now_ns() + timeout_ms * 1_000_000;
+        let deadline = if timeout_ms == u64::MAX { u64::MAX } else { now_ns().saturating_add(timeout_ms.saturating_mul(1_000_000)) };
         self.wait_for(deadline, || dev.is_gone() || ep.pending.lock().as_ref().is_some_and(|p| p.result.is_some()));
         let p = ep.pending.lock().take();
         if dev.is_gone() {
@@ -1451,29 +1468,32 @@ impl Xhci {
             }
         );
 
-        // Configuration descriptor (header first for the total length).
-        let mut h = [0u8; 9];
-        dev.control_in(super::RT_DEV_IN, super::REQ_GET_DESCRIPTOR, (super::DESC_CONFIG as u16) << 8, 0, &mut h)
-            .map_err(|_| "GET_DESCRIPTOR(config) failed")?;
-        let total = (u16::from_le_bytes([h[2], h[3]]) as usize).clamp(9, CTRL_BUF);
-        let mut cb = alloc::vec![0u8; total];
-        let n = dev
-            .control_in(super::RT_DEV_IN, super::REQ_GET_DESCRIPTOR, (super::DESC_CONFIG as u16) << 8, 0, &mut cb)
-            .map_err(|_| "GET_DESCRIPTOR(config) failed")?;
-        let cfg = ConfigDesc::parse(&cb[..n]).ok_or("bad configuration descriptor")?;
+        // Configurations: most devices have one. Of several (a network
+        // adapter may offer RNDIS and CDC-ECM in two) the one our drivers
+        // handle best is used; the first wins a tie.
+        let mut best: Option<(u8, ConfigDesc, Option<usbnet::Function>)> = None;
+        for idx in 0..desc.num_configs.clamp(1, 8) {
+            let Ok(raw) = self.read_config(&dev, idx) else { continue };
+            let Some(cfg) = ConfigDesc::parse(&raw) else { continue };
+            let net = super::net::choose(&raw);
+            let rank = match &net {
+                Some(f) => 1 + super::net::rank(f),
+                None => cfg.interfaces.iter().any(|i| class_driver(i).is_some()) as u8,
+            };
+            if best.as_ref().is_none_or(|b| rank > b.0) {
+                best = Some((rank, cfg, net));
+            }
+        }
+        let (_, cfg, net) = best.ok_or("no readable configuration descriptor")?;
+        if desc.num_configs > 1 {
+            klog!("usb: slot {}: configuration {} of {}", slot, cfg.value, desc.num_configs);
+        }
 
         // Pick the interfaces our class drivers handle.
         let mut claimed: Vec<(InterfaceDesc, &'static str)> = Vec::new();
         for i in &cfg.interfaces {
-            let drv = if super::hub::matches(i) {
-                Some("hub")
-            } else if super::hid::matches(i) {
-                Some("hid")
-            } else if super::storage::matches(i) {
-                Some("storage")
-            } else {
-                None
-            };
+            let in_net = net.as_ref().is_some_and(|f| f.control_iface == i.number || f.data_iface == i.number);
+            let drv = if in_net { Some("net") } else { class_driver(i) };
             klog!(
                 "usb: slot {} interface {}: class {:02x}.{:02x}.{:02x} ({}), {} endpoints -> {}",
                 slot,
@@ -1485,7 +1505,9 @@ impl Xhci {
                 i.endpoints.len(),
                 drv.unwrap_or("no driver")
             );
-            if let Some(d) = drv {
+            if let Some(d) = drv
+                && !in_net
+            {
                 claimed.push((i.clone(), d));
             }
         }
@@ -1499,8 +1521,9 @@ impl Xhci {
 
         // Configure the endpoints of the claimed interfaces.
         let mut eps = Vec::new();
-        for (i, _) in &claimed {
-            for e in i.endpoints.iter().filter(|e| e.kind == super::KIND_BULK || e.kind == super::KIND_INTERRUPT) {
+        let net_eps = net.as_ref().map(super::net::endpoints).unwrap_or_default();
+        for e in claimed.iter().flat_map(|(i, _)| i.endpoints.iter()).chain(net_eps.iter()) {
+            if e.kind == super::KIND_BULK || e.kind == super::KIND_INTERRUPT {
                 let ep = Endpoint::new(e.dci(), Some(*e), e.max_packet & 0x7ff).ok_or("out of memory")?;
                 dev.eps.lock()[e.dci()] = Some(ep.clone());
                 eps.push(ep);
@@ -1520,7 +1543,25 @@ impl Xhci {
                 dev.add_driver(drv);
             }
         }
+        if let Some(f) = &net
+            && let Some(drv) = super::net::attach(&dev, f)
+        {
+            dev.add_driver(drv);
+        }
         Ok(())
+    }
+
+    /// Read configuration descriptor `idx` with all its sub-descriptors
+    /// (the header first for the total length).
+    fn read_config(&self, dev: &Device, idx: u8) -> Result<Vec<u8>, &'static str> {
+        let value = (super::DESC_CONFIG as u16) << 8 | idx as u16;
+        let mut h = [0u8; 9];
+        dev.control_in(super::RT_DEV_IN, super::REQ_GET_DESCRIPTOR, value, 0, &mut h).map_err(|_| "GET_DESCRIPTOR(config) failed")?;
+        let total = (u16::from_le_bytes([h[2], h[3]]) as usize).clamp(9, CTRL_BUF);
+        let mut cb = alloc::vec![0u8; total];
+        let n = dev.control_in(super::RT_DEV_IN, super::REQ_GET_DESCRIPTOR, value, 0, &mut cb).map_err(|_| "GET_DESCRIPTOR(config) failed")?;
+        cb.truncate(n);
+        Ok(cb)
     }
 
     /// The device on root port `p` went away: detach it (and, for a hub,

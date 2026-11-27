@@ -1,15 +1,20 @@
-//! USB: xHCI host controller driver plus hub, HID and mass-storage class drivers.
+//! USB: xHCI host controller driver plus hub, HID, mass-storage and network
+//! (CDC-ECM, RNDIS) class drivers.
 //!
 //! The host controller driver (`xhci`) enumerates devices on its root hub
 //! ports and, through the hub class driver (`hub`), on the ports of external
 //! USB 2 / USB 3 hubs (nested up to the five tiers the xHCI route string
 //! allows). It parses each device's configuration descriptor and hands every
-//! interface a class driver claims to that driver (`hub`, `hid`, `storage`).
+//! interface a class driver claims to that driver (`hub`, `hid`, `storage`,
+//! `net`; a network function spans a control and a data interface). Of a
+//! device with several configurations the one our drivers handle best is
+//! chosen.
 //! Class drivers talk to their device through [`xhci::Device`]: control
 //! transfers on EP0, bulk transfers and interrupt-IN pipes.
 
 pub mod hid;
 pub mod hub;
+pub mod net;
 pub mod storage;
 pub mod xhci;
 
@@ -26,6 +31,7 @@ pub const REQ_GET_DESCRIPTOR: u8 = 0x06;
 
 pub const DESC_DEVICE: u8 = 1;
 pub const DESC_CONFIG: u8 = 2;
+pub const DESC_STRING: u8 = 3;
 pub const DESC_INTERFACE: u8 = 4;
 pub const DESC_ENDPOINT: u8 = 5;
 pub const DESC_HID: u8 = 0x21;
@@ -107,6 +113,8 @@ pub struct DeviceDesc {
     pub protocol: u8,
     pub vendor: u16,
     pub product: u16,
+    /// bNumConfigurations.
+    pub num_configs: u8,
 }
 
 impl DeviceDesc {
@@ -121,6 +129,7 @@ impl DeviceDesc {
             protocol: b[6],
             vendor: u16::from_le_bytes([b[8], b[9]]),
             product: u16::from_le_bytes([b[10], b[11]]),
+            num_configs: b[17],
         })
     }
 }

@@ -13,7 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use crate::image::{data_disk_path, ext4_spec, make_data_disk};
-use crate::qemu::usb_stick_path;
+use crate::qemu::{sd_card_path, usb_stick_path};
 use crate::{Arch, build_dir, root};
 
 /// Address of the host as the guest sees it (QEMU user networking).
@@ -95,8 +95,9 @@ impl Active {
 pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
     let mut a = Active::default();
     a.vars.insert("HOST_IP".into(), HOST_IP.into());
-    // A stick from an earlier case must not leak into this one.
+    // A stick or card from an earlier case must not leak into this one.
     let _ = fs::remove_file(usb_stick_path(arch));
+    let _ = fs::remove_file(sd_card_path(arch));
     for n in names {
         match n.as_str() {
             "fresh-home" => make_data_disk(arch, true),
@@ -109,6 +110,15 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
             }
             "usb-stick" => usb_stick(arch, false)?,
             "usb-stick-dirty" => usb_stick(arch, true)?,
+            "sd-card" | "sd-card-hc" => {
+                let img = sd_card_path(arch);
+                // 64 MiB is a standard-capacity card (byte addresses), 4 GiB
+                // (sparse) a high-capacity one (block addresses).
+                let mb = if n == "sd-card" { SD_CARD_MB } else { SD_CARD_HC_MB };
+                fat_image(&img, mb, "OCHRESD", "hello-from-sd")?;
+                // For QMP's blockdev-change-medium (a JSON string).
+                a.vars.insert("SD_IMG_JSON".into(), img.display().to_string().replace('\\', "\\\\"));
+            }
             "home-errors" => damage_home(arch)?,
             "foreign-owners" => foreign_owners(arch)?,
             "pkg-repo" => {
@@ -123,6 +133,24 @@ pub fn setup(arch: Arch, names: &[String]) -> Result<Active, String> {
 
 /// Size of the test USB stick.
 const USB_STICK_MB: u64 = 64;
+
+/// Size of the test SD card (QEMU wants a power of two).
+const SD_CARD_MB: u64 = 64;
+const SD_CARD_HC_MB: u64 = 4096;
+
+/// A FAT32 image of `mb` MiB labelled `label` with `/hello.txt` holding `text`.
+fn fat_image(img: &Path, mb: u64, label: &str, text: &str) -> Result<(), String> {
+    let f = fs::File::create(img).map_err(|e| e.to_string())?;
+    f.set_len(mb << 20).map_err(|e| e.to_string())?;
+    drop(f);
+    host_ok(hostcmd::command("mkfs.fat").args(["-F", "32", "-n", label]).arg(hostcmd::path(img)), "mkfs.fat")?;
+    let hello = img.with_extension("hello.txt");
+    fs::write(&hello, format!("{text}\n")).map_err(|e| e.to_string())?;
+    let mut c = hostcmd::command("mcopy");
+    c.arg("-i").arg(hostcmd::path(img)).arg(hostcmd::path(&hello)).arg("::/hello.txt");
+    hostcmd::env(&mut c, "MTOOLS_SKIP_CHECK", "1");
+    host_ok(&mut c, "mcopy")
+}
 
 /// A FAT32 USB stick with `/hello.txt`; `dirty`: as left by a crash (the
 /// clean-shutdown bit cleared and a lost cluster chain), which the kernel
@@ -233,6 +261,8 @@ fn host_ok(c: &mut Command, what: &str) -> Result<(), String> {
 /// - `e2fsck-clean`: e2fsck finds nothing to fix on /home
 /// - `home-file PATH TEXT`: the file in /home contains TEXT
 /// - `usb-fsck-clean`: fsck.fat finds nothing to fix on the USB stick
+/// - `sd-fsck-clean`: the same for the SD card
+/// - `sd-file PATH TEXT`: the file on the SD card contains TEXT
 /// - `wav-sound`: the recorded sound output is not silent
 /// - `disk2-blank`: the extra disk (`disk2=`) is still all zeros
 /// - `installed-boots`: the system installed on the extra disk starts from
@@ -262,6 +292,19 @@ pub fn post_check(arch: Arch, check: &str, wav: Option<&Path>) -> Result<(), Str
         "usb-fsck-clean" => {
             let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&usb_stick_path(arch))).output().map_err(|e| e.to_string())?;
             if out.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "sd-fsck-clean" => {
+            let out = hostcmd::command("fsck.fat").arg("-n").arg(hostcmd::path(&sd_card_path(arch))).output().map_err(|e| e.to_string())?;
+            if out.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&out.stdout).trim())) }
+        }
+        "sd-file" => {
+            let (path, text) = rest.split_once(' ').ok_or("usage: sd-file PATH TEXT")?;
+            let mut c = hostcmd::command("mtype");
+            c.arg("-i").arg(hostcmd::path(&sd_card_path(arch))).arg(format!("::{path}"));
+            hostcmd::env(&mut c, "MTOOLS_SKIP_CHECK", "1");
+            let out = c.output().map_err(|e| e.to_string())?;
+            let got = String::from_utf8_lossy(&out.stdout);
+            if out.status.success() && got.contains(text) { Ok(()) } else { Err(format!("{path} on the SD card: {:?}", got.trim())) }
         }
         "wav-sound" => {
             let p = wav.ok_or("the case records no sound (machine: wav)")?;

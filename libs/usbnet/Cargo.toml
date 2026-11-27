@@ -1,0 +1,8 @@
+[package]
+name = "usbnet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "USB network adapters: finding a CDC Ethernet (ECM) or RNDIS function in a configuration descriptor, and their framing"
+
+[dependencies]

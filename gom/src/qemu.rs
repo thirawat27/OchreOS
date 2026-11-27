@@ -150,6 +150,15 @@ pub struct Machine {
     /// Start from this disk instead of the boot medium, without the /home
     /// data disk (an installed system).
     pub boot_from: Option<PathBuf>,
+    /// Extra kernel command line words (the suite's `cmdline=`; the boot
+    /// image is rebuilt with them for the case).
+    pub cmdline: Option<String>,
+    /// An entropy device (virtio-rng-pci): `on`, or `slow` (8 bytes per 2 s).
+    pub rng: Option<String>,
+    /// An SD host controller (sdhci-pci), with the suite's card image in its
+    /// slot when that exists. (QEMU refuses read-only SD cards, so a
+    /// write-protected card cannot be emulated.)
+    pub sdcard: bool,
 }
 
 impl Machine {
@@ -179,6 +188,9 @@ impl Machine {
             accel: var("OCHRE_ACCEL"),
             extra_disk: None,
             boot_from: None,
+            cmdline: None,
+            rng: var("OCHRE_RNG"),
+            sdcard: var("OCHRE_SDCARD").is_some(),
         }
     }
 
@@ -442,31 +454,38 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         push(if m.usb_hub { "usb-storage,drive=usb0,bus=xhci.0,port=1.3.1,id=usbstick" } else { "usb-storage,drive=usb0,bus=xhci.0" });
     }
     // Network: dual-stack user networking (host 10.0.2.2 / fec0::2), or a raw
-    // frame exchange with a test peer.
-    if o.net != "none" {
-        push("-netdev");
-        match &m.netdev {
-            Some(nd) => push(&format!("{nd},id=net0")),
-            None => {
-                let mut nd = String::from("user,id=net0,ipv4=on,ipv6=on");
-                for f in &m.hostfwd {
-                    nd.push_str(",hostfwd=");
-                    nd.push_str(f);
-                }
-                push(&nd)
-            }
+    // frame exchange with a test peer. Each card has its own network (net0,
+    // net1, ...); the USB adapter hangs off the xHCI controller.
+    let net = net_args(&o.net, m.netdev.as_deref(), &m.hostfwd, arch).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    a.extend(net);
+    let mut push = |s: &str| a.push(s.to_string());
+    // Entropy device; `slow` is rate-limited by QEMU (8 bytes every 2 s).
+    match m.rng.as_deref() {
+        None => {}
+        Some("slow") => {
+            push("-device");
+            push("virtio-rng-pci,max-bytes=8,period=2000");
         }
+        Some(_) => {
+            push("-device");
+            push("virtio-rng-pci");
+        }
+    }
+    // SD card reader; the card (sd-card on the controller's SD bus) only
+    // when the image exists, otherwise the slot is empty.
+    if m.sdcard {
         push("-device");
-        push(match o.net.as_str() {
-            "rtl8139" => "rtl8139,netdev=net0",
-            "virtio" => "virtio-net-pci,netdev=net0",
-            _ if arch == Arch::X86_64 => "e1000,netdev=net0",
-            _ => "virtio-net-pci,netdev=net0",
-        });
-    } else {
-        // Without this QEMU adds the machine's default card (an e1000e on q35).
-        push("-nic");
-        push("none");
+        push("sdhci-pci,id=sdhci0");
+        let img = sd_card_path(arch);
+        if img.exists() {
+            push("-drive");
+            push(&format!("file={},format=raw,if=none,id=sdimg", img.display()));
+            push("-device");
+            push("sd-card,drive=sdimg,id=sdcard0");
+        }
     }
     // Sound: HD Audio on x86_64, virtio-sound on AArch64.
     push("-audiodev");
@@ -502,7 +521,67 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     (bin, a)
 }
 
-/// The USB stick image attached when it exists.
+/// The QEMU network devices for `--net` / the suite's `net=`: `none`, or
+/// one or more of `e1000`, `virtio`, `rtl8139` and `usb` (QEMU's `usb-net`:
+/// RNDIS and CDC-ECM) joined by `+`, the first one on `net0`. `user` (the
+/// default) and `e1000` are the architecture's usual PCI card: an e1000 on
+/// x86_64, virtio-net on AArch64.
+pub fn nic_devices(net: &str, arch: Arch) -> Result<Vec<&'static str>, String> {
+    if net == "none" {
+        return Ok(vec![]);
+    }
+    let mut v = Vec::new();
+    for part in net.split('+') {
+        v.push(match part {
+            "user" | "e1000" if arch == Arch::X86_64 => "e1000",
+            "user" | "e1000" | "virtio" => "virtio-net-pci",
+            "rtl8139" => "rtl8139",
+            "usb" => "usb-net",
+            _ => return Err(format!("bad network card '{part}' in '{net}' (none, or e1000, virtio, rtl8139, usb joined by +)")),
+        });
+    }
+    if v.len() > 4 {
+        return Err(format!("too many network cards in '{net}'"));
+    }
+    Ok(v)
+}
+
+/// `-netdev` / `-device` pairs for the cards of `net` (see [`nic_devices`]);
+/// `netdev` replaces the first card's user networking; `hostfwd` forwards
+/// host ports to the first card. Without cards QEMU is told `-nic none` (it
+/// would otherwise add the machine's default card, an e1000e on q35).
+fn net_args(net: &str, netdev: Option<&str>, hostfwd: &[String], arch: Arch) -> Result<Vec<String>, String> {
+    let mut a = Vec::new();
+    let cards = nic_devices(net, arch)?;
+    if cards.is_empty() {
+        return Ok(vec!["-nic".to_string(), "none".to_string()]);
+    }
+    for (i, model) in cards.iter().enumerate() {
+        a.push("-netdev".to_string());
+        a.push(match netdev {
+            Some(nd) if i == 0 => format!("{nd},id=net{i}"),
+            _ => {
+                let mut u = format!("user,id=net{i},ipv4=on,ipv6=on");
+                if i == 0 {
+                    for f in hostfwd {
+                        u.push_str(",hostfwd=");
+                        u.push_str(f);
+                    }
+                }
+                u
+            }
+        });
+        a.push("-device".to_string());
+        a.push(if *model == "usb-net" { format!("usb-net,netdev=net{i},bus=xhci.0,id=usbnet{i}") } else { format!("{model},netdev=net{i},id=nic{i}") });
+    }
+    Ok(a)
+}
+
+/// The SD card image used with `sdcard` when it exists.
+pub fn sd_card_path(arch: Arch) -> PathBuf {
+    crate::image_path(&format!("sd-{}.img", arch.name()))
+}
+
 /// The suite's extra disk (`disk2=<MiB>`).
 pub fn extra_disk_path(arch: Arch) -> PathBuf {
     crate::image_path(&format!("disk2-{}.img", arch.name()))
@@ -848,5 +927,33 @@ mod tests {
         let with_wav = Machine { audio_wav: Some(PathBuf::from("out.wav")), ..Machine::default() };
         assert_eq!(with_wav.audio_backend(true), "wav,path=out.wav");
         assert_eq!(o.smp, 4);
+    }
+
+    #[test]
+    fn network_cards() {
+        assert_eq!(nic_devices("user", Arch::X86_64).unwrap(), ["e1000"]);
+        assert_eq!(nic_devices("user", Arch::Aarch64).unwrap(), ["virtio-net-pci"]);
+        assert_eq!(nic_devices("none", Arch::X86_64).unwrap(), Vec::<&str>::new());
+        assert_eq!(nic_devices("usb", Arch::Aarch64).unwrap(), ["usb-net"]);
+        assert_eq!(nic_devices("e1000+usb", Arch::X86_64).unwrap(), ["e1000", "usb-net"]);
+        assert_eq!(nic_devices("rtl8139+usb", Arch::Aarch64).unwrap(), ["rtl8139", "usb-net"]);
+        for bad in ["", "usb+", "+usb", "wifi", "usb+none", "none+usb", "USB", "e1000+e1000+e1000+e1000+usb"] {
+            assert!(nic_devices(bad, Arch::X86_64).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn network_card_arguments() {
+        let j = net_args("e1000+usb", None, &[], Arch::X86_64).unwrap().join(" ");
+        assert_eq!(
+            j,
+            "-netdev user,id=net0,ipv4=on,ipv6=on -device e1000,netdev=net0,id=nic0 -netdev user,id=net1,ipv4=on,ipv6=on -device usb-net,netdev=net1,bus=xhci.0,id=usbnet1"
+        );
+        let j = net_args("usb", Some("socket,udp=127.0.0.1:9"), &[], Arch::Aarch64).unwrap().join(" ");
+        assert_eq!(j, "-netdev socket,udp=127.0.0.1:9,id=net0 -device usb-net,netdev=net0,bus=xhci.0,id=usbnet0");
+        assert_eq!(net_args("none", None, &[], Arch::X86_64).unwrap(), ["-nic", "none"]);
+        let f = net_args("e1000+usb", None, &["tcp:127.0.0.1:5000-:80".to_string()], Arch::X86_64).unwrap().join(" ");
+        assert!(f.contains("id=net0,ipv4=on,ipv6=on,hostfwd=tcp:127.0.0.1:5000-:80") && !f.contains("net1,ipv4=on,ipv6=on,hostfwd"), "{f}");
+        assert!(net_args("usb+wifi", None, &[], Arch::X86_64).is_err());
     }
 }

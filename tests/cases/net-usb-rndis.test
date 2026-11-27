@@ -1,0 +1,24 @@
+about: The USB network adapter through RNDIS (what Android tethering speaks; chosen with `usbnet=rndis`): initialisation, MAC query, packet filter, DHCP, IPv6 SLAAC and HTTP
+arch: all
+fixture: http
+machine: net=usb, cmdline=usbnet=rndis
+markers: selftest: PASS | cmdline 'usbnet=rndis' | RNDIS adapter, interfaces 0/1 (alt 0) | net: usb-rndis mac 52:54:00:12:34:56 link up | net: using usb-rndis | (DHCP) | net: IPv6 SLAAC address
+after: ${HOST_IP}:${HTTP_PORT}/ -> 200 | /gzip -> 200 | ${HOST_IP}:1/:
+forbidden: panic | dropped a received frame | send failed | set-up failed | (terminal) killed | usb-ecm
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type http get http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 4000
+type http get http://${HOST_IP}:${HTTP_PORT}/gzip
+key ret
+sleep 4000
+type http get http://${HOST_IP}:1/
+key ret
+sleep 4000
