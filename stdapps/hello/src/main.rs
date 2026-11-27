@@ -17,6 +17,60 @@ fn check(name: &str, ok: bool, failed: &mut u32) {
     }
 }
 
+/// UDP and listener checks of `hello --net HOST:PORT UDP_PORT` (the UDP port
+/// echoes each datagram with "echo:" in front).
+fn net_more(host: &str, udp_port: u16, check: &mut impl FnMut(&str, bool)) {
+    use std::io::ErrorKind;
+    use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
+    let to: SocketAddr = match (host, udp_port).to_socket_addrs().ok().and_then(|mut a| a.next()) {
+        Some(a) => a,
+        None => return check("echo server address", false),
+    };
+    let u = UdpSocket::bind("0.0.0.0:0");
+    check("UdpSocket bound to a free port", u.as_ref().is_ok_and(|u| u.local_addr().is_ok_and(|a| a.port() != 0)));
+    let Ok(u) = u else { return };
+    let _ = u.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = [0u8; 64];
+    let sent = u.send_to(b"ping-ochre", to);
+    let got = u.recv_from(&mut buf);
+    check("UDP send_to / recv_from round trip", sent.is_ok_and(|n| n == 10) && got.as_ref().is_ok_and(|&(n, from)| &buf[..n] == b"echo:ping-ochre" && from == to));
+    // Cut to the buffer: the rest of the datagram is dropped.
+    let mut small = [0u8; 4];
+    let _ = u.send_to(b"longer", to);
+    check("UDP datagram cut to the buffer", u.recv_from(&mut small).is_ok_and(|(n, _)| n == 4 && &small == b"echo"));
+    check("UDP datagram over 1472 bytes refused", u.send_to(&[0u8; 2000], to).is_err());
+    check("zero timeout refused", u.set_read_timeout(Some(Duration::ZERO)).is_err_and(|e| e.kind() == ErrorKind::InvalidInput));
+    let _ = u.set_read_timeout(Some(Duration::from_millis(300)));
+    let t = Instant::now();
+    let r = u.recv_from(&mut buf);
+    check("UDP read timeout", r.is_err() && t.elapsed() >= Duration::from_millis(250) && t.elapsed() < Duration::from_secs(3));
+    let _ = u.set_nonblocking(true);
+    check("UDP non-blocking read", u.recv_from(&mut buf).is_err_and(|e| e.kind() == ErrorKind::WouldBlock));
+    let _ = u.set_nonblocking(false);
+    let _ = u.set_read_timeout(Some(Duration::from_secs(5)));
+    let c = UdpSocket::bind("0.0.0.0:0").and_then(|c| {
+        c.set_read_timeout(Some(Duration::from_secs(5)))?;
+        c.connect(to)?;
+        c.send(b"hi")?;
+        let n = c.recv(&mut buf)?;
+        Ok(n == 7 && &buf[..7] == b"echo:hi" && c.peer_addr()? == to)
+    });
+    check("connected UDP send / recv", c.is_ok_and(|ok| ok));
+    let port = u.local_addr().map(|a| a.port()).unwrap_or(0);
+    check("UDP port already bound refused", UdpSocket::bind(("0.0.0.0", port)).is_err_and(|e| e.kind() == ErrorKind::AddrInUse));
+    check("unconnected UDP send refused", u.send(b"x").is_err_and(|e| e.kind() == ErrorKind::NotConnected));
+    // Listeners.
+    let l = TcpListener::bind("0.0.0.0:0");
+    check("TcpListener bound to a free port", l.as_ref().is_ok_and(|l| l.local_addr().is_ok_and(|a| a.port() != 0)));
+    let Ok(l) = l else { return };
+    let lp = l.local_addr().map(|a| a.port()).unwrap_or(0);
+    check("TCP port already listening refused", TcpListener::bind(("0.0.0.0", lp)).is_err_and(|e| e.kind() == ErrorKind::AddrInUse));
+    let _ = l.set_nonblocking(true);
+    check("accept without a connection would block", l.accept().is_err_and(|e| e.kind() == ErrorKind::WouldBlock));
+    drop(l);
+    check("port free again after the listener closed", TcpListener::bind(("0.0.0.0", lp)).is_ok());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Child modes used by the process checks.
@@ -59,8 +113,41 @@ fn main() {
             check("port 0 refused", TcpStream::connect((host.as_str(), 0)).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidInput));
             check("bad host name refused", ("no such host.invalid", 80).to_socket_addrs().is_err());
             check("empty host name refused", ("", 80).to_socket_addrs().is_err());
+            if let Some(udp_port) = args.get(3).and_then(|p| p.parse::<u16>().ok()) {
+                net_more(&host, udp_port, &mut check);
+            }
             std::os::ochre::log(&format!("hello: net checks {}", if failed == 0 { "PASS".to_string() } else { format!("FAILED ({failed})") }));
             std::process::exit(if failed == 0 { 0 } else { 1 });
+        }
+        Some("--serve") => {
+            // `hello --serve PORT N`: a TcpListener answering N connections,
+            // each one line back as "echo: <line>".
+            use std::io::{BufRead, BufReader, Write};
+            let port: u16 = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(8090);
+            let n: usize = args.get(3).and_then(|p| p.parse().ok()).unwrap_or(1);
+            let l = match std::net::TcpListener::bind(("0.0.0.0", port)) {
+                Ok(l) => l,
+                Err(e) => {
+                    std::os::ochre::log(&format!("hello: serve: bind: {e}"));
+                    std::process::exit(1);
+                }
+            };
+            std::os::ochre::log(&format!("hello: listening on {}", l.local_addr().map(|a| a.port()).unwrap_or(0)));
+            for _ in 0..n {
+                let (mut c, peer) = match l.accept() {
+                    Ok(x) => x,
+                    Err(e) => {
+                        std::os::ochre::log(&format!("hello: serve: accept: {e}"));
+                        std::process::exit(1);
+                    }
+                };
+                let mut line = String::new();
+                let _ = BufReader::new(&c).read_line(&mut line);
+                let _ = c.write_all(format!("echo: {}\n", line.trim()).as_bytes());
+                std::os::ochre::log(&format!("hello: served {} ({})", peer.ip(), line.trim()));
+            }
+            std::os::ochre::log("hello: serve done");
+            return;
         }
         Some("--sleep") => {
             std::thread::sleep(Duration::from_secs(30));

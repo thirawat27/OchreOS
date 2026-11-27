@@ -212,6 +212,27 @@ pub mod sys {
     /// loader loaded ([`crate::boot_file`]); `len` 0 gives its size.
     /// `EINVAL` for an unknown `which`, `ENOENT` if it was not loaded.
     pub const BOOT_FILE: usize = 133;
+    /// `(fd, port)` -> the port: give a socket its local port (0: a free one).
+    /// `EADDRINUSE` if a bound socket of the same kind has it; `EINVAL` if the
+    /// socket is already bound or connected.
+    pub const NET_BIND: usize = 140;
+    /// `(fd, backlog)`: a bound TCP socket waits for connections; `backlog`
+    /// (1..=[`crate::sock::MAX_BACKLOG`]) connections may wait to be accepted.
+    pub const NET_LISTEN: usize = 141;
+    /// `(fd, *mut SockAddr or 0, timeout_ms)` -> descriptor of the next
+    /// connection to a listening socket (its peer written to the address).
+    /// `timeout_ms` 0: `EAGAIN` when none is waiting; `usize::MAX`: no limit.
+    pub const NET_ACCEPT: usize = 142;
+    /// `(fd, *const u8, len, *const SockAddr)` -> bytes sent: one UDP datagram
+    /// (at most [`crate::sock::MAX_DATAGRAM`] bytes) to an address; binds a free
+    /// port first if the socket has none.
+    pub const NET_SENDTO: usize = 143;
+    /// `(fd, *mut u8, len, *mut SockAddr or 0, timeout_ms)` -> bytes received:
+    /// the next datagram on a bound UDP socket (a longer one is cut to `len`;
+    /// a connected socket takes only its peer's). Timeout as `NET_ACCEPT`.
+    pub const NET_RECVFROM: usize = 144;
+    /// `(fd, *mut SockAddr)`: the socket's local address and port.
+    pub const NET_SOCKNAME: usize = 145;
 }
 
 /// Flags in [`sys::DISK_LIST`] lines.
@@ -1080,6 +1101,21 @@ pub mod sock {
     /// receive an IPv6 address (AAAA record) when the name has no IPv4
     /// address. The call then returns 4 (address in the first 4 bytes) or 6.
     pub const RESOLVE_ANY: usize = 1;
+    /// Most connections a listening socket keeps waiting.
+    pub const MAX_BACKLOG: usize = 16;
+    /// Largest UDP datagram sent or received (no IP fragmentation).
+    pub const MAX_DATAGRAM: usize = 1472;
+}
+
+/// A socket address for the `NET_*` calls.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SockAddr {
+    /// [`sock::AF_INET`] (address in the first 4 bytes of `ip`) or [`sock::AF_INET6`].
+    pub family: u32,
+    pub port: u16,
+    pub _pad: u16,
+    pub ip: [u8; 16],
 }
 
 #[repr(C)]

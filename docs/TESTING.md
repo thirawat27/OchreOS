@@ -99,7 +99,9 @@ the whole suite.
 | `idle` | core | with Task Manager open, once a second for 20 s: CPU busy time of every CPU, free memory and which processes used CPU (`selftest idle`); the log shows what keeps an idle system busy (about 1 % with Task Manager drawing its graphs) |
 | `window-drag` | core | the pointer appears in screenshots where it moved; dragging the Terminal by its title bar moves it (gliding after the pointer, settling where it was left); compositor time per frame before and after |
 | `switcher` | core | four windows, Alt held while Tab moves the selection six times: the switcher's picture changes and the compositor's time per frame is logged before and after |
-| `std-net` | core | `std::net::TcpStream` from a std program against the test HTTP server; refusals for a closed port, port 0, unknown and empty host names |
+| `std-net` | core | `std::net::TcpStream` from a std program against the test HTTP server; UDP against the fixture's echo service (send_to / recv_from, connected sockets, datagrams cut to the buffer, read timeouts, non-blocking reads); listeners on free ports; refused: a closed port, port 0, unknown and empty host names, oversized datagrams, zero timeouts, ports in use, send on an unconnected socket |
+| `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |
+| `no-network` | incident | a machine without a network card boots, the self-test passes (socket checks skipped) and the Browser says there is no network connection |
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
@@ -246,7 +248,10 @@ failed post check fails the case.
 **Machine options**: `usb-hid`, `usb-hub`, `wav` (record sound), `gic2`, `acpi-off`,
 `disk=virtio|ahci|nvme|ide`, `net=e1000|virtio|rtl8139|none`, `gpu=std|virtio`, `smp=N`,
 `audio=hda|ac97|virtio|none`, `boot=normal|verbose|safe|recovery|install`, `disk2=<MiB>` (a
-blank extra virtio disk).
+blank extra virtio disk), `fwd=tcp:PORT` (a free host port reaches the guest's PORT; the
+script gets it as `${FWD_PORT}`, e.g. for a `host` step that connects to a server in the
+guest). The `http` fixture also runs a UDP echo service (`${UDP_PORT}`). Interactive runs
+can forward ports with `OCHRE_HOSTFWD=tcp:127.0.0.1:8080-:80` (several separated by `;`).
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
 `move x y`, `rel dx dy`, `screen w h`, `click` / `dclick` (or `click x y`: move, then

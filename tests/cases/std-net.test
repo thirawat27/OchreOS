@@ -1,4 +1,4 @@
-about: std::net from a program built with Rust's standard library: a TcpStream GET against the host's test server reads the page; a closed port, port 0, an unknown and an empty host name are refused
+about: std::net from a program built with Rust's standard library: a TcpStream GET against the host's test server reads the page; UDP send_to / recv_from and connected send / recv against an echo service, a datagram cut to the buffer, read timeout and non-blocking reads; listeners on free ports; refused: a closed port, port 0, unknown and empty host names, an oversized datagram, a zero timeout, ports already in use, send on an unconnected socket
 arch: all
 fixture: http
 markers: selftest: PASS
@@ -12,6 +12,6 @@ sleep 500
 key ret
 wait apps/terminal
 sleep 2500
-type hello --net ${HOST_IP}:${HTTP_PORT}
+type hello --net ${HOST_IP}:${HTTP_PORT} ${UDP_PORT}
 key ret
 sleep 15000

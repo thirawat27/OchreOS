@@ -1,0 +1,20 @@
+about: A machine without a network card boots, the self-test passes (socket checks skipped) and the Browser shows its no-network page instead of failing
+arch: all
+machine: net=none
+markers: net: no network card | selftest: net calls: no network card, skipped | selftest: PASS
+after: browser: http://example.com/: 
+forbidden: panic | (browser) killed
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 3000
+key ctrl+l
+sleep 300
+type http://example.com/
+key ret
+sleep 4000
+shot no-network

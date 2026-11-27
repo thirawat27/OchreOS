@@ -83,6 +83,18 @@ struct Sock {
     remote: Option<IpEndpoint>,
     /// Set once the owner closed it: give up on a graceful shutdown at this time (ns).
     linger_until: Option<u64>,
+    /// Local port, once bound, connected or accepted.
+    local: Option<u16>,
+    /// Bound with `NET_BIND` (the port is reserved for it).
+    bound: bool,
+    /// A listening TCP socket: the sockets waiting for connections.
+    backlog: Vec<SocketHandle>,
+}
+
+impl Sock {
+    fn new(pid: u32, kind: Kind, handle: SocketHandle) -> Sock {
+        Sock { pid, kind, handle, remote: None, linger_until: None, local: None, bound: false, backlog: Vec::new() }
+    }
 }
 
 #[derive(Clone)]
@@ -285,6 +297,28 @@ impl Stack {
         let p = self.next_port;
         self.next_port = if p >= 65000 { 49152 } else { p + 1 };
         p
+    }
+
+    /// Whether a socket of `kind` was bound to `port` (and is still open).
+    fn port_bound(&self, kind: Kind, port: u16) -> bool {
+        self.socks.values().any(|s| s.bound && s.kind == kind && s.local == Some(port) && s.linger_until.is_none())
+    }
+
+    /// A free ephemeral port for `kind`.
+    fn free_port(&mut self, kind: Kind) -> Result<u16, isize> {
+        for _ in 0..16_000 {
+            let p = self.alloc_port();
+            if !self.port_bound(kind, p) {
+                return Ok(p);
+            }
+        }
+        Err(-err::EADDRINUSE)
+    }
+
+    fn new_tcp(&mut self) -> SocketHandle {
+        let rx = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF]);
+        let tx = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF]);
+        self.sockets.add(tcp::Socket::new(rx, tx))
     }
 
     /// Run smoltcp once and handle DHCP and closed sockets. Returns whether
@@ -505,11 +539,7 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
     };
     with_stack(|s| {
         let handle = match kind {
-            Kind::Tcp => {
-                let rx = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF]);
-                let tx = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF]);
-                s.sockets.add(tcp::Socket::new(rx, tx))
-            }
+            Kind::Tcp => s.new_tcp(),
             Kind::Udp => {
                 let rx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0u8; UDP_BUF]);
                 let tx = udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0u8; UDP_BUF]);
@@ -517,7 +547,7 @@ fn open(kind: usize, pid: u32) -> Result<u32, isize> {
             }
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        s.socks.insert(id, Sock { pid, kind, handle, remote: None, linger_until: None });
+        s.socks.insert(id, Sock::new(pid, kind, handle));
         id
     })
 }
@@ -532,7 +562,14 @@ fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
         if s.socks[&id].remote.is_some() {
             return Err(-err::EINVAL);
         }
-        let local = s.alloc_port();
+        if !s.socks[&id].backlog.is_empty() {
+            return Err(-err::EINVAL); // listening
+        }
+        let bound = s.socks[&id].local;
+        let local = match bound {
+            Some(p) => p,
+            None => s.free_port(kind)?,
+        };
         match kind {
             Kind::Tcp => {
                 let cx = s.iface.context();
@@ -541,12 +578,14 @@ fn connect(id: u32, pid: u32, ip: IpAddress, port: u16) -> Result<(), isize> {
                     tcp::ConnectError::Unaddressable => -err::EHOSTUNREACH,
                 })?;
             }
-            Kind::Udp => {
+            Kind::Udp if bound.is_none() => {
                 s.sockets.get_mut::<udp::Socket>(handle).bind(local).map_err(|_| -err::EINVAL)?;
             }
+            Kind::Udp => {}
         }
         if let Some(sk) = s.socks.get_mut(&id) {
             sk.remote = Some(remote);
+            sk.local = Some(local);
         }
         Ok(kind)
     })??;
@@ -662,6 +701,11 @@ fn release(id: u32) {
             return;
         }
         let handle = sk.handle;
+        // Connections still waiting on a listener are reset.
+        for h in core::mem::take(&mut sk.backlog) {
+            s.sockets.get_mut::<tcp::Socket>(h).abort();
+            s.sockets.remove(h);
+        }
         let open = sk.kind == Kind::Tcp && {
             let t = s.sockets.get_mut::<tcp::Socket>(handle);
             t.close();
@@ -675,6 +719,216 @@ fn release(id: u32) {
         }
     });
     device::notify();
+}
+
+/// Deadline for a call's `timeout_ms` argument (`usize::MAX`: none).
+fn deadline_arg(ms: usize) -> u64 {
+    if ms == usize::MAX { u64::MAX } else { now_ns().saturating_add((ms as u64).saturating_mul(1_000_000)) }
+}
+
+/// Give a socket its local port (0: a free one); returns the port.
+fn bind(id: u32, pid: u32, port: u16) -> Result<u16, isize> {
+    let r = with_stack(|s| -> Result<u16, isize> {
+        let sk = s.sock(id, pid)?;
+        let (kind, handle) = (sk.kind, sk.handle);
+        if sk.local.is_some() || sk.remote.is_some() {
+            return Err(-err::EINVAL);
+        }
+        let port = if port == 0 {
+            s.free_port(kind)?
+        } else if s.port_bound(kind, port) {
+            return Err(-err::EADDRINUSE);
+        } else {
+            port
+        };
+        if kind == Kind::Udp {
+            s.sockets.get_mut::<udp::Socket>(handle).bind(port).map_err(|_| -err::EINVAL)?;
+        }
+        if let Some(sk) = s.socks.get_mut(&id) {
+            sk.local = Some(port);
+            sk.bound = true;
+        }
+        Ok(port)
+    })?;
+    device::notify();
+    r
+}
+
+/// A bound TCP socket starts accepting connections.
+fn listen(id: u32, pid: u32, backlog: usize) -> Result<(), isize> {
+    let r = with_stack(|s| -> Result<(), isize> {
+        let sk = s.sock(id, pid)?;
+        let Some(port) = sk.local.filter(|_| sk.bound) else { return Err(-err::EINVAL) };
+        if sk.kind != Kind::Tcp || sk.remote.is_some() || !sk.backlog.is_empty() {
+            return Err(-err::EINVAL);
+        }
+        let n = backlog.clamp(1, abi::sock::MAX_BACKLOG);
+        let mut hs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let h = s.new_tcp();
+            s.sockets.get_mut::<tcp::Socket>(h).listen(port).map_err(|_| -err::EINVAL)?;
+            hs.push(h);
+        }
+        if let Some(sk) = s.socks.get_mut(&id) {
+            sk.backlog = hs;
+        }
+        Ok(())
+    })?;
+    device::notify();
+    r
+}
+
+/// Whether a socket in a listener's backlog holds a connection ready to be
+/// accepted (handshake done; the peer may already have sent data or closed).
+fn established(t: &tcp::Socket) -> bool {
+    !matches!(t.state(), tcp::State::Listen | tcp::State::SynReceived | tcp::State::SynSent | tcp::State::Closed)
+}
+
+/// The next connection on a listening socket: a new socket id and its peer.
+fn accept(id: u32, pid: u32, timeout_ms: usize) -> Result<(u32, IpEndpoint), isize> {
+    let r = wait_for(deadline_arg(timeout_ms), |s| {
+        let sk = match s.sock(id, pid) {
+            Ok(sk) => sk,
+            Err(e) => return Some(Err(e)),
+        };
+        if sk.backlog.is_empty() {
+            return Some(Err(-err::EINVAL));
+        }
+        let port = sk.local?;
+        let i = sk.backlog.iter().position(|&h| established(s.sockets.get::<tcp::Socket>(h)))?;
+        let h = sk.backlog[i];
+        let remote = s.sockets.get::<tcp::Socket>(h).remote_endpoint()?;
+        // A fresh socket takes the accepted one's place in the backlog.
+        let fresh = s.new_tcp();
+        if s.sockets.get_mut::<tcp::Socket>(fresh).listen(port).is_err() {
+            s.sockets.remove(fresh);
+            return Some(Err(-err::EINVAL));
+        }
+        if let Some(sk) = s.socks.get_mut(&id) {
+            sk.backlog[i] = fresh;
+        }
+        let nid = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let mut c = Sock::new(pid, Kind::Tcp, h);
+        c.remote = Some(remote);
+        c.local = Some(port);
+        s.socks.insert(nid, c);
+        Some(Ok((nid, remote)))
+    });
+    match r {
+        Err(e) if e == -err::ETIMEDOUT && timeout_ms == 0 => Err(-err::EAGAIN),
+        r => r,
+    }
+}
+
+/// One UDP datagram to `to`; binds a free port first if needed.
+fn send_to(id: u32, pid: u32, data: &[u8], to: IpEndpoint) -> Result<usize, isize> {
+    if data.len() > abi::sock::MAX_DATAGRAM {
+        return Err(-err::EINVAL);
+    }
+    let until = deadline(SEND_TIMEOUT_MS);
+    wait_route(to.addr, until)?;
+    with_stack(|s| -> Result<(), isize> {
+        let sk = s.sock(id, pid)?;
+        if sk.kind != Kind::Udp {
+            return Err(-err::EINVAL);
+        }
+        if sk.local.is_none() {
+            let p = s.free_port(Kind::Udp)?;
+            let h = s.socks[&id].handle;
+            s.sockets.get_mut::<udp::Socket>(h).bind(p).map_err(|_| -err::EINVAL)?;
+            if let Some(sk) = s.socks.get_mut(&id) {
+                sk.local = Some(p);
+            }
+        }
+        Ok(())
+    })??;
+    wait_for(until, |s| {
+        let sk = match s.sock(id, pid) {
+            Ok(sk) => sk,
+            Err(e) => return Some(Err(e)),
+        };
+        match s.sockets.get_mut::<udp::Socket>(sk.handle).send_slice(data, to) {
+            Ok(()) => Some(Ok(data.len())),
+            Err(udp::SendError::BufferFull) => None,
+            Err(udp::SendError::Unaddressable) => Some(Err(-err::EHOSTUNREACH)),
+        }
+    })
+}
+
+/// The next datagram on a bound UDP socket (cut to `buf`) and its sender.
+fn recv_from(id: u32, pid: u32, buf: &mut [u8], timeout_ms: usize) -> Result<(usize, IpEndpoint), isize> {
+    let r = wait_for(deadline_arg(timeout_ms), |s| {
+        let sk = match s.sock(id, pid) {
+            Ok(sk) => sk,
+            Err(e) => return Some(Err(e)),
+        };
+        if sk.kind != Kind::Udp || sk.local.is_none() {
+            return Some(Err(-err::EINVAL));
+        }
+        let peer = sk.remote;
+        let u = s.sockets.get_mut::<udp::Socket>(sk.handle);
+        loop {
+            match u.recv() {
+                Ok((d, meta)) => {
+                    if peer.is_some_and(|p| p != meta.endpoint) {
+                        continue; // a connected socket takes only its peer's
+                    }
+                    let n = d.len().min(buf.len());
+                    buf[..n].copy_from_slice(&d[..n]);
+                    return Some(Ok((n, meta.endpoint)));
+                }
+                Err(_) => return None,
+            }
+        }
+    });
+    match r {
+        Err(e) if e == -err::ETIMEDOUT && timeout_ms == 0 => Err(-err::EAGAIN),
+        r => r,
+    }
+}
+
+/// Local address of a socket: the connection's, else the interface's IPv4
+/// address (unspecified before DHCP), with the socket's port (0 if none).
+fn sock_name(id: u32, pid: u32) -> Result<IpEndpoint, isize> {
+    with_stack(|s| -> Result<IpEndpoint, isize> {
+        let sk = s.sock(id, pid)?;
+        let port = sk.local.unwrap_or(0);
+        if sk.kind == Kind::Tcp
+            && sk.remote.is_some()
+            && let Some(e) = s.sockets.get::<tcp::Socket>(sk.handle).local_endpoint()
+        {
+            return Ok(e);
+        }
+        let ip = s.cfg.as_ref().map(|c| c.addr.address()).unwrap_or(Ipv4Address::UNSPECIFIED);
+        Ok(IpEndpoint::new(IpAddress::Ipv4(ip), port))
+    })?
+}
+
+fn to_sockaddr(e: IpEndpoint) -> abi::SockAddr {
+    let mut a = abi::SockAddr { port: e.port, ..abi::SockAddr::default() };
+    match e.addr {
+        IpAddress::Ipv4(ip) => {
+            a.family = abi::sock::AF_INET as u32;
+            a.ip[..4].copy_from_slice(&ip.octets());
+        }
+        IpAddress::Ipv6(ip) => {
+            a.family = abi::sock::AF_INET6 as u32;
+            a.ip = ip.octets();
+        }
+    }
+    a
+}
+
+fn from_sockaddr(a: &abi::SockAddr) -> Result<IpEndpoint, isize> {
+    let ip = match a.family as usize {
+        abi::sock::AF_INET => IpAddress::Ipv4(Ipv4Address::new(a.ip[0], a.ip[1], a.ip[2], a.ip[3])),
+        abi::sock::AF_INET6 => IpAddress::Ipv6(Ipv6Address::from(a.ip)),
+        _ => return Err(-err::EINVAL),
+    };
+    if a.port == 0 || ip.is_unspecified() {
+        return Err(-err::EINVAL);
+    }
+    Ok(IpEndpoint::new(ip, a.port))
 }
 
 /// Resolve a host name or address literal. Asks for the A record first;
@@ -862,6 +1116,52 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             user::write_val(a[0], &info6())?;
             Ok(0)
         }
+        sys::NET_BIND => {
+            let port = u16::try_from(a[1]).map_err(|_| -err::EINVAL)?;
+            bind(socket_fd(a[0])?, pid, port).map(|p| p as isize)
+        }
+        sys::NET_LISTEN => listen(socket_fd(a[0])?, pid, a[1]).map(|_| 0),
+        sys::NET_ACCEPT => {
+            let p = proc::current_process().ok_or(-err::ESRCH)?;
+            let (nid, peer) = accept(socket_fd(a[0])?, pid, a[2])?;
+            if a[1] != 0
+                && let Err(e) = user::write_val(a[1], &to_sockaddr(peer))
+            {
+                release(nid);
+                return Err(e.into());
+            }
+            match p.alloc_fd(FdObj::Socket(nid)) {
+                Ok(fd) => Ok(fd as isize),
+                Err(e) => {
+                    release(nid);
+                    Err(e)
+                }
+            }
+        }
+        sys::NET_SENDTO => {
+            let id = socket_fd(a[0])?;
+            let to = from_sockaddr(&user::read_val::<abi::SockAddr>(a[3])?)?;
+            if a[2] > abi::sock::MAX_DATAGRAM {
+                return Err(-err::EINVAL);
+            }
+            let data = user::read_bytes(a[1], a[2])?;
+            send_to(id, pid, &data, to).map(|n| n as isize)
+        }
+        sys::NET_RECVFROM => {
+            let id = socket_fd(a[0])?;
+            let mut tmp = vec![0u8; a[2].min(abi::sock::MAX_DATAGRAM)];
+            let (n, from) = recv_from(id, pid, &mut tmp, a[4])?;
+            user::copy_to_user(a[1], &tmp[..n])?;
+            if a[3] != 0 {
+                user::write_val(a[3], &to_sockaddr(from))?;
+            }
+            Ok(n as isize)
+        }
+        sys::NET_SOCKNAME => {
+            let e = sock_name(socket_fd(a[0])?, pid)?;
+            user::write_val(a[1], &to_sockaddr(e))?;
+            Ok(0)
+        }
         _ => Err(-err::ENOSYS),
     }
 }
@@ -920,6 +1220,10 @@ pub fn poll_events(id: u32) -> u16 {
     with_stack(|s| {
         let Ok(sk) = s.sock(id, pid) else { return NVAL };
         match sk.kind {
+            Kind::Tcp if !sk.backlog.is_empty() => {
+                // A listener: readable when a connection can be accepted.
+                if sk.backlog.iter().any(|&h| established(s.sockets.get::<tcp::Socket>(h))) { IN } else { 0 }
+            }
             Kind::Tcp => {
                 let t = s.sockets.get::<tcp::Socket>(sk.handle);
                 if sk.remote.is_none() {

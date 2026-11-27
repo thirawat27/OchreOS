@@ -272,7 +272,7 @@ fn fetch(url: &str) -> Page {
                 E::Tls(t) => format!("{} ({})", tr("The secure connection failed."), t),
                 E::BadUrl => tr("The address is not valid."),
                 E::TooManyRedirects => tr("Too many redirects."),
-                E::Net(x) if *x == -abi::err::ENOSYS || *x == -abi::err::ENODEV => tr("No network connection."),
+                E::Net(x) if *x == -abi::err::ENOSYS || *x == -abi::err::ENODEV || *x == -abi::err::ENETDOWN => tr("No network connection."),
                 E::Net(x) if *x == -abi::err::ETIMEDOUT => tr("The connection timed out."),
                 E::Net(x) if *x == -abi::err::ECONNREFUSED => tr("The server refused the connection."),
                 E::Net(x) => format!("{} ({})", tr("Network error"), abi::err::name(*x)),

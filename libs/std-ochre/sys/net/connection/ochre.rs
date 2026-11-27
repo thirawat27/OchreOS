@@ -1,11 +1,15 @@
-//! TCP connections over the kernel's sockets (SOCKET, CONNECT, SEND, RECV)
-//! and name lookup (RESOLVE: one address, IPv4 or IPv6). Listening
-//! sockets and UDP are not available to std programs yet.
+//! TCP connections and listeners, and UDP sockets, over the kernel's sockets
+//! (SOCKET, CONNECT, SEND, RECV, NET_BIND, NET_LISTEN, NET_ACCEPT,
+//! NET_SENDTO, NET_RECVFROM, NET_SOCKNAME), and name lookup (RESOLVE: one
+//! address, IPv4 or IPv6). Socket options (TTL, multicast, broadcast,
+//! keep-alive, no-delay, linger) are not available.
 
 use crate::fmt;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut};
 use crate::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, ToSocketAddrs};
 use crate::sys::pal::{abi, call, cvt, syscall};
+use crate::sync::OnceLock;
+use crate::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::sys::unsupported;
 use crate::time::Duration;
 
@@ -84,7 +88,7 @@ impl TcpStream {
         Ok(self.peer)
     }
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
-        unsupported()
+        sock_name(self.fd)
     }
     pub fn shutdown(&self, _: Shutdown) -> io::Result<()> {
         unsupported()
@@ -136,187 +140,326 @@ impl fmt::Debug for TcpStream {
     }
 }
 
-pub struct TcpListener(!);
+fn to_abi(a: &SocketAddr) -> abi::SockAddr {
+    let mut s = abi::SockAddr { port: a.port(), ..abi::SockAddr::default() };
+    match a.ip() {
+        IpAddr::V4(ip) => {
+            s.family = abi::sock::AF_INET as u32;
+            s.ip[..4].copy_from_slice(&ip.octets());
+        }
+        IpAddr::V6(ip) => {
+            s.family = abi::sock::AF_INET6 as u32;
+            s.ip = ip.octets();
+        }
+    }
+    s
+}
+
+fn from_abi(a: &abi::SockAddr) -> SocketAddr {
+    let ip = if a.family as usize == abi::sock::AF_INET6 {
+        IpAddr::V6(Ipv6Addr::from(a.ip))
+    } else {
+        IpAddr::V4(Ipv4Addr::new(a.ip[0], a.ip[1], a.ip[2], a.ip[3]))
+    };
+    SocketAddr::new(ip, a.port)
+}
+
+fn sock_name(fd: usize) -> io::Result<SocketAddr> {
+    let mut a = abi::SockAddr::default();
+    cvt(call(abi::sys::NET_SOCKNAME, fd, &mut a as *mut _ as usize, 0))?;
+    Ok(from_abi(&a))
+}
+
+/// A timeout as the kernel takes it: none waits without limit, zero is refused
+/// (as on other systems).
+fn timeout_ms(t: Option<Duration>) -> io::Result<u64> {
+    match t {
+        None => Ok(u64::MAX),
+        Some(d) if d.is_zero() => Err(io::const_error!(io::ErrorKind::InvalidInput, "cannot set a 0 duration timeout")),
+        Some(d) => Ok(d.as_millis().clamp(1, u64::MAX as u128 - 1) as u64),
+    }
+}
+
+fn wait_arg(nonblocking: bool, t: u64) -> usize {
+    if nonblocking { 0 } else if t == u64::MAX { usize::MAX } else { t.min(usize::MAX as u64 - 1) as usize }
+}
+
+/// A listening TCP socket. The kernel accepts on every address of the
+/// machine, whatever address was given to `bind`.
+pub struct TcpListener {
+    fd: usize,
+    local: SocketAddr,
+    nonblocking: AtomicBool,
+}
+
+fn listen_one(addr: &SocketAddr) -> io::Result<TcpListener> {
+    let fd = cvt(call(abi::sys::SOCKET, abi::sock::TCP, 0, 0))?;
+    // Closed again by Drop if binding or listening fails.
+    let mut l = TcpListener { fd, local: *addr, nonblocking: AtomicBool::new(false) };
+    let port = cvt(call(abi::sys::NET_BIND, fd, addr.port() as usize, 0))?;
+    cvt(call(abi::sys::NET_LISTEN, fd, abi::sock::MAX_BACKLOG, 0))?;
+    l.local.set_port(port as u16);
+    Ok(l)
+}
 
 impl TcpListener {
-    pub fn bind<A: ToSocketAddrs>(_: A) -> io::Result<TcpListener> {
-        unsupported()
+    pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<TcpListener> {
+        let mut last = None;
+        for a in addr.to_socket_addrs()? {
+            match listen_one(&a) {
+                Ok(l) => return Ok(l),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or(io::Error::NO_ADDRESSES))
     }
 
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
-        self.0
+        Ok(self.local)
     }
 
     pub fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        self.0
+        let mut a = abi::SockAddr::default();
+        let wait = if self.nonblocking.load(Ordering::Relaxed) { 0 } else { usize::MAX };
+        let fd = cvt(call(abi::sys::NET_ACCEPT, self.fd, &mut a as *mut _ as usize, wait))?;
+        let peer = from_abi(&a);
+        Ok((TcpStream { fd, peer }, peer))
     }
 
     pub fn duplicate(&self) -> io::Result<TcpListener> {
-        self.0
+        let fd = cvt(call(abi::sys::DUP, self.fd, 0, 0))?;
+        Ok(TcpListener { fd, local: self.local, nonblocking: AtomicBool::new(self.nonblocking.load(Ordering::Relaxed)) })
     }
 
     pub fn set_ttl(&self, _: u32) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn ttl(&self) -> io::Result<u32> {
-        self.0
+        unsupported()
     }
 
     pub fn set_only_v6(&self, _: bool) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn only_v6(&self) -> io::Result<bool> {
-        self.0
+        Ok(false)
     }
 
     pub fn take_error(&self) -> io::Result<Option<io::Error>> {
-        self.0
+        Ok(None)
     }
 
-    pub fn set_nonblocking(&self, _: bool) -> io::Result<()> {
-        self.0
+    pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        self.nonblocking.store(on, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+impl Drop for TcpListener {
+    fn drop(&mut self) {
+        call(abi::sys::CLOSE, self.fd, 0, 0);
     }
 }
 
 impl fmt::Debug for TcpListener {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TcpListener").field("addr", &self.local).field("fd", &self.fd).finish()
     }
 }
 
-pub struct UdpSocket(!);
+/// A UDP socket (datagrams of at most 1472 bytes).
+pub struct UdpSocket {
+    fd: usize,
+    /// Read timeout in ms (`u64::MAX`: none).
+    read_ms: AtomicU64,
+    nonblocking: AtomicBool,
+    /// Peer once connected (`connect` may be called once).
+    peer: OnceLock<SocketAddr>,
+}
 
 impl UdpSocket {
-    pub fn bind<A: ToSocketAddrs>(_: A) -> io::Result<UdpSocket> {
-        unsupported()
+    pub fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<UdpSocket> {
+        let mut last = None;
+        for a in addr.to_socket_addrs()? {
+            let fd = cvt(call(abi::sys::SOCKET, abi::sock::UDP, 0, 0))?;
+            let u = UdpSocket { fd, read_ms: AtomicU64::new(u64::MAX), nonblocking: AtomicBool::new(false), peer: OnceLock::new() };
+            match cvt(call(abi::sys::NET_BIND, fd, a.port() as usize, 0)) {
+                Ok(_) => return Ok(u),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or(io::Error::NO_ADDRESSES))
+    }
+
+    fn wait(&self) -> usize {
+        wait_arg(self.nonblocking.load(Ordering::Relaxed), self.read_ms.load(Ordering::Relaxed))
     }
 
     pub fn peer_addr(&self) -> io::Result<SocketAddr> {
-        self.0
+        self.peer.get().copied().ok_or(io::const_error!(io::ErrorKind::NotConnected, "not connected"))
     }
 
     pub fn socket_addr(&self) -> io::Result<SocketAddr> {
-        self.0
+        sock_name(self.fd)
     }
 
-    pub fn recv_from(&self, _: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        self.0
+    pub fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        let mut a = abi::SockAddr::default();
+        let n = cvt(unsafe { syscall(abi::sys::NET_RECVFROM, self.fd, buf.as_mut_ptr() as usize, buf.len(), &mut a as *mut _ as usize, self.wait()) })?;
+        Ok((n, from_abi(&a)))
     }
 
     pub fn peek_from(&self, _: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        self.0
+        unsupported()
     }
 
-    pub fn send_to(&self, _: &[u8], _: &SocketAddr) -> io::Result<usize> {
-        self.0
+    pub fn send_to(&self, buf: &[u8], dst: &SocketAddr) -> io::Result<usize> {
+        let a = to_abi(dst);
+        cvt(unsafe { syscall(abi::sys::NET_SENDTO, self.fd, buf.as_ptr() as usize, buf.len(), &a as *const _ as usize, 0) })
     }
 
     pub fn duplicate(&self) -> io::Result<UdpSocket> {
-        self.0
+        let fd = cvt(call(abi::sys::DUP, self.fd, 0, 0))?;
+        let peer = OnceLock::new();
+        if let Some(p) = self.peer.get() {
+            let _ = peer.set(*p);
+        }
+        Ok(UdpSocket {
+            fd,
+            read_ms: AtomicU64::new(self.read_ms.load(Ordering::Relaxed)),
+            nonblocking: AtomicBool::new(self.nonblocking.load(Ordering::Relaxed)),
+            peer,
+        })
     }
 
-    pub fn set_read_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-        self.0
+    pub fn set_read_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        self.read_ms.store(timeout_ms(t)?, Ordering::Relaxed);
+        Ok(())
     }
 
-    pub fn set_write_timeout(&self, _: Option<Duration>) -> io::Result<()> {
-        self.0
+    pub fn set_write_timeout(&self, t: Option<Duration>) -> io::Result<()> {
+        // Sending a datagram does not wait for the peer.
+        timeout_ms(t).map(|_| ())
     }
 
     pub fn read_timeout(&self) -> io::Result<Option<Duration>> {
-        self.0
+        let ms = self.read_ms.load(Ordering::Relaxed);
+        Ok((ms != u64::MAX).then(|| Duration::from_millis(ms)))
     }
 
     pub fn write_timeout(&self) -> io::Result<Option<Duration>> {
-        self.0
+        Ok(None)
     }
 
     pub fn set_broadcast(&self, _: bool) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn broadcast(&self) -> io::Result<bool> {
-        self.0
+        Ok(false)
     }
 
     pub fn set_multicast_loop_v4(&self, _: bool) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn multicast_loop_v4(&self) -> io::Result<bool> {
-        self.0
+        Ok(false)
     }
 
     pub fn set_multicast_ttl_v4(&self, _: u32) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn multicast_ttl_v4(&self) -> io::Result<u32> {
-        self.0
+        unsupported()
     }
 
     pub fn set_multicast_loop_v6(&self, _: bool) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn multicast_loop_v6(&self) -> io::Result<bool> {
-        self.0
+        Ok(false)
     }
 
     pub fn join_multicast_v4(&self, _: &Ipv4Addr, _: &Ipv4Addr) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn join_multicast_v6(&self, _: &Ipv6Addr, _: u32) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn leave_multicast_v4(&self, _: &Ipv4Addr, _: &Ipv4Addr) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn leave_multicast_v6(&self, _: &Ipv6Addr, _: u32) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn set_ttl(&self, _: u32) -> io::Result<()> {
-        self.0
+        unsupported()
     }
 
     pub fn ttl(&self) -> io::Result<u32> {
-        self.0
+        unsupported()
     }
 
     pub fn take_error(&self) -> io::Result<Option<io::Error>> {
-        self.0
+        Ok(None)
     }
 
-    pub fn set_nonblocking(&self, _: bool) -> io::Result<()> {
-        self.0
+    pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
+        self.nonblocking.store(on, Ordering::Relaxed);
+        Ok(())
     }
 
-    pub fn recv(&self, _: &mut [u8]) -> io::Result<usize> {
-        self.0
+    pub fn recv(&self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.peer.get().is_none() {
+            return Err(io::const_error!(io::ErrorKind::NotConnected, "not connected"));
+        }
+        cvt(unsafe { syscall(abi::sys::NET_RECVFROM, self.fd, buf.as_mut_ptr() as usize, buf.len(), 0, self.wait()) })
     }
 
     pub fn peek(&self, _: &mut [u8]) -> io::Result<usize> {
-        self.0
+        unsupported()
     }
 
-    pub fn send(&self, _: &[u8]) -> io::Result<usize> {
-        self.0
+    pub fn send(&self, buf: &[u8]) -> io::Result<usize> {
+        let p = self.peer_addr()?;
+        self.send_to(buf, &p)
     }
 
-    pub fn connect<A: ToSocketAddrs>(&self, _: A) -> io::Result<()> {
-        self.0
+    pub fn connect<A: ToSocketAddrs>(&self, addr: A) -> io::Result<()> {
+        let a = addr.to_socket_addrs()?.next().ok_or(io::Error::NO_ADDRESSES)?;
+        if self.peer.get().is_some() {
+            return Err(io::const_error!(io::ErrorKind::InvalidInput, "already connected"));
+        }
+        match a.ip() {
+            IpAddr::V4(ip) => cvt(call(abi::sys::CONNECT, self.fd, u32::from_be_bytes(ip.octets()) as usize, a.port() as usize))?,
+            IpAddr::V6(ip) => {
+                let o = ip.octets();
+                cvt(unsafe { syscall(abi::sys::CONNECT, self.fd, o.as_ptr() as usize, a.port() as usize, abi::sock::AF_INET6, 0) })?
+            }
+        };
+        let _ = self.peer.set(a);
+        Ok(())
+    }
+}
+
+impl Drop for UdpSocket {
+    fn drop(&mut self) {
+        call(abi::sys::CLOSE, self.fd, 0, 0);
     }
 }
 
 impl fmt::Debug for UdpSocket {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UdpSocket").field("fd", &self.fd).finish()
     }
 }
 

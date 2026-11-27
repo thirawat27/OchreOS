@@ -10,6 +10,7 @@ mod edge;
 mod files;
 mod fonts;
 mod locals;
+mod netcalls;
 mod perms;
 mod polls;
 mod ptys;
@@ -461,6 +462,9 @@ fn orchestrate() -> i32 {
         check(name, ok);
     }
     for (name, ok) in polls::checks() {
+        check(name, ok);
+    }
+    for (name, ok) in netcalls::checks() {
         check(name, ok);
     }
     for (name, ok) in files::checks() {

@@ -130,6 +130,9 @@ pub struct Machine {
     pub usb_hub: bool,
     /// `-netdev` options replacing user networking (a raw-frame test peer).
     pub netdev: Option<String>,
+    /// Host ports forwarded into the guest by user networking, as QEMU's
+    /// `hostfwd` values (`tcp:127.0.0.1:HOST-:GUEST`).
+    pub hostfwd: Vec<String>,
     /// Sound card: `hda`, `ac97`, `virtio` or `none` (default: hda on x86_64, virtio on AArch64).
     pub audio_dev: Option<String>,
     /// Record the guest's sound output to this WAV file.
@@ -165,6 +168,8 @@ impl Machine {
             usb_hid: var("OCHRE_USB_HID").is_some(),
             usb_hub: var("OCHRE_USB_HUB").is_some_and(|v| v != "0"),
             netdev: var("OCHRE_NETDEV"),
+            // e.g. `tcp:127.0.0.1:8080-:80`; several separated by `;`.
+            hostfwd: var("OCHRE_HOSTFWD").map(|v| v.split(';').map(str::trim).filter(|f| !f.is_empty()).map(String::from).collect()).unwrap_or_default(),
             audio_dev: var("OCHRE_AUDIO_DEV"),
             audio_wav: var("OCHRE_AUDIO_WAV").map(PathBuf::from),
             audio_backend: var("OCHRE_AUDIO"),
@@ -442,7 +447,14 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
         push("-netdev");
         match &m.netdev {
             Some(nd) => push(&format!("{nd},id=net0")),
-            None => push("user,id=net0,ipv4=on,ipv6=on"),
+            None => {
+                let mut nd = String::from("user,id=net0,ipv4=on,ipv6=on");
+                for f in &m.hostfwd {
+                    nd.push_str(",hostfwd=");
+                    nd.push_str(f);
+                }
+                push(&nd)
+            }
         }
         push("-device");
         push(match o.net.as_str() {
@@ -451,6 +463,10 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
             _ if arch == Arch::X86_64 => "e1000,netdev=net0",
             _ => "virtio-net-pci,netdev=net0",
         });
+    } else {
+        // Without this QEMU adds the machine's default card (an e1000e on q35).
+        push("-nic");
+        push("none");
     }
     // Sound: HD Audio on x86_64, virtio-sound on AArch64.
     push("-audiodev");

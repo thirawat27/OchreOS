@@ -1,7 +1,8 @@
 """Local HTTP server for the Ochre test suite.
 
 Serves on 127.0.0.1 (the guest reaches it as 10.0.2.2) on a free port and
-prints `HTTP_PORT=<port>` and then `ready`. Routes:
+prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
+"echo:" in front) prints `UDP_PORT=<port>`; then `ready`. Routes:
 
   /                    a page with a link to /next.html
   /next.html           the page the link leads to
@@ -29,6 +30,7 @@ import http.server
 import socketserver
 import struct
 import sys
+import threading
 import zlib
 
 INDEX = b"""<html><head><title>Ochre test page</title></head>
@@ -159,9 +161,18 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+class Echo(socketserver.BaseRequestHandler):
+    def handle(self):
+        data, sock = self.request
+        sock.sendto(b"echo:" + data, self.client_address)
+
+
 def main():
     srv = Server(("127.0.0.1", 0), Handler)
+    udp = socketserver.ThreadingUDPServer(("127.0.0.1", 0), Echo)
+    threading.Thread(target=udp.serve_forever, daemon=True).start()
     print(f"HTTP_PORT={srv.server_address[1]}", flush=True)
+    print(f"UDP_PORT={udp.server_address[1]}", flush=True)
     print("ready", flush=True)
     srv.serve_forever()
 

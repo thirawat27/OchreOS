@@ -51,7 +51,7 @@ jobs:
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
           --skip host-unit-tests
-          --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile
+          --only boot,edge-runtime,stress,power-cut,home-repair,home-owners,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps,settings-pages,store,chess,std,std-net,idle,window-drag,switcher,browser-css,browser-hostile,std-server,no-network
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5

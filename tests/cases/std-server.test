@@ -1,0 +1,19 @@
+about: A TcpListener in a std program serves two connections from the host through a forwarded port (accept, read a line, answer)
+arch: all
+machine: fwd=tcp:8090
+markers: selftest: PASS
+after: hello: listening on 8090 | hello: served 10.0.2.2 (ping-1) | hello: served 10.0.2.2 (ping-2) | hello: serve done
+forbidden: panic | (hello) killed | hello: serve:
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type hello --serve 8090 2
+key ret
+wait hello: listening on 8090
+host python3 tests/fixtures/tcp_echo_client.py ${FWD_PORT} 2
+sleep 3000

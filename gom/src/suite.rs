@@ -141,12 +141,15 @@ pub fn selected(name: &str, only: &[String], skip: &[String]) -> bool {
     (only.is_empty() || hit(only)) && !hit(skip)
 }
 
-/// Machine and options of a case from its `machine:` line.
-fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Option<String>, Option<PathBuf>), String> {
+/// Machine and options of a case from its `machine:` line, and script
+/// variables it sets (`${FWD_PORT}` for `fwd=`).
+#[allow(clippy::type_complexity)]
+fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Option<String>, Option<PathBuf>, Vec<(String, String)>), String> {
     let mut o = Opts { arch, timeout: case.timeout.unwrap_or(base.timeout), ..Opts::default() };
     let mut m = Machine { accel: std::env::var("OCHRE_ACCEL").ok().filter(|v| !v.is_empty()), ..Machine::default() };
     let mut boot = None;
     let mut wav = None;
+    let mut vars = Vec::new();
     for item in &case.machine {
         match item.split_once('=') {
             Some(("disk", v)) => o.disk = v.into(),
@@ -155,6 +158,14 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             Some(("smp", v)) => o.smp = v.parse().map_err(|_| format!("bad smp '{v}'"))?,
             Some(("boot", v)) => boot = Some(v.to_string()),
             Some(("audio", v)) => m.audio_dev = Some(v.into()),
+            Some(("fwd", v)) => {
+                // `fwd=tcp:GUEST`: a free host port reaches the guest's port; the
+                // script sees it as ${FWD_PORT}.
+                let guest: u16 = v.strip_prefix("tcp:").and_then(|p| p.parse().ok()).filter(|&p| p != 0).ok_or(format!("bad fwd '{v}' (want tcp:PORT)"))?;
+                let host = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| format!("no free host port: {e}"))?.port();
+                m.hostfwd.push(format!("tcp:127.0.0.1:{host}-:{guest}"));
+                vars.push(("FWD_PORT".to_string(), host.to_string()));
+            }
             Some(("disk2", v)) => {
                 // A blank extra disk of this many MiB.
                 let mb: u64 = v.parse().map_err(|_| format!("bad disk2 size '{v}'"))?;
@@ -176,7 +187,7 @@ fn configure(case: &Case, arch: Arch, base: &Opts) -> Result<(Opts, Machine, Opt
             _ => return Err(format!("unknown machine option '{item}'")),
         }
     }
-    Ok((o, m, boot, wav))
+    Ok((o, m, boot, wav, vars))
 }
 
 /// Result of one case on one architecture.
@@ -194,8 +205,9 @@ fn run_case(case: &Case, arch: Arch, base: &Opts) -> CaseResult {
     println!("{tag}: {} ...", case.about);
     let mut why = Vec::new();
     let result = (|| -> Result<(), String> {
-        let (o, m, boot, wav) = configure(case, arch, base)?;
-        let fx = fixtures::setup(arch, &case.fixtures)?;
+        let (o, m, boot, wav, vars) = configure(case, arch, base)?;
+        let mut fx = fixtures::setup(arch, &case.fixtures)?;
+        fx.vars.extend(vars);
         if boot.is_some() {
             image::make_boot_image(arch, boot.clone());
         }
@@ -393,7 +405,7 @@ home-file /a.txt hi there
     #[test]
     fn machine_options() {
         let case = Case { machine: vec!["usb-hub".into(), "gic2".into(), "disk=ahci".into(), "smp=1".into(), "boot=safe".into()], ..Case::default() };
-        let (o, m, boot, wav) = configure(&case, Arch::Aarch64, &Opts::default()).unwrap();
+        let (o, m, boot, wav, _) = configure(&case, Arch::Aarch64, &Opts::default()).unwrap();
         assert!(m.usb_hub && !m.usb_hid);
         assert_eq!(m.gic.as_deref(), Some("2"));
         assert_eq!((o.disk.as_str(), o.smp), ("ahci", 1));
@@ -401,6 +413,18 @@ home-file /a.txt hi there
         assert!(wav.is_none());
         let bad = Case { machine: vec!["turbo".into()], ..Case::default() };
         assert!(configure(&bad, Arch::X86_64, &Opts::default()).is_err());
+        // A forwarded port: a free host port, given to the script.
+        let fwd = Case { machine: vec!["fwd=tcp:8090".into()], ..Case::default() };
+        let (_, m, _, _, vars) = configure(&fwd, Arch::X86_64, &Opts::default()).unwrap();
+        assert_eq!(vars.len(), 1);
+        assert_eq!(vars[0].0, "FWD_PORT");
+        let host: u16 = vars[0].1.parse().unwrap();
+        assert!(host > 0);
+        assert_eq!(m.hostfwd, [format!("tcp:127.0.0.1:{host}-:8090")]);
+        for bad in ["fwd=udp:53", "fwd=tcp:0", "fwd=tcp:x", "fwd=tcp:70000", "fwd=8090"] {
+            let c = Case { machine: vec![bad.into()], ..Case::default() };
+            assert!(configure(&c, Arch::X86_64, &Opts::default()).is_err(), "{bad}");
+        }
     }
 
     #[test]
