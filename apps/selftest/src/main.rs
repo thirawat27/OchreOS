@@ -79,6 +79,7 @@ fn main() -> i32 {
         }
         Some("edge") => return edge::run_all(),
         Some("wmstats") => return wm_stats_report(),
+        Some("idle") => return idle_report(args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10)),
         Some(n) if n.starts_with("sig-") => return signals::child(n),
         Some(n) if n.starts_with("poll-") => return polls::child(n),
         Some(n) if n.starts_with("local-") => return locals::child(n, &args[1..]),
@@ -437,6 +438,7 @@ fn orchestrate() -> i32 {
     let c = run(&["nx"]);
     check("exec from data page killed", c == -(100 + fault::PAGE_FAULT) || c == -(100 + fault::PROTECTION));
     check("kernel pointer killed", run(&["badptr"]) == -(100 + fault::BAD_SYSCALL_POINTER));
+    check("CPU time fully accounted", cpu_time_accounted());
     check("null write killed", run(&["null"]) == -(100 + fault::PAGE_FAULT));
     check("W+X mmap refused", run(&["wx"]) == 0);
     let f1 = proc::spawn("/sys/apps/selftest", &["float"]).unwrap();
@@ -519,6 +521,69 @@ fn power_info_consistent() -> bool {
 
 /// `selftest wmstats`: the compositor's work since boot, in the log (for
 /// tests/cases/graphics-perf.test).
+/// Busy plus idle time of every CPU over 400 ms of mostly idle CPUs must
+/// add up to the time that passed (it used to be counted only when a CPU
+/// switched threads, so a CPU idle the whole time reported nothing and Task
+/// Manager's graphs jumped between 0 and 100 %). Also a process's CPU time
+/// must grow while it computes without being switched out.
+fn cpu_time_accounted() -> bool {
+    let (c0, t0) = (rt::cpu_stats(), rt::time::uptime_ms());
+    rt::time::sleep_ms(400);
+    let (c1, t1) = (rt::cpu_stats(), rt::time::uptime_ms());
+    let dt = (t1 - t0) as u64 * c1.len() as u64;
+    let acc: u64 = c1.iter().zip(c0.iter()).map(|(a, b)| (a.busy_ms + a.idle_ms).saturating_sub(b.busy_ms + b.idle_ms)).sum();
+    let wall_ok = acc * 100 >= dt * 80 && acc * 100 <= dt * 120;
+    // Spin for 200 ms; our own CPU time must show it right away.
+    let me = rt::proc::getpid();
+    let mine = || rt::proc::ps().iter().find(|p| p.pid == me).map(|p| p.cpu_ms).unwrap_or(0);
+    let before = mine();
+    let start = rt::time::uptime_ms();
+    let mut x = 0u64;
+    while rt::time::uptime_ms() - start < 200 {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+    }
+    core::hint::black_box(x);
+    let spun = mine().saturating_sub(before);
+    rt::log(&alloc::format!("selftest: cpu accounting: {acc} of {dt} ms over {} cpus, spin charged {spun} of 200 ms", c1.len()));
+    wall_ok && spun >= 120
+}
+
+/// `selftest idle SECONDS`: sample the system once a second and log, for
+/// each second, total CPU busy time, free memory, and the processes that
+/// used CPU (for finding what keeps an idle system busy).
+fn idle_report(secs: u32) -> i32 {
+    let secs = secs.clamp(1, 120);
+    let mut prev_ps = rt::proc::ps();
+    let mut prev_cpu = rt::cpu_stats();
+    let mut prev_t = rt::time::uptime_ms();
+    for i in 0..secs {
+        rt::time::sleep_ms(1000);
+        let (ps, cpu, t) = (rt::proc::ps(), rt::cpu_stats(), rt::time::uptime_ms());
+        let dt = (t - prev_t).max(1);
+        let busy: u64 = cpu.iter().zip(prev_cpu.iter()).map(|(a, b)| a.busy_ms.saturating_sub(b.busy_ms)).sum();
+        let si = rt::sysinfo();
+        let mut users = alloc::vec::Vec::new();
+        for p in &ps {
+            let before = prev_ps.iter().find(|q| q.pid == p.pid).map(|q| q.cpu_ms).unwrap_or(p.cpu_ms);
+            let d = p.cpu_ms.saturating_sub(before);
+            if d > 0 {
+                users.push(alloc::format!("{}={}ms/{}K", p.name(), d, p.mem_kb));
+            }
+        }
+        rt::log(&alloc::format!(
+            "idle: s{} busy {}% of {} cpus, free {} MiB, heap {} KiB, {}",
+            i + 1,
+            busy * 100 / (dt * cpu.len().max(1) as u64),
+            cpu.len(),
+            si.free_mem >> 20,
+            si.kernel_heap >> 10,
+            users.join(" ")
+        ));
+        (prev_ps, prev_cpu, prev_t) = (ps, cpu, t);
+    }
+    0
+}
+
 fn wm_stats_report() -> i32 {
     let s = rt::win::wm_stats();
     let avg = if s.frames == 0 { 0.0 } else { s.compose_ns_total as f64 / s.frames as f64 / 1e6 };

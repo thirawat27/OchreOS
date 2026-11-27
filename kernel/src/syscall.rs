@@ -562,9 +562,12 @@ fn sys_cpu_stats(buf: usize, max: usize) -> SysResult {
     let mut v = Vec::new();
     for c in 0..n.min(max) {
         let p = crate::percpu::get(c);
+        // Include the time since the last switch on that CPU (see sched::uncharged).
+        let (idle, _, extra) = if p.online.load(core::sync::atomic::Ordering::Relaxed) { sched::uncharged(c) } else { (true, 0, 0) };
+        let (bx, ix) = if idle { (0, extra) } else { (extra, 0) };
         v.push(abi::CpuStat {
-            busy_ms: p.busy_ns.load(core::sync::atomic::Ordering::Relaxed) / 1_000_000,
-            idle_ms: p.idle_ns.load(core::sync::atomic::Ordering::Relaxed) / 1_000_000,
+            busy_ms: (p.busy_ns.load(core::sync::atomic::Ordering::Relaxed) + bx) / 1_000_000,
+            idle_ms: (p.idle_ns.load(core::sync::atomic::Ordering::Relaxed) + ix) / 1_000_000,
             runnable: sched::runnable_on(c) as u32,
             _pad: 0,
         });

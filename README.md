@@ -120,14 +120,13 @@ Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
 `gom/src/main.rs`.
 
-`OCHRE_ACCEL=auto` uses hardware acceleration when the guest has the host's
+Hardware acceleration is used by default when the guest has the host's
 architecture: KVM on Linux (if `/dev/kvm` can be opened), the Windows Hypervisor
 Platform on Windows (turn on the optional Windows feature *Windows Hypervisor
 Platform*), HVF on macOS, falling back to software emulation (TCG) when the accelerator
-cannot start; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one. Without it QEMU emulates
-every instruction (TCG), which is slower for the 3D app and animations; the rest of the
-system is usable. Acceleration becomes the default once the system is tested under it in
-CI. Task Manager's Performance tab shows the display's frames per second and time per
+cannot start; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one and `OCHRE_ACCEL=tcg`
+forces emulation (the CI suite uses it so results do not depend on the runner). CI
+boots the system under KVM on every push. Task Manager's Performance tab shows the display's frames per second and time per
 frame.
 
 ### Boot menu

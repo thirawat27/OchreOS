@@ -472,7 +472,14 @@ pub fn infos() -> Vec<abi::ProcInfo> {
         };
         i.cpu = ts.first().map(|t| t.cpu.load(Ordering::Relaxed) as u32).unwrap_or(0);
         i.mem_kb = p.aspace.lock().resident_kb() as u64;
-        i.cpu_ms = p.cpu_ns.load(Ordering::Relaxed) / 1_000_000;
+        // Plus what its threads ran since their last switch.
+        let running: u64 = (0..crate::percpu::count())
+            .filter(|&c| crate::percpu::get(c).online.load(Ordering::Relaxed))
+            .map(sched::uncharged)
+            .filter(|&(idle, pid, _)| !idle && pid == p.pid)
+            .map(|(_, _, ns)| ns)
+            .sum();
+        i.cpu_ms = (p.cpu_ns.load(Ordering::Relaxed) + running) / 1_000_000;
         i.windows = crate::wm::window_count(p.pid) as u32;
         out.push(i);
     }

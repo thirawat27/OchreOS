@@ -118,6 +118,12 @@ struct CpuSched {
     slice: AtomicU32,
     idle_since: AtomicU64,
     in_idle: AtomicBool,
+    /// When the thread now running here started (ns) and its process (0:
+    /// idle or a kernel thread), so readers of CPU time can add the time not
+    /// yet charged at a switch (a thread that runs for seconds without being
+    /// switched out, or an idle CPU, would otherwise show 0 and then jump).
+    run_start: AtomicU64,
+    run_pid: AtomicU32,
 }
 
 unsafe impl Sync for CpuSched {}
@@ -132,6 +138,8 @@ static CPUS: [CpuSched; MAX_CPUS] = [const {
         slice: AtomicU32::new(SLICE_TICKS),
         idle_since: AtomicU64::new(0),
         in_idle: AtomicBool::new(false),
+        run_start: AtomicU64::new(0),
+        run_pid: AtomicU32::new(0),
     }
 }; MAX_CPUS];
 
@@ -420,6 +428,8 @@ pub fn schedule() {
         pc.busy_ns.fetch_add(ran, Ordering::Relaxed);
     }
     next.last_start.store(now, Ordering::Relaxed);
+    cs.run_start.store(now, Ordering::Relaxed);
+    cs.run_pid.store(if next.is_idle { 0 } else { next.pid() }, Ordering::Relaxed);
     if next.is_idle {
         cs.in_idle.store(true, Ordering::Relaxed);
     }
@@ -608,6 +618,8 @@ pub fn run_cpu(cpu: usize) -> ! {
         *cs.idle.get() = Some(idle.clone());
         *cs.current.get() = Some(idle);
     }
+    cs.run_start.store(hal::now_ns(), Ordering::Relaxed);
+    cs.run_pid.store(0, Ordering::Relaxed);
     cs.in_idle.store(true, Ordering::Relaxed);
     percpu::get(cpu).online.store(true, Ordering::Release);
     if cpu == 0 {
@@ -774,6 +786,15 @@ impl<T> core::ops::DerefMut for MutexGuard<'_, T> {
 }
 
 // ---- statistics --------------------------------------------------------------------
+
+/// What `cpu` is doing now and for how long it has not been charged:
+/// (idle, pid of the running process or 0, nanoseconds since its switch).
+pub fn uncharged(cpu: usize) -> (bool, u32, u64) {
+    let cs = &CPUS[cpu];
+    let start = cs.run_start.load(Ordering::Relaxed);
+    let ns = if start == 0 { 0 } else { hal::now_ns().saturating_sub(start) };
+    (cs.in_idle.load(Ordering::Relaxed), cs.run_pid.load(Ordering::Relaxed), ns)
+}
 
 pub fn runnable_on(cpu: usize) -> usize {
     CPUS[cpu].rq.lock().len()

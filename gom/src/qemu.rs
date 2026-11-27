@@ -270,12 +270,14 @@ pub fn qemu_args(arch: Arch, o: &Opts, m: &Machine, headless: bool) -> (PathBuf,
     let b = build_dir();
     let (code, vars) = firmware(arch);
     let mut a: Vec<String> = Vec::new();
-    // Software emulation unless asked: `OCHRE_ACCEL=auto` picks the host's
-    // accelerator (falling back to TCG), or name one (kvm, whpx, hvf, tcg).
+    // The host's accelerator when there is one (KVM, WHPX, HVF; QEMU falls
+    // back to TCG if it cannot be used): the system boots under KVM in CI.
+    // `OCHRE_ACCEL=tcg` (or `none`) forces software emulation, another name
+    // picks that accelerator.
     let accels: Vec<String> = match m.accel.as_deref() {
-        Some("auto") => default_accels(arch),
+        None | Some("auto") => default_accels(arch),
+        Some("none") => vec![],
         Some(x) => vec![x.to_string()],
-        None => vec![],
     };
     let accelerated = accels.iter().any(|x| x != "tcg");
     let mut push = |s: &str| a.push(s.to_string());
