@@ -230,7 +230,7 @@ pub struct ScriptEnv<'a> {
 /// | `type text` | type text (US layout) |
 /// | `press key`, `release key` | hold a key down / let it go (QEMU qcode) |
 /// | `move x y`, `rel dx dy`, `screen w h` | move the pointer (absolute positions are relative to `screen`, default 1600x900) |
-/// | `click`, `dclick`, `down`, `up` | left button |
+/// | `click`, `dclick` (optionally `X Y`: move there first), `down`, `up` | left button |
 /// | `device id` | send input to that QEMU device (`device` alone: the default) |
 /// | `sleep ms` | pause |
 /// | `wait text` | wait up to 30 s for `text` on the serial log; failing the run if it never comes |
@@ -241,6 +241,15 @@ pub struct ScriptEnv<'a> {
 /// | `host command` | shell command on the host (in WSL on Windows) with `$OCHRE_HOME_IMG` = the data disk's ext4 partition; a non-zero exit fails the run |
 ///
 /// Returns the list of failed steps (empty: all passed).
+/// Exactly two whole numbers (a step with anything else is a mistake in the case).
+fn pair(rest: &str) -> Option<(i32, i32)> {
+    let w: Vec<&str> = rest.split_whitespace().collect();
+    match w[..] {
+        [a, b] => Some((a.parse().ok()?, b.parse().ok()?)),
+        _ => None,
+    }
+}
+
 pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
     let mut failed = Vec::new();
     let (mut sw, mut sh) = (1600, 900);
@@ -251,35 +260,42 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
             continue;
         }
         let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let bad = |what: &str| format!("line {}: `{}`: {}", n + 1, line, what);
         match cmd {
             "key" => q.send_key(&rest.split('+').collect::<Vec<_>>()),
             "press" => q.key_state(rest.trim(), true),
             "release" => q.key_state(rest.trim(), false),
             "type" => q.type_text(rest),
-            "move" => {
-                if let [x, y, ..] = nums(rest)[..] {
-                    q.mouse_move_abs(x, y, sw, sh);
-                }
-            }
-            "screen" => {
-                if let [w, h, ..] = nums(rest)[..] {
-                    (sw, sh) = (w, h);
-                }
-            }
-            "rel" => {
-                if let [dx, dy, ..] = nums(rest)[..] {
-                    q.mouse_rel(dx, dy);
-                }
-            }
+            "move" => match pair(rest) {
+                Some((x, y)) => q.mouse_move_abs(x, y, sw, sh),
+                None => failed.push(bad("expected `move X Y`")),
+            },
+            "screen" => match pair(rest) {
+                Some((w, h)) if w > 0 && h > 0 => (sw, sh) = (w, h),
+                _ => failed.push(bad("expected `screen WIDTH HEIGHT`")),
+            },
+            "rel" => match pair(rest) {
+                Some((dx, dy)) => q.mouse_rel(dx, dy),
+                None => failed.push(bad("expected `rel DX DY`")),
+            },
             "device" => q.device = Some(rest.trim().to_string()).filter(|d| !d.is_empty()),
             "down" => q.mouse_button(true),
             "up" => q.mouse_button(false),
+            "click" | "dclick" if !rest.trim().is_empty() && pair(rest).is_none() => failed.push(bad("expected no arguments or X Y")),
             "click" => {
+                if let Some((x, y)) = pair(rest) {
+                    q.mouse_move_abs(x, y, sw, sh);
+                    std::thread::sleep(Duration::from_millis(120));
+                }
                 q.mouse_button(true);
                 std::thread::sleep(Duration::from_millis(60));
                 q.mouse_button(false);
             }
             "dclick" => {
+                if let Some((x, y)) = pair(rest) {
+                    q.mouse_move_abs(x, y, sw, sh);
+                    std::thread::sleep(Duration::from_millis(120));
+                }
                 for _ in 0..2 {
                     q.mouse_button(true);
                     std::thread::sleep(Duration::from_millis(40));
@@ -287,7 +303,10 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
                     std::thread::sleep(Duration::from_millis(60));
                 }
             }
-            "sleep" => std::thread::sleep(Duration::from_millis(rest.parse().unwrap_or(500))),
+            "sleep" => match rest.trim().parse() {
+                Ok(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                Err(_) => failed.push(bad("expected `sleep MILLISECONDS`")),
+            },
             "qmp" => println!("qmp: {}", q.cmd(rest).trim()),
             "shot" => {
                 q.screendump(&env.shots.join(format!("{rest}.ppm")));
@@ -439,6 +458,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn step_arguments() {
+        assert_eq!(pair("431 246"), Some((431, 246)));
+        assert_eq!(pair(" -5  7 "), Some((-5, 7)));
+        assert_eq!(pair(""), None);
+        assert_eq!(pair("10"), None);
+        assert_eq!(pair("1 2 3"), None);
+        assert_eq!(pair("x 2"), None);
+        assert_eq!(pair("1.5 2"), None);
+    }
 
     #[test]
     fn json_escapes_windows_paths() {

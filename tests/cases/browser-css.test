@@ -1,0 +1,23 @@
+about: The Browser renders a styled page (inline and linked CSS, a PNG; a missing style sheet and a broken image are skipped) and follows a link inside it
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: style sheet http://${HOST_IP}:${HTTP_PORT}/style.css | browser: image http://${HOST_IP}:${HTTP_PORT}/logo.png (16x16) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/styled.html (not secure) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure)
+forbidden: missing.css | broken.png ( | (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/styled.html
+key ret
+sleep 6000
+shot browser-css
+click 431 246
+sleep 4000
+shot browser-css-next

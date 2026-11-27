@@ -108,9 +108,11 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "gfx",
+ "image",
  "rt",
  "text",
  "ui",
+ "web",
 ]
 
 [[package]]

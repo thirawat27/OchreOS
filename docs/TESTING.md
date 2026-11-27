@@ -67,6 +67,8 @@ the whole suite.
 | `http-hostile` | security | a 2^64−1 chunk size and a broken status line give errors, not hangs or crashes |
 | `tls` | security | TLS 1.3 and 1.2 succeed; expired, wrong-name and self-signed certificates are refused |
 | `browser` | core | the Browser loads a page |
+| `browser-css` | core | a page with inline and linked CSS and a PNG is rendered and a link in it is followed; a missing style sheet and a file that is not an image are skipped |
+| `browser-hostile` | security | 20000 nested elements, unclosed tags, a 5000-selector rule and an unterminated CSS string: the Browser lays the page out and still opens the next one |
 | `screenshot` | core | PrintScreen saves a PNG |
 | `app-crash` | incident | an app writing through a null pointer is stopped with a crash report; the system goes on |
 | `recovery-boot` | core | the recovery boot entry starts Repair & Recovery |
@@ -247,13 +249,16 @@ failed post check fails the case.
 blank extra virtio disk).
 
 **Script steps** (`gom/src/qmp.rs`): `key a` / `key ctrl+s` (QEMU qcodes), `type text`,
-`move x y`, `rel dx dy`, `screen w h`, `click`, `dclick`, `down`, `up`, `device id`,
+`move x y`, `rel dx dy`, `screen w h`, `click` / `dclick` (or `click x y`: move, then
+click), `down`, `up`, `device id`,
 `press key` / `release key` (hold a key, e.g. Alt for the switcher), `sleep ms`, `wait text` (30 s, fails the case if it never appears), `waitn n text`
 (until it appears n times, e.g. after a reboot), `shot name`, `changed a b x y w h`
 (fails unless that area differs between screenshots `a` and `b`: catches windows that
 stop repainting), `qmp {json}`, `host command` (a shell command on the host with
 `$OCHRE_HOME_IMG` set; in WSL on Windows). Pointer moves are absolute: a case that
-clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative).
+clicks needs `machine: usb-hid` (the USB tablet; x86_64's PS/2 mouse is relative). A step
+with wrong arguments (`move 10`, `sleep soon`, `click 5`) fails the case instead of being
+skipped.
 
 **Post checks**: `e2fsck-clean`, `home-file PATH TEXT`, `usb-fsck-clean`, `wav-sound`,
 `disk2-blank` (the extra disk is still all zeros), `installed-boots` (QEMU starts again from

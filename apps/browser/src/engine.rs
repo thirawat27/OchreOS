@@ -1,0 +1,194 @@
+//! Pages through libs/web: HTML parsed into a DOM, the page's style sheets
+//! (`<style>` and `<link rel=stylesheet>`, fetched) and images (PNG, BMP)
+//! loaded, laid out with Ochre's fonts and Thai word breaking, and painted
+//! from the display list.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use gfx::{Canvas, Px, color};
+use ui::{Style, fonts};
+use web::DisplayItem;
+
+/// At most this many style sheets and images are fetched for a page.
+const MAX_SHEETS: usize = 8;
+const MAX_IMAGES: usize = 24;
+const MAX_RESOURCE: usize = 4 << 20;
+
+pub struct Image {
+    pub src: String,
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<Px>,
+}
+
+/// A page ready for layout.
+pub struct Page {
+    pub doc: web::Document,
+    pub sheets: Vec<web::Stylesheet>,
+    pub images: Vec<Image>,
+    /// Links and resources resolve against this (the page URL or its `<base href>`).
+    pub base: String,
+}
+
+/// Bytes of `url` (http, https or a file), at most MAX_RESOURCE.
+fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let data = if let Some(p) = url.strip_prefix("file://").or(url.starts_with('/').then_some(url)) {
+        rt::fs::read(p).ok()?
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        let r = rt::http::get(url).ok()?;
+        if r.status != 200 {
+            return None;
+        }
+        r.body
+    } else {
+        return None;
+    };
+    (data.len() <= MAX_RESOURCE).then_some(data)
+}
+
+pub fn prepare(html: &str, base: &str) -> Page {
+    let doc = web::parse_html(html, &web::Limits::default());
+    let base = doc.base_href().map(|b| super::resolve(base, b)).unwrap_or_else(|| base.to_string());
+    let mut sheets = Vec::new();
+    for src in doc.style_sources().into_iter().take(MAX_SHEETS) {
+        match src {
+            web::StyleSource::Inline(css) => sheets.push(web::parse_stylesheet(&css)),
+            web::StyleSource::Link(href) => {
+                let u = super::resolve(&base, &href);
+                if let Some(d) = fetch_bytes(&u) {
+                    sheets.push(web::parse_stylesheet(&String::from_utf8_lossy(&d)));
+                    rt::println!("browser: style sheet {}", u);
+                }
+            }
+        }
+    }
+    let mut images: Vec<Image> = Vec::new();
+    for src in doc.image_sources() {
+        if images.len() >= MAX_IMAGES || images.iter().any(|i| i.src == src) {
+            continue;
+        }
+        let u = super::resolve(&base, &src);
+        if let Some(im) = fetch_bytes(&u).and_then(|d| image::decode(&d).ok()) {
+            let px = im.pixels.iter().map(|&p| color::argb8(p)).collect();
+            images.push(Image { src: src.clone(), w: im.width as i32, h: im.height as i32, px });
+            rt::println!("browser: image {} ({}x{})", u, im.width, im.height);
+        }
+    }
+    Page { doc, sheets, images, base }
+}
+
+fn style(bold: bool, mono: bool) -> Style {
+    if mono {
+        Style::Mono
+    } else if bold {
+        Style::Bold
+    } else {
+        Style::Regular
+    }
+}
+
+struct Measure<'a> {
+    images: &'a [Image],
+}
+
+impl web::TextMeasure for Measure<'_> {
+    fn width(&mut self, text: &str, px: f32, bold: bool, _italic: bool, mono: bool) -> i32 {
+        fonts().measure(text, px, style(bold, mono))
+    }
+    fn line_height(&mut self, px: f32) -> i32 {
+        fonts().line_height(px)
+    }
+    fn break_points(&mut self, text: &str, out: &mut Vec<usize>) {
+        // Thai has no spaces between words: break at dictionary words.
+        if text.chars().any(text::thai::is_thai) {
+            out.extend(text::wordbreak::breaks(text, ui::dict()));
+        } else {
+            web::default_break_points(text, out);
+        }
+    }
+    fn image_size(&mut self, src: &str) -> Option<(i32, i32)> {
+        self.images.iter().find(|i| i.src == src).map(|i| (i.w, i.h))
+    }
+}
+
+pub struct Laid {
+    pub layout: web::Layout,
+    pub items: Vec<DisplayItem>,
+    /// The page canvas colour: the root or body background, which CSS spreads over
+    /// the whole viewport (white when neither has one).
+    pub canvas: Px,
+}
+
+pub fn lay_out(p: &Page, width: i32) -> Laid {
+    let mut m = Measure { images: &p.images };
+    let layout = web::layout(&p.doc, &p.sheets, width, &mut m);
+    let items = web::display_list(&layout);
+    let canvas = canvas_color(&items, width).unwrap_or(color::rgb(255, 255, 255));
+    Laid { layout, items, canvas }
+}
+
+/// The background of a box spanning the page's full width from the top: the
+/// `<html>` or `<body>` background.
+fn canvas_color(items: &[DisplayItem], width: i32) -> Option<Px> {
+    items.iter().take(2).find_map(|it| match it {
+        DisplayItem::Rect { x, y, w, color: col, .. } if *x <= 0 && *y <= 0 && *w >= width && col.a == 255 => Some(px_of(*col)),
+        _ => None,
+    })
+}
+
+fn px_of(c: web::Color) -> Px {
+    color::alpha(color::rgb(c.r, c.g, c.b), c.a)
+}
+
+/// Paint the display list with the page's top left at (ox, oy).
+pub fn paint(c: &mut Canvas, l: &Laid, images: &[Image], ox: i32, oy: i32, hover: Option<&str>) {
+    let clip = c.clip();
+    for it in &l.items {
+        match it {
+            DisplayItem::Rect { x, y, w, h, color: col } => {
+                c.fill_rect(abi::Rect::new(ox + x, oy + y, *w, *h), px_of(*col));
+            }
+            DisplayItem::Border { x, y, w, h, widths, colors } => {
+                let (x, y) = (ox + x, oy + y);
+                let [t, r, b, lw] = *widths;
+                c.fill_rect(abi::Rect::new(x, y, *w, t), px_of(colors[0]));
+                c.fill_rect(abi::Rect::new(x + w - r, y, r, *h), px_of(colors[1]));
+                c.fill_rect(abi::Rect::new(x, y + h - b, *w, b), px_of(colors[2]));
+                c.fill_rect(abi::Rect::new(x, y, lw, *h), px_of(colors[3]));
+            }
+            DisplayItem::Text { x, y, w, h, text, px, bold, mono, color: col, underline, strike, .. } => {
+                let (x, y) = (ox + x, oy + y);
+                if y > clip.bottom() || y + h < clip.y {
+                    continue;
+                }
+                let st = style(*bold, *mono);
+                let lh = fonts().line_height(*px);
+                let ty = y + (h - lh).max(0) / 2;
+                let col = px_of(*col);
+                fonts().draw(c, x, ty, text, *px, st, col);
+                if *underline {
+                    c.hline(x, ty + lh - 2, *w, col);
+                }
+                if *strike {
+                    c.hline(x, ty + lh / 2, *w, col);
+                }
+            }
+            DisplayItem::Image { x, y, w, h, src } => {
+                let r = abi::Rect::new(ox + x, oy + y, *w, *h);
+                match images.iter().find(|i| &i.src == src) {
+                    Some(i) => c.blit_scaled(&i.px, i.w, i.h, r, true),
+                    None => {
+                        c.fill_rect(r, color::rgb(235, 235, 235));
+                        c.rect(r, color::rgb(190, 190, 190));
+                    }
+                }
+            }
+            DisplayItem::Link { rect, href } => {
+                if hover == Some(href.as_str()) {
+                    c.fill_rect(abi::Rect::new(ox + rect.x, oy + rect.y + rect.h - 2, rect.w, 2), color::alpha(color::rgb(30, 100, 220), 160));
+                }
+            }
+        }
+    }
+}

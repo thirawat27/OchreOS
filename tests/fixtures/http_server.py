@@ -12,11 +12,20 @@ prints `HTTP_PORT=<port>` and then `ready`. Routes:
                        buffer the stream)
   /bad-status          a response without a valid status line
   /redirect            302 to /next.html
+  /styled.html         a page with an inline and a linked style sheet, a PNG,
+                       a missing style sheet and an image that is not one
+  /style.css           the linked style sheet
+  /logo.png            a 16x16 PNG
+  /broken.png          bytes that are not an image
+  /deep.html           hostile: 20000 nested elements, unclosed tags, a huge
+                       selector list and an unterminated CSS string
 """
 import gzip
 import http.server
 import socketserver
+import struct
 import sys
+import zlib
 
 INDEX = b"""<html><head><title>Ochre test page</title></head>
 <body><h1>Ochre test page</h1>
@@ -27,6 +36,42 @@ INDEX = b"""<html><head><title>Ochre test page</title></head>
 NEXT = b"""<html><head><title>Second page</title></head>
 <body><h1>Second page</h1><p>ochre-link-followed</p></body></html>
 """
+
+STYLED = b"""<!DOCTYPE html><html><head><title>Styled page</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/missing.css">
+<style>.card { background: #fde7c8; border: 3px solid #c0612b; padding: 12px; }</style>
+</head><body>
+<h1 class="banner">ochre-styled-ok</h1>
+<div class="card"><p>Inside a styled card. <a href="/next.html">Next page</a></p>
+<img src="/logo.png" width="64" height="64" alt="logo"> <img src="/broken.png" alt="broken"></div>
+<ul><li>one</li><li>two</li></ul>
+<p style="color: #2e7d32; font-weight: bold">Inline style</p>
+</body></html>
+"""
+STYLE_CSS = b"""body { background: #eef4ff; margin: 20px; }
+.banner { background: #1f4fa0; color: white; padding: 10px 16px; }
+"""
+
+
+def png(w, h):
+    def chunk(kind, data):
+        c = kind + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    rows = b"".join(
+        b"\x00" + b"".join(bytes((200, 40 + 12 * x, 30, 255)) for x in range(w)) for _ in range(h)
+    )
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+LOGO = png(16, 16)
+DEEP = (b"<!DOCTYPE html><title>Deep page</title><style>"
+        + b",".join(b"div.c%d > span" % i for i in range(5000)) + b"{color:red}"
+        + b" body { margin: 0 } p { color: blue; background: url(\"x"
+        + b"</style><p>ochre-deep-top</p>"
+        + b"<div><span><b><i>" * 5000 + b"ochre-deep-inner" + b"<table><tr><td>" * 300
+        + b"<li><ul><li>" * 500)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -82,6 +127,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "/next.html")
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif self.path == "/styled.html":
+            self.page(STYLED)
+        elif self.path == "/style.css":
+            self.page(STYLE_CSS, ctype="text/css")
+        elif self.path == "/logo.png":
+            self.page(LOGO, ctype="image/png")
+        elif self.path == "/deep.html":
+            self.page(DEEP)
+        elif self.path == "/broken.png":
+            self.page(b"this is not a png", ctype="image/png")
         else:
             self.send_error(404)
 

@@ -1,0 +1,26 @@
+about: The Browser survives a hostile page (20000 nested elements, unclosed tags, a huge selector list, a style sheet with an unterminated string) and stays usable
+fixture: http
+markers: selftest: PASS
+after: browser: loaded http://${HOST_IP}:${HTTP_PORT}/deep.html (not secure) | browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/deep.html
+key ret
+sleep 8000
+key end
+sleep 1000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+sleep 5000
+shot browser-hostile
