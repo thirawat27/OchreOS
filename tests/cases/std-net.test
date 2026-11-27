@@ -1,0 +1,17 @@
+about: std::net from a program built with Rust's standard library: a TcpStream GET against the host's test server reads the page; a closed port, port 0, an unknown and an empty host name are refused
+arch: all
+fixture: http
+markers: selftest: PASS
+after: hello: net checks PASS
+forbidden: panic | (hello) killed | : FAILED
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type hello --net ${HOST_IP}:${HTTP_PORT}
+key ret
+sleep 15000

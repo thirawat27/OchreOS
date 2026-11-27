@@ -37,6 +37,31 @@ fn main() {
             println!("{}", std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default());
             return;
         }
+        Some("--net") => {
+            // `hello --net HOST:PORT`: TCP with std::net against a test server.
+            let target = args.get(2).cloned().unwrap_or_default();
+            let mut failed = 0;
+            let mut check = |name: &str, ok: bool| {
+                std::os::ochre::log(&format!("hello: net {name}: {}", if ok { "ok" } else { "FAILED" }));
+                failed += !ok as u32;
+            };
+            use std::io::{Read, Write};
+            use std::net::{TcpStream, ToSocketAddrs};
+            let page = TcpStream::connect(target.as_str()).and_then(|mut s| {
+                s.write_all(b"GET / HTTP/1.0\r\nHost: test\r\n\r\n")?;
+                let mut v = String::new();
+                s.read_to_string(&mut v)?;
+                Ok(v)
+            });
+            check("GET over TcpStream", page.as_ref().is_ok_and(|p| p.starts_with("HTTP/1.") && p.contains("ochre-http-ok")));
+            let host = target.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_default();
+            check("closed port refused", TcpStream::connect((host.as_str(), 1)).is_err());
+            check("port 0 refused", TcpStream::connect((host.as_str(), 0)).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidInput));
+            check("bad host name refused", ("no such host.invalid", 80).to_socket_addrs().is_err());
+            check("empty host name refused", ("", 80).to_socket_addrs().is_err());
+            std::os::ochre::log(&format!("hello: net checks {}", if failed == 0 { "PASS".to_string() } else { format!("FAILED ({failed})") }));
+            std::process::exit(if failed == 0 { 0 } else { 1 });
+        }
         Some("--sleep") => {
             std::thread::sleep(Duration::from_secs(30));
             return;

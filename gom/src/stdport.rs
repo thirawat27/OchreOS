@@ -97,6 +97,11 @@ const PATCHES: &[(&str, &str, &str)] = &[
         "    target_os = \"ochre\" => {\n        mod ochre;\n        use ochre as imp;\n    }\n",
     ),
     (
+        "src/sys/net/connection/mod.rs",
+        "    target_os = \"motor\" => {\n        mod motor;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
+    ),
+    (
         "src/sys/exit.rs",
         "        any(target_family = \"unix\", target_os = \"wasi\") => unsafe {\n            libc::exit(code as crate::ffi::c_int)",
         "        target_os = \"ochre\" => crate::sys::pal::exit(code),\n",
