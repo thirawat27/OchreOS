@@ -6,7 +6,7 @@ fn main() {
     let a = |f: &str| -> &'static [u8] { Box::leak(fs::read(format!("{}/../../assets/fonts/{}", env!("CARGO_MANIFEST_DIR"), f)).unwrap().into_boxed_slice()) };
     let (r, b, m, t, tb) =
         (a("NotoSans-Regular.ttf"), a("NotoSans-Bold.ttf"), a("NotoSansMono-Regular.ttf"), a("NotoSansThai-Regular.ttf"), a("NotoSansThai-Bold.ttf"));
-    let mut fs_ = text::FontSet::new(&text::FontData { regular: r, bold: b, mono: m, thai: t, thai_bold: tb });
+    let mut fs_ = text::FontSet::new(&text::FontData { regular: r, bold: b, mono: m, thai: t, thai_bold: tb, cjk: None });
     let (w, h) = (900i32, 420i32);
     let mut buf = vec![gfx::color::WHITE; (w * h) as usize];
     let mut c = gfx::Canvas::new(&mut buf, w, h, w);

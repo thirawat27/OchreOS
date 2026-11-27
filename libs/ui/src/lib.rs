@@ -57,6 +57,11 @@ fn load_static(path: &str) -> &'static [u8] {
     }
 }
 
+/// The Chinese, Japanese and Korean font, read the first time it is needed.
+fn cjk_font() -> &'static [u8] {
+    load_static("/sys/fonts/NotoSansCJK-Regular.otf")
+}
+
 /// The shared font set (loaded from /sys/fonts on first use).
 #[allow(clippy::mut_from_ref)]
 pub fn fonts() -> &'static mut text::FontSet {
@@ -68,6 +73,7 @@ pub fn fonts() -> &'static mut text::FontSet {
             mono: load_static("/sys/fonts/NotoSansMono-Regular.ttf"),
             thai: load_static("/sys/fonts/NotoSansThai-Regular.ttf"),
             thai_bold: load_static("/sys/fonts/NotoSansThai-Bold.ttf"),
+            cjk: Some(cjk_font),
         }));
     }
     g.as_mut().unwrap()

@@ -48,6 +48,12 @@ fn tar_find(data: &[u8], want: &str) -> Option<&'static [u8]> {
     None
 }
 
+/// A file of the initrd the boot loader loaded (it stays mapped for the
+/// kernel's lifetime), found by its path inside the archive.
+pub fn initrd_file(path: &str) -> Option<&'static [u8]> {
+    crate::drivers::block::boot_file(abi::boot_file::INITRD).ok().and_then(|d| tar_find(d, path))
+}
+
 /// Paint the splash on the firmware framebuffer. Returns true if it was shown.
 pub fn early(fb: &Framebuffer, initrd: Option<&'static [u8]>, cmdline: &str) -> bool {
     let _ = cmdline;

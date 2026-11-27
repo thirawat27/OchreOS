@@ -30,6 +30,23 @@ pub struct FontData<'a> {
     pub mono: &'a [u8],
     pub thai: &'a [u8],
     pub thai_bold: &'a [u8],
+    /// Chinese, Japanese and Korean: large, so fetched only when a CJK
+    /// character is first drawn (empty if there is none).
+    pub cjk: Option<fn() -> &'static [u8]>,
+}
+
+/// Index of the CJK face.
+const CJK: usize = 5;
+
+/// Characters drawn from the CJK font: Hangul Jamo, CJK radicals and
+/// punctuation, kana, Bopomofo, Hangul compatibility Jamo, CJK ideographs
+/// (with extensions and compatibility forms), Hangul syllables, CJK
+/// compatibility forms, full- and half-width forms.
+pub fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x11FF | 0x2E80..=0x2FDF | 0x2FF0..=0x30FF | 0x3100..=0x31FF | 0x3200..=0x4DBF
+        | 0x4E00..=0x9FFF | 0xA960..=0xA97F | 0xAC00..=0xD7FF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFFEF | 0x20000..=0x3134F)
 }
 
 struct Face {
@@ -107,9 +124,10 @@ pub struct Placed {
 }
 
 pub struct FontSet {
-    faces: Vec<Option<Face>>, // 0 regular, 1 bold, 2 mono, 3 thai, 4 thai bold
-    data: [&'static [u8]; 5],
-    tried: [bool; 5],
+    faces: Vec<Option<Face>>, // 0 regular, 1 bold, 2 mono, 3 thai, 4 thai bold, 5 CJK
+    data: [&'static [u8]; 6],
+    tried: [bool; 6],
+    cjk: Option<fn() -> &'static [u8]>,
     cache: BTreeMap<(u8, u16, u16), Glyph>,
     cache_bytes: usize,
     shaped: Vec<thai::Shaped>,
@@ -121,9 +139,10 @@ impl FontSet {
     /// Fonts are parsed lazily on first use.
     pub fn new(d: &FontData<'static>) -> FontSet {
         FontSet {
-            faces: alloc::vec![None, None, None, None, None],
-            data: [d.regular, d.bold, d.mono, d.thai, d.thai_bold],
-            tried: [false; 5],
+            faces: alloc::vec![None, None, None, None, None, None],
+            data: [d.regular, d.bold, d.mono, d.thai, d.thai_bold, &[]],
+            tried: [false; 6],
+            cjk: d.cjk,
             cache: BTreeMap::new(),
             cache_bytes: 0,
             shaped: Vec::new(),
@@ -133,8 +152,14 @@ impl FontSet {
     fn ensure(&mut self, i: usize) {
         if !self.tried[i] {
             self.tried[i] = true;
+            if i == CJK
+                && let Some(load) = self.cjk
+            {
+                self.data[i] = load();
+            }
             if !self.data[i].is_empty() {
-                self.faces[i] = Face::load(self.data[i], i >= 3);
+                // Only the Thai faces have glyph variants to look up.
+                self.faces[i] = Face::load(self.data[i], i == 3 || i == 4);
             }
         }
     }
@@ -148,8 +173,14 @@ impl FontSet {
             (Style::Bold, true) => 4,
             (_, true) => 3,
         };
-        self.ensure(primary as usize);
         let has = |s: &Self, i: u8| s.faces[i as usize].as_ref().is_some_and(|f| f.font.lookup_glyph_index(c) != 0);
+        if is_cjk(c) {
+            self.ensure(CJK);
+            if has(self, CJK as u8) {
+                return CJK as u8;
+            }
+        }
+        self.ensure(primary as usize);
         if has(self, primary) {
             return primary;
         }

@@ -235,6 +235,12 @@ static FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Bold.tt
 static FONT_THAI: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Regular.ttf");
 static FONT_THAI_BOLD: &[u8] = include_bytes!("../../../assets/fonts/NotoSansThai-Bold.ttf");
 
+/// The CJK font straight from the initrd (no copy, no file system call, so
+/// it can be fetched while the window server's lock is held).
+fn cjk_font() -> &'static [u8] {
+    crate::splash::initrd_file("fonts/NotoSansCJK-Regular.otf").unwrap_or(&[])
+}
+
 // ---- icon images -----------------------------------------------------------------
 
 #[allow(clippy::type_complexity)]
@@ -420,7 +426,14 @@ fn wm_main(display: Box<dyn Display>) {
     let (w, h) = display.size();
     let t0 = crate::hal::now_ns();
     gfx::icons::set_loader(icon_loader);
-    let fonts = text::FontSet::new(&text::FontData { regular: FONT_REGULAR, bold: FONT_BOLD, mono: &[], thai: FONT_THAI, thai_bold: FONT_THAI_BOLD });
+    let fonts = text::FontSet::new(&text::FontData {
+        regular: FONT_REGULAR,
+        bold: FONT_BOLD,
+        mono: &[],
+        thai: FONT_THAI,
+        thai_bold: FONT_THAI_BOLD,
+        cjk: Some(cjk_font),
+    });
     let mut wm = Wm {
         display,
         w: w as i32,
