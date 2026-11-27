@@ -55,8 +55,7 @@ pub fn wake(addr: usize, _n: usize) -> Result<isize, isize> {
     let key = (pid, addr);
     *SEQ.lock().entry(key).or_insert(0) += 1;
     let q = QUEUES.lock().get(&key).cloned();
-    if let Some(q) = q {
-        q.wake_all();
-    }
-    Ok(0)
+    // How many were waiting (callers such as reader-writer locks decide
+    // whom else to wake from it).
+    Ok(q.map_or(0, |q| q.wake_all_count()) as isize)
 }

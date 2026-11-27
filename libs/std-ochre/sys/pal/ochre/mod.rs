@@ -5,6 +5,7 @@
 
 #[allow(dead_code, unused_imports, unsafe_op_in_unsafe_fn)]
 pub mod abi;
+pub mod tls;
 
 use crate::io as std_io;
 

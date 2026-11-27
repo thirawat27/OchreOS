@@ -7,6 +7,8 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::ochre::log;
 use std::time::{Duration, Instant, SystemTime};
 
+mod threads;
+
 fn check(name: &str, ok: bool, failed: &mut u32) {
     log(&format!("hello: {name}: {}", if ok { "ok" } else { "FAILED" }));
     if !ok {
@@ -67,6 +69,8 @@ fn main() {
     check("write in /sys", fs::write("/sys/nope.txt", "x").is_err(), f);
     check("open without read or write", fs::OpenOptions::new().open("c.txt").is_err(), f);
     check("remove_dir_all", fs::remove_dir_all(&dir).is_ok() && !dir.exists(), f);
+
+    threads::run(&mut |name, ok| check(name, ok, f));
 
     eprintln!("std checks: {} failed", failed);
     log(&format!("hello: std checks {}", if failed == 0 { "PASS".to_string() } else { format!("FAILED ({failed})") }));

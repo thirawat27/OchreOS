@@ -13,7 +13,6 @@
   "position-independent-executables": false,
   "crt-objects-fallback": "false",
   "has-thread-local": false,
-  "singlethread": true,
   "frame-pointer": "always",
   "max-atomic-width": 64,
   "plt-by-default": false,

@@ -58,7 +58,17 @@ const PATCHES: &[(&str, &str, &str)] = &[
     (
         "src/sys/thread/mod.rs",
         "    target_os = \"vexos\" => {\n        mod vexos;",
-        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::{sleep, yield_now};\n        #[expect(dead_code)]\n        mod unsupported;\n        pub use unsupported::{\n            DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, current_os_id, set_name,\n        };\n    }\n",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::{DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, sleep, yield_now};\n        #[expect(dead_code)]\n        mod unsupported;\n        pub use unsupported::{current_os_id, set_name};\n    }\n",
+    ),
+    (
+        "src/sys/sync/futex/mod.rs",
+        "    target_os = \"motor\" => {\n        pub use moto_rt::futex::*;",
+        "    target_os = \"ochre\" => {\n        mod ochre;\n        pub use ochre::*;\n    }\n",
+    ),
+    (
+        "src/sys/thread_local/mod.rs",
+        "        target_os = \"xous\" => {\n            mod racy;",
+        "        target_os = \"ochre\" => {\n            mod racy;\n            mod ochre;\n            pub(super) use racy::LazyKey;\n            pub(super) use ochre::{Key, get, set};\n            use ochre::{create, destroy};\n        }\n",
     ),
     (
         "src/sys/fs/mod.rs",
@@ -79,7 +89,18 @@ const PATCHES: &[(&str, &str, &str)] = &[
 
 /// (file under library/std, text, replacement) for every occurrence.
 const REPLACE_ALL: &[(&str, &str, &str)] = &[
-    ("src/sys/thread_local/mod.rs", "target_os = \"zkvm\",", "target_os = \"zkvm\",\n        target_os = \"ochre\","),
+    // Threads exist: std's futex-based locks, and TLS keys whose
+    // destructors std's own thread start runs (as on hermit and xous).
+    ("src/sys/sync/mutex/mod.rs", "target_os = \"motor\",", "target_os = \"motor\",\n        target_os = \"ochre\","),
+    ("src/sys/sync/condvar/mod.rs", "target_os = \"motor\",", "target_os = \"motor\",\n        target_os = \"ochre\","),
+    ("src/sys/sync/once/mod.rs", "target_os = \"motor\",", "target_os = \"motor\",\n        target_os = \"ochre\","),
+    ("src/sys/sync/rwlock/mod.rs", "target_os = \"motor\",", "target_os = \"motor\",\n        target_os = \"ochre\","),
+    ("src/sys/sync/thread_parking/mod.rs", "target_os = \"motor\",", "target_os = \"motor\",\n        target_os = \"ochre\","),
+    (
+        "src/sys/thread_local/mod.rs",
+        "any(target_os = \"hermit\", target_os = \"xous\") => {",
+        "any(target_os = \"hermit\", target_os = \"xous\", target_os = \"ochre\") => {",
+    ),
     // std::os::ochre calls the platform layer.
     ("src/sys/mod.rs", "\nmod pal;", "\npub(crate) mod pal;"),
 ];

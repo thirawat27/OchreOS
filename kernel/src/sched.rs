@@ -708,6 +708,16 @@ impl WaitQueue {
         }
     }
 
+    /// Wake every waiter; returns how many there were.
+    pub fn wake_all_count(&self) -> usize {
+        let ws: Vec<Arc<Thread>> = self.waiters.lock().drain(..).collect();
+        let n = ws.len();
+        for t in ws {
+            wake(&t);
+        }
+        n
+    }
+
     pub fn wake_one(&self) {
         let t = self.waiters.lock().pop_front();
         if let Some(t) = t {
