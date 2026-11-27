@@ -2199,17 +2199,23 @@ impl Wm {
             {
                 let mut c = gfx::Canvas::new(&mut back, w, h, w);
                 c.set_clip(*r);
+                // The switcher covers the whole screen with an opaque picture
+                // made from a copy of the backdrop: nothing under it is seen.
+                let under_hidden = self.switcher.is_some();
                 let dragged = self.drag.map(|d| d.id);
                 // Start at the topmost window that hides this whole area:
                 // the wallpaper and the windows under it would be painted
                 // over anyway.
                 let first = ids_low.iter().rposition(|&id| Some(id) != dragged && self.get(id).is_some_and(|x| x.hides(r)));
-                if first.is_none() {
+                if under_hidden {
+                    self.stats.occluded += 1;
+                } else if first.is_none() {
                     c.blit(&self.wallpaper, w, h, w, 0, 0);
                 } else {
                     self.stats.occluded += 1;
                 }
-                for &id in &ids_low[first.unwrap_or(0)..] {
+                let low: &[u32] = if under_hidden { &[] } else { &ids_low[first.unwrap_or(0)..] };
+                for &id in low {
                     if Some(id) == dragged
                         && let Some(sr) = self.snap
                     {
@@ -2220,19 +2226,20 @@ impl Wm {
                     }
                     self.draw_window(&mut c, id, r, false, true);
                 }
-                for card in cards.iter().filter(|k| !k.high) {
+                for card in cards.iter().filter(|k| !k.high && !under_hidden) {
                     Self::draw_card(&mut c, card, theme.dark);
                 }
                 let dock_area = Rect::new(0, h - TASKBAR_H - DOCK_EXTRA, w, TASKBAR_H + DOCK_EXTRA);
-                if !dock_area.intersect(r).is_empty() {
+                if !under_hidden && !dock_area.intersect(r).is_empty() {
                     let lang = input::LAYOUT.load(Ordering::Relaxed);
                     draw::dock(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &items, self.hover, self.pressed, self.lang, &dock_fx);
                     draw::tray(&mut c, &mut self.fonts, &theme, w, h, &self.backdrop, &self.clock, lang, self.hover);
                 }
-                for &id in &ids_high {
+                let high: &[u32] = if under_hidden { &[] } else { &ids_high };
+                for &id in high {
                     self.draw_window(&mut c, id, r, false, true);
                 }
-                for card in cards.iter().filter(|k| k.high) {
+                for card in cards.iter().filter(|k| k.high && !under_hidden) {
                     Self::draw_card(&mut c, card, theme.dark);
                 }
                 if let Some(sw) = self.switcher.as_mut() {

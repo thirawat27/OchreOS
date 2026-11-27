@@ -56,6 +56,12 @@ shot switch-b
 changed switch-a switch-b 200 150 1200 500
 release alt
 sleep 1500
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+sleep 3000
 type selftest wmstats
 key ret
 sleep 2000

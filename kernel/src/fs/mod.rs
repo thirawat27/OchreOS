@@ -404,11 +404,14 @@ impl OpenFile {
         Ok(n)
     }
     pub fn seek(&self, off: i64, whence: usize) -> FsResult<u64> {
+        // The size comes from the file system, which may sleep: ask before
+        // taking the offset's spin lock (interrupts are off while it is held).
+        let end = if whence == abi::seek::END { self.inode.stat().size as i64 } else { 0 };
         let mut o = self.offset.lock();
         let base = match whence {
             abi::seek::SET => 0i64,
             abi::seek::CUR => *o as i64,
-            abi::seek::END => self.inode.stat().size as i64,
+            abi::seek::END => end,
             _ => return Err(-err::EINVAL),
         };
         // An offset that overflows is as invalid as a negative one.
@@ -417,11 +420,17 @@ impl OpenFile {
         Ok(*o)
     }
     pub fn readdir(&self, max: usize) -> FsResult<Vec<DirEntry>> {
-        let mut d = self.dir.lock();
-        if d.is_none() {
-            *d = Some((self.inode.readdir()?, 0));
+        // Read the entries without the spin lock held: the file system may
+        // sleep (with two readers at once, the second one's list is dropped).
+        if self.dir.lock().is_none() {
+            let ents = self.inode.readdir()?;
+            let mut d = self.dir.lock();
+            if d.is_none() {
+                *d = Some((ents, 0));
+            }
         }
-        let (ents, pos) = d.as_mut().unwrap();
+        let mut d = self.dir.lock();
+        let Some((ents, pos)) = d.as_mut() else { return Ok(Vec::new()) };
         let end = (*pos + max).min(ents.len());
         let out = ents[*pos..end].to_vec();
         *pos = end;

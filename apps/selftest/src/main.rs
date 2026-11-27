@@ -439,6 +439,7 @@ fn orchestrate() -> i32 {
     check("exec from data page killed", c == -(100 + fault::PAGE_FAULT) || c == -(100 + fault::PROTECTION));
     check("kernel pointer killed", run(&["badptr"]) == -(100 + fault::BAD_SYSCALL_POINTER));
     check("CPU time fully accounted", cpu_time_accounted());
+    check("ext4 shared by threads", ext4_threads());
     check("null write killed", run(&["null"]) == -(100 + fault::PAGE_FAULT));
     check("W+X mmap refused", run(&["wx"]) == 0);
     let f1 = proc::spawn("/sys/apps/selftest", &["float"]).unwrap();
@@ -521,6 +522,55 @@ fn power_info_consistent() -> bool {
 
 /// `selftest wmstats`: the compositor's work since boot, in the log (for
 /// tests/cases/graphics-perf.test).
+/// Four threads list /home and seek to the end of a file on it at the
+/// same time, so the ext4 volume's lock is contended. Listing and seeking
+/// used to call the file system while holding a spin lock (interrupts
+/// off); when the volume was busy the kernel slept there ("BUG: sleeping
+/// lock", which fails every suite case).
+fn ext4_threads() -> bool {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static DONE: AtomicU32 = AtomicU32::new(0);
+    static BAD: AtomicU32 = AtomicU32::new(0);
+    if !rt::fs::mounts().lines().any(|l| l.starts_with("/home ") && l.ends_with("ext4")) {
+        return true;
+    }
+    let path = "/home/.selftest-seek";
+    if rt::fs::write(path, b"0123456789").is_err() {
+        return false;
+    }
+    DONE.store(0, Ordering::SeqCst);
+    BAD.store(0, Ordering::SeqCst);
+    for _ in 0..4 {
+        let ok = rt::thread::spawn(move || {
+            for _ in 0..150 {
+                if rt::fs::read_dir("/home").is_err() {
+                    BAD.fetch_add(1, Ordering::SeqCst);
+                }
+                match rt::fs::File::open_read(path) {
+                    Ok(f) => {
+                        if f.seek(0, 2) /* SEEK_END */ != Ok(10) {
+                            BAD.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    Err(_) => {
+                        BAD.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+            DONE.fetch_add(1, Ordering::SeqCst);
+        });
+        if ok.is_err() {
+            return false;
+        }
+    }
+    let start = rt::time::uptime_ms();
+    while DONE.load(Ordering::SeqCst) < 4 && rt::time::uptime_ms() - start < 60_000 {
+        rt::time::sleep_ms(20);
+    }
+    let _ = rt::fs::remove(path);
+    DONE.load(Ordering::SeqCst) == 4 && BAD.load(Ordering::SeqCst) == 0
+}
+
 /// Busy plus idle time of every CPU over 400 ms of mostly idle CPUs must
 /// add up to the time that passed (it used to be counted only when a CPU
 /// switched threads, so a CPU idle the whole time reported nothing and Task

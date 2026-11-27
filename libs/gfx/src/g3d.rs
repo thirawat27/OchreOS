@@ -9,7 +9,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Canvas, Px, Rect, blend_px, color};
+use crate::{Canvas, Px, Rect, color};
 
 // ---- scalar math (no libm) -----------------------------------------------------------
 
@@ -456,9 +456,12 @@ fn quad(c: &mut Canvas, src: &[Px], sw: i32, sh: i32, sstride: i32, q: &[(f32, f
                 };
                 // Alpha x opacity x coverage with shifts (exact at full opacity and coverage).
                 let a16 = ((((color::a(p) as u64 * op1) >> 16) * (cov as u64 + 1)) >> 16) as u16;
-                if a16 > 0 {
-                    let dst = &mut c.buf[row + x as usize];
-                    *dst = blend_px(*dst, color::alpha16(p, a16));
+                let dst = &mut c.buf[row + x as usize];
+                if a16 == 0xffff {
+                    *dst = p;
+                } else if a16 >= 0x100 {
+                    // 8-bit weights with the two-lane integer blend.
+                    *dst = crate::lerp8(*dst, p | color::OPAQUE, (a16 >> 8) as u64);
                 }
             }
             x0 = x1;
@@ -826,6 +829,7 @@ pub fn shade(mat: &Material, lights: &[Light], n: Vec3, p: Vec3) -> Px {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blend_px;
 
     #[test]
     fn trig_and_sqrt() {

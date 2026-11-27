@@ -146,7 +146,17 @@ impl Switcher {
                 (q[3].0, 2.0 * floor_y - q[3].1),
             ];
             // Faint, nearest-texel sampling, fading out towards the bottom.
-            g3d::textured_quad_faded(c, &s.px, s.w, s.h, s.w, &refl_quad, opacity / 4, false, (floor_y as i32, h));
+            g3d::textured_quad_faded(
+                c,
+                &s.px,
+                s.w,
+                s.h,
+                s.w,
+                &refl_quad,
+                opacity / 4,
+                false,
+                (floor_y as i32, floor_y as i32 + ((h as f32 - floor_y) * 0.55) as i32),
+            );
             // shadow + card
             let bb = super::anim::bbox(&q, 0);
             c.shadow(bb, 12, 26, 10, color::alpha(color::BLACK, (120.0 * z_fade * t_open) as u8));
