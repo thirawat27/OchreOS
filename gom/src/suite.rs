@@ -242,7 +242,7 @@ fn fx_free_expand(s: &str) -> String {
 }
 
 /// Crates whose tests run on the host.
-const HOST_CRATES: [&str; 12] = ["abi", "gfx", "text", "image", "fat", "ext4", "gpt", "sha256", "aml", "tls", "hostcmd", "gom"];
+const HOST_CRATES: [&str; 13] = ["abi", "gfx", "text", "image", "fat", "ext4", "gpt", "sha256", "aml", "cmath", "tls", "hostcmd", "gom"];
 
 fn host_tests() -> CaseResult {
     let t0 = Instant::now();

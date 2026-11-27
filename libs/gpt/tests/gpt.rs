@@ -124,7 +124,8 @@ fn sfdisk_reads_the_table() {
         .lines()
         .filter(|l| l.contains("start="))
         .map(|line| {
-            let field = |k: &str| line.split(',').find_map(|f| f.split_once('=').filter(|(a, _)| a.trim().ends_with(k)).map(|(_, v)| v.trim().to_string())).unwrap();
+            let field =
+                |k: &str| line.split(',').find_map(|f| f.split_once('=').filter(|(a, _)| a.trim().ends_with(k)).map(|(_, v)| v.trim().to_string())).unwrap();
             (field("start").parse().unwrap(), field("size").parse().unwrap(), field("type"))
         })
         .collect();

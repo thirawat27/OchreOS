@@ -39,9 +39,12 @@ listed in `Cargo.lock`.
 | `libs/fat` | FAT12/16/32 with long names, formatter, checker/repairer |
 | `libs/ext4` | ext4 with extents, `metadata_csum`, jbd2 journal, checker/repairer, formatter (`format`) |
 | `libs/gpt` | GUID partition tables (UEFI specification) and the installer's disk layout |
+| `libs/libc` | The C library (`libc.a` and the headers in `include/`), written from C11 and POSIX on top of `rt`; see [C.md](C.md) |
+| `libs/cmath` | The C library's mathematics: plain `no_std` functions, tested on the host against its C library |
 | `libs/tls` | TLS 1.3/1.2 client (rustls with a pure-Rust RustCrypto provider) |
 | `libs/sha256` | SHA-256 (system file manifest) |
 | `apps/` | One crate per program (desktop shell, Files, Terminal, Browser, ..., `selftest`) |
+| `capps/` | Programs written in C, one folder each (`ctest`: the C library's test) |
 | `gom/` | Build, run and test tool (`cargo gom`) |
 | `tools/hostcmd` | Runs the Linux image tools natively, or through WSL on Windows |
 | `tools/boot`, `tools/icons` | Generators for the boot artwork and the icon PNGs (Python) |
@@ -49,7 +52,7 @@ listed in `Cargo.lock`.
 | `assets/` | Fonts, dictionary, translations, icons, wallpapers, sounds (packed into the initrd) |
 
 The `libs/*` crates are `no_std` (+ `alloc`) and do not depend on each other except
-`ui → rt, gfx, text, image`, `text → gfx`, `rt → abi, tls`. The file system and image
+`ui → rt, gfx, text, image`, `text → gfx`, `rt → abi, tls`, `libc → rt, cmath`. The file system and image
 libraries know nothing about the kernel; the kernel adapts them (`kernel/src/fs`).
 
 ## Boot
@@ -183,6 +186,15 @@ subsystems.
 | audio | `AUDIO_OPEN` 80 … `AUDIO_VOLUME` 83 |
 | system | `TIME` 90 … `BOOT_MODE` 103 (time, uptime, info, power, log, settings, CPU statistics, random, disk check), `SIG_SEND` 104, `GETCWD` 105 |
 
+The C library (`libs/libc`, details in [C.md](C.md)) maps POSIX onto these calls:
+`open` flags to `OPEN` flags (mode bits through `CHMOD` after creating), `posix_spawn`
+to `SPAWN_EX` (descriptors 0..2 and the working directory; there is no `fork`),
+`waitpid` statuses from exit codes (`-signal` and `-(100 + fault)` become
+`WIFSIGNALED`), `sigaction` to `SIG_ACTION` with `rt`'s restorer, streams on
+`READ`/`WRITE` (or the kernel log when a program has no descriptor 1). It is written in
+Rust (C variadic functions such as `printf` are stable Rust since 1.99) and reads
+`long double` arguments by the ABI's rules (x87 80-bit on x86_64, binary128 on AArch64).
+
 Structures copied to user space have no hidden padding (every byte is a named field;
 `libs/abi` tests check the sizes), so no kernel memory leaks through them.
 
@@ -282,6 +294,7 @@ verified against Mozilla's roots plus `*.pem` / `*.crt` in `/sys/certs` and
 | `qmp.rs` | QMP client over TCP and the UI script language |
 | `suite.rs` | the test suite runner |
 | `fixtures.rs` | test servers, prepared and damaged disks, checks after a run |
+| `cc.rs` | C programs: clang and ld.lld against `libc.a` (`capps/`, `cargo gom cc`) |
 | `tar.rs` | ustar writer |
 
 Image tools go through `tools/hostcmd`: on Linux and macOS they run directly, on

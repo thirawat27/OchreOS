@@ -1,0 +1,20 @@
+about: C programs: the C library's test program passes at boot (about 260 checks, most of them refusals and child programs that crash or abort), and a C program run from the Terminal reads a line from its terminal and reports through syslog
+arch: all
+markers: selftest: C library (ctest) | ctest: PASS | ctest: processes    ok
+after: ctest: tty: stdin terminal, stdout terminal, read 'hello' | ctest: tty: %m gives 'No such file or directory'
+forbidden: panic | ctest: FAILED | (terminal) killed | this is filtered out | selftest: no C programs | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type ctest tty
+key ret
+sleep 2000
+type hello
+key ret
+sleep 2000
+shot libc-tty

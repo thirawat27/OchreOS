@@ -77,7 +77,13 @@ impl App {
             .map(|d| {
                 let mut it = ListItem::new(&d.name);
                 let why = ops::unusable(d);
-                it.icon = Some(if why.is_some() { Icon::Warning } else if d.has(abi::disk::REMOVABLE) { Icon::Usb } else { Icon::Disk });
+                it.icon = Some(if why.is_some() {
+                    Icon::Warning
+                } else if d.has(abi::disk::REMOVABLE) {
+                    Icon::Usb
+                } else {
+                    Icon::Disk
+                });
                 it.detail = if d.model.is_empty() { ops::size(d.bytes()) } else { format!("{} · {}", ops::size(d.bytes()), d.model) };
                 it.extra = match &why {
                     Some(w) => format!("{}: {}", tr("Cannot be used"), tr(w)),
@@ -96,7 +102,13 @@ impl App {
 
     fn start(&mut self, win: &mut Window) {
         let Some(d) = self.selected().cloned() else { return };
-        let q = format!("{} {} ({})?\n{}", tr("Erase everything on"), d.name, ops::size(d.bytes()), tr("All files on this disk will be lost. Ochre OS is then installed on it."));
+        let q = format!(
+            "{} {} ({})?\n{}",
+            tr("Erase everything on"),
+            d.name,
+            ops::size(d.bytes()),
+            tr("All files on this disk will be lost. Ochre OS is then installed on it.")
+        );
         if !dialog::confirm(&tr("Install Ochre OS"), &q) {
             log(&format!("cancelled; nothing was written to {}", d.name));
             return;

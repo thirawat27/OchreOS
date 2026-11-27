@@ -54,7 +54,7 @@ the whole suite.
 
 | Case | Kind | What it shows |
 |---|---|---|
-| `boot` | core | boots to the desktop; the self-test passes; `/home` mounts; IPv6 link-local |
+| `boot` | core | boots to the desktop; the self-test passes (with the C library test); `/home` mounts; IPv6 link-local; no crash report is written (the self-test's deliberate crashes are marked as expected) |
 | `edge-runtime` | edge | the system-call edge cases again while the desktop is running |
 | `stress` | core | 25 s of 8 threads (heap, mmap, futexes, FP, files) plus children spawned and killed |
 | `persist-reboot` | core | a file written in `/home` survives a clean reboot; `e2fsck` is clean |
@@ -88,6 +88,7 @@ the whole suite.
 | `install-refusals` | core | a 64 MiB disk is too small and the /home disk is in use, so nothing can be chosen; Esc goes on to the desktop; the small disk is untouched |
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
+| `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
 ### What the self-test covers
 
@@ -147,6 +148,25 @@ gives 0 bytes, a read-only descriptor cannot write, a second writer gets `EBUSY`
 files (`BOOT_FILE`): the kernel starts with the ELF magic, reads at or past the end give
 nothing, unknown files `EINVAL`. The kernel also probes every disk when it appears: reads
 past the end, with an overflowing LBA or of a partial sector must fail (`range checks ok`).
+
+The C library (`capps/ctest/ctest.c`, built when clang is installed; without it the
+self-test says `no C programs in this build`): about 260 checks in twelve groups, each
+reported (`ctest: memory ok`): strings and character classes (also outside `unsigned
+char`); `strtol`/`strtod` with overflow (`ERANGE`), bad bases (`EINVAL`) and no digits;
+`malloc` of impossible sizes and alignments (`ENOMEM`, `EINVAL`, the old block kept by a
+failed `realloc`); `printf` conversions (exact `%f`, `%e`, `%g`, `%a`, `long double`,
+truncation, a 99999999-wide field gives `EOVERFLOW`, a NULL format `EINVAL`) and `scanf`
+(scan sets, `%n`, EOF on empty input, partial matches); streams (wrong modes `EINVAL`,
+missing files `ENOENT`, writing a read stream sets the error, foreign `FILE` pointers
+`EBADF`); POSIX files (descriptors that are not open, unknown flags, seeks before the start
+or past 2^63, `O_EXCL`, `ENOTDIR`, `EISDIR`, `ENOTEMPTY`, `ERANGE` from a small `getcwd`
+buffer, links and `realpath`); time (the calendar around 1970 and leap days, `strftime`
+that does not fit, bad `nanosleep` and clock ids); mathematics (`EDOM`, `ERANGE` with
+arguments the compiler cannot fold); `setjmp`, `sigsetjmp` and signals (handlers, blocked
+and then delivered, `SIGKILL` and bad numbers refused); the environment, the "C" locale
+and `getopt`; and `posix_spawn` with exit statuses, a pipe as the child's stdout, children
+that crash (`SIGSEGV`), abort or fail an `assert` (`SIGABRT`), `ECHILD`, `ENOENT`, and
+`fork`/`exec`/`system` refused with `ENOSYS`.
 
 And the system-call edge cases (`apps/selftest/src/edge.rs`, also `selftest edge`):
 
@@ -252,5 +272,11 @@ Tips:
   bits, `chmod`/`chown` refusals).
 - `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
+- `libs/cmath`: every function of `math.h` against the host's C library over 200 000
+  arguments each (spread over all binades, huge arguments for the trigonometric
+  functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed
+  zeros, infinities, NaN, poles); reference values for `erf`, `erfc`, `tgamma`,
+  `lgamma`; series that must end for every argument (`erf(0)` used to loop); exact
+  `fmod`, `floor`, `rint`, `scalbn`; `long double` conversions.
 
 Tests that need a tool that is not installed print `skipping` and pass.

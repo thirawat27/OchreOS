@@ -116,7 +116,7 @@ fn poll(vmm: Vmm, mouse: bool, mut display: bool) {
                 crate::input::mouse_abs(pos.0, pos.1, 0);
             }
         }
-        if display && tick % 33 == 0 {
+        if display && tick.is_multiple_of(33) {
             match vmm.request(REQ_GET_DISPLAY_CHANGE2, &[0, 0, 0, 0, 0]) {
                 Some(d) => {
                     let (w, h) = (d[0], d[1]);

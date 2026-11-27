@@ -1,3 +1,3 @@
 about: Boots to the desktop; self-test passes (isolation, W^X, pipes, syscall edge cases); /home mounts; IPv6 comes up
 markers: selftest: PASS | on /home | net: IPv6 link-local
-forbidden: selftest: FAIL | killed: panic | range checks FAILED
+forbidden: selftest: FAIL | killed: panic | range checks FAILED | recovery: crash report

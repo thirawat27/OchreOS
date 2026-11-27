@@ -13,6 +13,9 @@
 //!   put     [--arch A] FILE... DEST          copy host files into /home on the data disk
 //!   cat     [--arch A] PATH                  print a file from /home on the data disk
 //!   new-app NAME                             scaffold an application crate
+//!   lint                                     what CI checks before building: rustfmt, clippy on the kernel (both arches)
+//!   cc      [--arch A] [-o OUT] FILE.c... [-- clang options]
+//!                                            compile a C program for Ochre (docs/C.md)
 //!   clean
 //!
 //! Environment for `run` / `test` (see `qemu::Machine` and `qemu::Check`):
@@ -25,6 +28,7 @@
 //! On Windows the Linux image tools (mtools, xorriso, e2fsprogs, cc) run in
 //! WSL; cargo and QEMU run natively (see `tools/hostcmd`).
 
+mod cc;
 mod fixtures;
 mod image;
 mod qemu;
@@ -102,6 +106,8 @@ pub struct Opts {
     pub list: bool,
     /// `suite`: use the images already in build/.
     pub no_build: bool,
+    /// `cc`: the program to write.
+    pub out: String,
 }
 
 impl Default for Opts {
@@ -126,6 +132,7 @@ impl Default for Opts {
             skip: vec![],
             list: false,
             no_build: false,
+            out: String::new(),
         }
     }
 }
@@ -202,6 +209,58 @@ pub fn build_dir() -> PathBuf {
 }
 
 /// Run a command; exit with an error message if it cannot start or fails.
+/// `cargo gom lint`: the checks CI runs before anything is built, so a push
+/// does not fail on them.
+fn lint() {
+    let mut c = Command::new("cargo");
+    c.current_dir(root()).args(["fmt", "--all", "--check"]);
+    run_cmd(&mut c);
+    for a in Arch::ALL {
+        let mut c = Command::new("cargo");
+        c.current_dir(root()).args(["clippy", "-p", "kernel", "--target", a.kernel_target(), "--release", "--", "-D", "warnings"]);
+        run_cmd(&mut c);
+    }
+    println!("lint: ok (rustfmt, clippy on the kernel for x86_64 and aarch64)");
+}
+
+/// `cargo gom cc`: build the C library, then compile and link the files.
+fn cc_command(o: &Opts) {
+    if o.positional.is_empty() {
+        eprintln!("usage: cargo gom cc [--arch A] [-o OUT] FILE.c... [-- clang options]");
+        exit(2);
+    }
+    if !cc::available() {
+        eprintln!("clang and ld.lld are needed (on Windows: inside WSL)");
+        exit(1);
+    }
+    let srcs: Vec<PathBuf> = o.positional.iter().map(PathBuf::from).collect();
+    for a in o.arches() {
+        let mut c = Command::new("cargo");
+        c.current_dir(root()).args(["build", "-p", "clib", "--target", a.user_target()]);
+        if o.release {
+            c.arg("--release");
+        }
+        c.env("RUSTFLAGS", image::user_rustflags(a));
+        run_cmd(&mut c);
+        let stem = srcs[0].file_stem().and_then(|s| s.to_str()).unwrap_or("a.out").to_string();
+        let out = if o.out.is_empty() {
+            build_dir().join(format!("c-{}", a.name())).join(stem)
+        } else if o.all_arch {
+            PathBuf::from(format!("{}-{}", o.out, a.name()))
+        } else {
+            PathBuf::from(&o.out)
+        };
+        if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if let Err(e) = cc::build(a, o.release, &srcs, &out, &o.extra) {
+            eprintln!("{e}");
+            exit(1);
+        }
+        println!("built {} ({}); copy it to /home/apps with: cargo gom put --arch {} {} /apps/", out.display(), a.name(), a.name(), out.display());
+    }
+}
+
 pub fn run_cmd(cmd: &mut Command) {
     let status = cmd.status().unwrap_or_else(|e| {
         eprintln!("failed to run {:?}: {e}", cmd.get_program());
@@ -254,6 +313,7 @@ fn parse_opts(args: &[String]) -> Opts {
             "--skip" => o.skip = split_list(&val()),
             "--list" => o.list = true,
             "--no-build" => o.no_build = true,
+            "-o" | "--out" => o.out = val(),
             "--" => {
                 o.extra = args[i + 1..].to_vec();
                 break;
@@ -275,7 +335,7 @@ fn parse_opts(args: &[String]) -> Opts {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().cloned() else {
-        println!("usage: cargo gom <build|run|debug|test|suite|image|disk|put|cat|new-app|clean> [options]");
+        println!("usage: cargo gom <build|run|debug|test|suite|lint|image|disk|put|cat|cc|new-app|clean> [options]");
         println!("see gom/src/main.rs for options");
         exit(0)
     };
@@ -303,6 +363,8 @@ fn main() {
                 image::make_data_disk(a, opts.force);
             }
         }
+        "cc" => cc_command(&opts),
+        "lint" => lint(),
         "put" => {
             let Some((dst, srcs)) = opts.positional.split_last().filter(|(_, s)| !s.is_empty()) else {
                 eprintln!("usage: cargo gom put [--arch A] FILE... DEST");

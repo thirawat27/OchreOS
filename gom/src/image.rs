@@ -37,6 +37,20 @@ pub fn app_names() -> Vec<String> {
     v
 }
 
+/// RUSTFLAGS for everything built for the application target (the same for
+/// every build, so Cargo's cache is shared).
+pub fn user_rustflags(arch: Arch) -> String {
+    let ld = root().join(format!("libs/rt/link-{}.ld", arch.name()));
+    let mut flags = format!("-C link-arg=-T{} -C relocation-model=static -C force-frame-pointers=yes", ld.display());
+    match arch {
+        Arch::X86_64 => {
+            flags.push_str(" -C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-nostdlib -C link-self-contained=no")
+        }
+        Arch::Aarch64 => flags.push_str(" -C target-feature=+neon"),
+    }
+    flags
+}
+
 pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     let names = app_names();
     if names.is_empty() {
@@ -44,7 +58,6 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     }
     let r = root();
     let target = arch.user_target();
-    let ld = r.join(format!("libs/rt/link-{}.ld", arch.name()));
     let mut c = Command::new("cargo");
     c.current_dir(&r).arg("build").arg("--target").arg(target);
     if release {
@@ -53,14 +66,9 @@ pub fn build_apps(arch: Arch, release: bool) -> Vec<(String, PathBuf)> {
     for n in &names {
         c.arg("-p").arg(n);
     }
-    let mut flags = format!("-C link-arg=-T{} -C relocation-model=static -C force-frame-pointers=yes", ld.display());
-    match arch {
-        Arch::X86_64 => {
-            flags.push_str(" -C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld -C link-arg=-nostdlib -C link-self-contained=no")
-        }
-        Arch::Aarch64 => flags.push_str(" -C target-feature=+neon"),
-    }
-    c.env("RUSTFLAGS", flags);
+    // The C library (libc.a) for the C programs.
+    c.arg("-p").arg("clib");
+    c.env("RUSTFLAGS", user_rustflags(arch));
     run_cmd(&mut c);
     let out = target_dir().join(target).join(profile(release));
     names.into_iter().flat_map(|n| bin_names(&r.join("apps").join(&n), &n)).map(|b| (b.clone(), out.join(&b))).collect()
@@ -463,7 +471,8 @@ fn mcopy(spec: &str, src: &Path, dst: &str) {
 
 pub fn build_all(arch: Arch, o: &Opts) {
     let k = build_kernel(arch, o.release);
-    let apps = build_apps(arch, o.release);
+    let mut apps = build_apps(arch, o.release);
+    apps.extend(crate::cc::build_programs(arch, o.release));
     let b = build_dir();
     fs::copy(&k, b.join(format!("kernel-{}", arch.name()))).unwrap();
     build_initrd(arch, &apps);

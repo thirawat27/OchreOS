@@ -411,10 +411,8 @@ impl OpenFile {
             abi::seek::END => self.inode.stat().size as i64,
             _ => return Err(-err::EINVAL),
         };
-        let n = base + off;
-        if n < 0 {
-            return Err(-err::EINVAL);
-        }
+        // An offset that overflows is as invalid as a negative one.
+        let n = base.checked_add(off).filter(|&n| n >= 0).ok_or(-err::EINVAL)?;
         *o = n as u64;
         Ok(*o)
     }

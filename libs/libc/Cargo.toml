@@ -1,0 +1,19 @@
+[package]
+name = "clib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The C library for programs written in C: `libc.a`, linked with the
+# headers in `include/` (see docs/C.md).
+[lib]
+name = "c"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../rt" }
+cmath = { path = "../cmath" }

@@ -8,21 +8,26 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# A newer push to the same branch replaces a run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   host-tests:
     name: Host tests (libraries, build tool)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Install host tools (mtools, dosfstools, e2fsprogs)
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools e2fsprogs
+      - uses: actions/checkout@v5
+      - name: Install host tools (mtools, dosfstools, e2fsprogs, sfdisk)
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools e2fsprogs fdisk
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p sha256 -p tls -p hostcmd -p gom
+        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p tls -p hostcmd -p gom
 
   boot:
     name: Boot cases (${{ matrix.arch }})
@@ -32,7 +37,7 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install QEMU, firmware and image tools
         run: |
           sudo apt-get update
@@ -47,10 +52,10 @@ jobs:
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
           --skip host-unit-tests
-          --only boot,edge-runtime,stress,power-cut,home-repair,usb-repair,app-crash,http-hostile,tls,recovery-boot
+          --only boot,edge-runtime,stress,power-cut,home-repair,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc
       - name: Upload logs and screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: suite-${{ matrix.arch }}
           path: |

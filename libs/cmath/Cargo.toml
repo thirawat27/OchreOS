@@ -1,0 +1,9 @@
+[package]
+name = "cmath"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The C library's mathematics (`math.h`) as plain functions, so they can be
+# tested on the host against its own math library (tests/accuracy.rs).
+[dependencies]

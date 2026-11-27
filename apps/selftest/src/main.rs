@@ -5,10 +5,10 @@
 
 extern crate alloc;
 
+mod disks;
 mod edge;
 mod files;
 mod locals;
-mod disks;
 mod perms;
 mod polls;
 mod ptys;
@@ -475,6 +475,12 @@ fn orchestrate() -> i32 {
     }
     for (name, ok) in disks::checks() {
         check(name, ok);
+    }
+    // The C library's test program (capps/ctest; built only where clang is installed).
+    if rt::fs::exists("/sys/apps/ctest") {
+        check("C library (ctest)", proc::spawn("/sys/apps/ctest", &[]).and_then(proc::wait) == Ok(0));
+    } else {
+        println!("selftest: no C programs in this build (clang missing); C library not checked");
     }
     check("ACPI power info consistent", power_info_consistent());
     if rt::audio::info().present != 0 {

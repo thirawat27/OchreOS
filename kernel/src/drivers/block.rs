@@ -28,7 +28,7 @@ pub trait BlockDevice: Send + Sync {
 /// Whether a request of `len` bytes at `lba` is whole sectors and ends inside
 /// a device of `sectors` sectors (without overflowing).
 pub fn in_range(lba: u64, len: usize, sectors: u64) -> bool {
-    len % 512 == 0 && lba.checked_add(len as u64 / 512).is_some_and(|e| e <= sectors)
+    len.is_multiple_of(512) && lba.checked_add(len as u64 / 512).is_some_and(|e| e <= sectors)
 }
 
 /// A window onto part of another device.
@@ -156,7 +156,7 @@ struct RawDisk {
 
 impl RawDisk {
     fn span(&self, off: u64, len: usize) -> Result<usize, isize> {
-        if off % 512 != 0 || len % 512 != 0 {
+        if !off.is_multiple_of(512) || !len.is_multiple_of(512) {
             return Err(-abi::err::EINVAL);
         }
         let size = self.dev.sectors() * 512;
@@ -221,10 +221,8 @@ fn check_ranges(d: &dyn BlockDevice) {
     let mut two = [0u8; 1024];
     let mut odd = [0u8; 100];
     let n = d.sectors();
-    let ok = d.read(n, &mut one).is_err()
-        && d.read(u64::MAX, &mut one).is_err()
-        && d.read(n.saturating_sub(1), &mut two).is_err()
-        && d.read(0, &mut odd).is_err();
+    let ok =
+        d.read(n, &mut one).is_err() && d.read(u64::MAX, &mut one).is_err() && d.read(n.saturating_sub(1), &mut two).is_err() && d.read(0, &mut odd).is_err();
     if ok {
         klog!("block: {}: range checks ok", d.name());
     } else {

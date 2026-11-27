@@ -34,6 +34,10 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   xHCI USB (keyboard, mouse, tablet, storage, nested hubs, hot-plug), e1000, Realtek
   RTL8139 and RTL8168, Bochs/QEMU VGA mode setting, Intel HDA, AC'97, PS/2, VirtualBox
   guest integration (mouse, display size).
+- **C programs**: a C library written from the C standard and POSIX (`stdio`,
+  `stdlib`, `string`, `math`, `time`, `setjmp`, `signal`, files, directories,
+  `posix_spawn`, ...); C programs build with clang (`cargo gom cc`). See
+  [docs/C.md](docs/C.md).
 - **Self-repair**: a Repair & Recovery app (disk check and repair, system file
   verification, settings reset, crash reports) and a recovery boot entry.
 
@@ -64,7 +68,7 @@ bare-metal targets). Everything else is driven by `cargo gom`.
 
 ```sh
 sudo apt-get install qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 \
-                     xorriso mtools dosfstools e2fsprogs clang python3-cryptography
+                     xorriso mtools dosfstools e2fsprogs clang lld python3-cryptography
 cargo gom run --arch x86_64        # build, then start QEMU with a window
 ```
 
@@ -93,12 +97,14 @@ cargo gom build  --arch all              # kernel + apps + initrd + boot images
 cargo gom run    --arch x86_64 --smp 4 --mem 1G
 cargo gom test   --arch all              # one headless boot test
 cargo gom suite  --arch all              # the whole test suite (see docs/TESTING.md)
+cargo gom lint                           # rustfmt and kernel clippy, as CI checks them
 cargo gom debug  --arch x86_64           # QEMU waits for GDB on :1234
 cargo gom disk   --arch x86_64 --force   # recreate the ext4 /home disk
 cargo gom put    --arch x86_64 a.txt /Documents/   # copy files into /home
 cargo gom cat    --arch x86_64 /Documents/a.txt
 cargo gom image  --board rpi4            # Raspberry Pi 4 SD image (experimental)
 cargo gom new-app hello                  # scaffold an app
+cargo gom cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 ```
 
 Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
@@ -164,6 +170,11 @@ fn main() -> i32 {
 To install an app on a running system, copy its ELF into `/home/apps` (for example from
 a USB stick with Files); the Start menu picks it up within a few seconds.
 
+Programs can also be written in C: `cargo gom cc --arch x86_64 hello.c` builds one
+against Ochre's C library, and folders under `capps/` are built into the system image.
+What the library has and where it differs from other systems (programs start with
+`posix_spawn`, there is no `fork`): [docs/C.md](docs/C.md).
+
 ## Testing
 
 `cargo gom suite --arch all` runs the host unit tests and 21 boot cases (20 on
@@ -177,7 +188,9 @@ ARM machine. See [docs/TESTING.md](docs/TESTING.md).
 
 ```
 kernel/       kernel: arch, memory, scheduler, VFS, drivers, network, audio, window server
-libs/         abi, rt, ui, gfx, text, image, fat, ext4, tls, sha256
+libs/         abi, rt, ui, gfx, text, image, fat, ext4, gpt, aml, tls, sha256,
+              libc (the C library) and cmath (its mathematics)
+capps/        programs written in C
 apps/         the programs
 gom/          the build / run / test tool (cargo gom)
 tools/        hostcmd (Linux tools natively or through WSL), icon and boot-art generators
@@ -200,7 +213,9 @@ How it fits together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - HTTPS: no revocation checks, session resumption or client certificates.
 - A single-user system: processes are isolated from each other's memory, but any
   program may end another, change settings or shut down.
-- Only native Ochre programs run.
+- Only programs built for Ochre run (Rust with `rt`, or C with Ochre's C library);
+  the C library has no threads, sockets or wide characters yet, and Rust programs
+  cannot use `std` yet.
 
 ## Licence
 

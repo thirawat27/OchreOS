@@ -1,16 +1,14 @@
 //! Device drivers.
 
+#[cfg(target_arch = "x86_64")]
+pub mod ac97;
 pub mod ahci;
 pub mod bga;
 pub mod block;
 pub mod e1000;
 pub mod hda;
 #[cfg(target_arch = "x86_64")]
-pub mod ac97;
-#[cfg(target_arch = "x86_64")]
 pub mod ide;
-#[cfg(target_arch = "x86_64")]
-pub mod vbox;
 pub mod nvme;
 pub mod pci;
 #[cfg(target_arch = "x86_64")]
@@ -18,6 +16,8 @@ pub mod ps2;
 pub mod rtl8139;
 pub mod rtl8168;
 pub mod usb;
+#[cfg(target_arch = "x86_64")]
+pub mod vbox;
 pub mod virtio;
 
 pub fn init() {

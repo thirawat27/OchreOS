@@ -174,9 +174,9 @@ impl BlockDevice for IdeDisk {
             for s in 0..k {
                 self.ch.wait_drq()?;
                 let sec = &mut buf[(done + s) * 512..(done + s + 1) * 512];
-                for w in sec.chunks_exact_mut(2) {
+                for w in sec.as_chunks_mut::<2>().0 {
                     let v = unsafe { inw(self.ch.io + DATA) };
-                    w.copy_from_slice(&v.to_le_bytes());
+                    *w = v.to_le_bytes();
                 }
                 self.ch.delay();
             }
@@ -194,8 +194,8 @@ impl BlockDevice for IdeDisk {
             for s in 0..k {
                 self.ch.wait_drq()?;
                 let sec = &buf[(done + s) * 512..(done + s + 1) * 512];
-                for w in sec.chunks_exact(2) {
-                    unsafe { outw(self.ch.io + DATA, u16::from_le_bytes([w[0], w[1]])) };
+                for w in sec.as_chunks::<2>().0 {
+                    unsafe { outw(self.ch.io + DATA, u16::from_le_bytes(*w)) };
                 }
                 self.ch.delay();
             }
@@ -281,11 +281,8 @@ pub fn probe(pci: PciDevice) {
         for slave in [false, true] {
             let Some(w) = identify(&ch, slave) else { continue };
             let lba48 = w[83] & (1 << 10) != 0;
-            let sectors = if lba48 {
-                w[100] as u64 | (w[101] as u64) << 16 | (w[102] as u64) << 32 | (w[103] as u64) << 48
-            } else {
-                w[60] as u64 | (w[61] as u64) << 16
-            };
+            let sectors =
+                if lba48 { w[100] as u64 | (w[101] as u64) << 16 | (w[102] as u64) << 32 | (w[103] as u64) << 48 } else { w[60] as u64 | (w[61] as u64) << 16 };
             if sectors == 0 {
                 continue;
             }
