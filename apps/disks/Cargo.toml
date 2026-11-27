@@ -1,0 +1,16 @@
+[package]
+name = "disks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "disks"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

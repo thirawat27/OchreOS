@@ -16,8 +16,28 @@ mod panels;
 rt::entry!(main);
 
 /// Built-in apps shown in the launcher, in order.
-const BUILTIN: [&str; 13] =
-    ["files", "terminal", "notepad", "browser", "calc", "settings", "paint", "imageview", "wavplay", "taskmgr", "recovery", "mines", "snake"];
+const BUILTIN: [&str; 20] = [
+    "files",
+    "terminal",
+    "notepad",
+    "browser",
+    "calc",
+    "clock",
+    "calendar",
+    "settings",
+    "paint",
+    "imageview",
+    "wavplay",
+    "archives",
+    "disks",
+    "logs",
+    "charmap",
+    "taskmgr",
+    "manual",
+    "recovery",
+    "mines",
+    "snake",
+];
 
 #[derive(Clone)]
 struct AppEntry {

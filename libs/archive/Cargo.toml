@@ -1,0 +1,11 @@
+[package]
+name = "archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Reading and writing zip, tar and gzip archives (the Archives app; written
+# from PKWARE's APPNOTE, POSIX ustar/pax and RFC 1952), with the refusals an
+# archive from anywhere needs: unsafe paths, sizes past a limit, bad checksums.
+[dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

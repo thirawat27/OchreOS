@@ -1,0 +1,17 @@
+[package]
+name = "charmap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "charmap"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
+text = { path = "../../libs/text" }

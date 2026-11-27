@@ -1,0 +1,37 @@
+# Getting started
+Ochre starts at the desktop. The dock at the bottom holds the apps you use most; the button on its left (or the Windows key) opens the Start menu, where typing searches every app and Enter opens the first one.
+Windows have a title bar with minimise, maximise and close buttons. Drag the title bar to move a window, drag its edges to resize it, and double-click the title bar to maximise it.
+The tray at the bottom right shows the keyboard layout (EN or TH), the network, the volume and the clock. Click the clock for a calendar and the other icons for quick settings.
+
+# Keyboard
+Windows key: Start menu. Type to search, Enter opens.
+Alt+Tab: switch between windows.
+Windows key+Up: maximise or restore the active window.
+Ctrl+Alt+Delete: Task Manager.
+PrintScreen: take a screenshot (saved in Pictures).
+~ (tilde): switch between English and Thai typing.
+In text: Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+Z undo, Ctrl+A select all.
+
+# Files and storage
+Your files live in /home: Documents, Pictures, Music and your own folders. The system itself is in /sys and cannot be changed. /tmp is for temporary files and is emptied at every start.
+USB sticks appear in Files under USB. Archives (zip, tar, tar.gz) open in the Archives app, which extracts them into a new folder.
+Disks shows every disk and volume and checks a volume for problems. Repair & Recovery repairs them.
+
+# Apps
+Files, Notepad, Terminal, Browser, Photos, Paint, Music, Calculator, Clock, Calendar, Archives, Disks, System Log, Characters, Task Manager and Settings come with Ochre. Programs copied to /home/apps appear in the Start menu.
+Programs can be written in Rust or in C; see docs/C.md in the source for C.
+
+# Clock and calendar
+Clock shows the time, world clocks, an alarm, a stopwatch and a timer. Alarms and timers ring while Clock is open, also when it is minimised.
+Calendar shows a month at a time; click a day to see its events, and add one with an optional time (HH:MM) and a description. Events are kept in /home/.calendar.
+
+# Users and passwords
+The desktop runs as your account. Some tasks need administrator rights: in the Terminal, sudo runs one command as the administrator after asking for your password. passwd sets or changes your password.
+
+# When something goes wrong
+A program that stops working is closed with a message; the rest of the system goes on, and a crash report is kept (System Log shows them).
+If the system does not start normally, choose "Ochre (recovery)" or "Ochre (safe mode)" in the boot menu. Repair & Recovery checks and repairs disks, verifies the system files and resets settings.
+System Log shows what the system has been doing; save it to a file to share it.
+
+# Languages
+Settings > Language switches the interface between English and Thai. Text in other scripts, such as Russian, Greek, Chinese, Japanese and Korean, is shown with the system fonts; Characters lists what they contain.

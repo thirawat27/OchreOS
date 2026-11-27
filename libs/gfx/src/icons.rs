@@ -52,12 +52,26 @@ pub enum Icon {
     Launcher,
     Grid,
     Recovery,
+    Clock,
+    Calendar,
+    Archive,
+    Drives,
+    Logs,
+    Characters,
+    Manual,
 }
 
 /// Icon for an application name (the ELF file name).
 pub fn for_app(name: &str) -> Icon {
     match name {
         "files" => Icon::Files,
+        "clock" => Icon::Clock,
+        "calendar" => Icon::Calendar,
+        "archives" => Icon::Archive,
+        "disks" => Icon::Drives,
+        "logs" => Icon::Logs,
+        "charmap" => Icon::Characters,
+        "manual" => Icon::Manual,
         "terminal" => Icon::Terminal,
         "notepad" => Icon::Notepad,
         "calc" => Icon::Calculator,
@@ -120,6 +134,13 @@ pub fn file_name(icon: Icon) -> &'static str {
         Icon::Stop => "g-stop",
         Icon::Grid => "g-grid",
         Icon::Recovery => "recovery",
+        Icon::Clock => "clock",
+        Icon::Calendar => "calendar",
+        Icon::Archive => "archives",
+        Icon::Drives => "disks",
+        Icon::Logs => "logs",
+        Icon::Characters => "charmap",
+        Icon::Manual => "manual",
     }
 }
 
@@ -410,6 +431,55 @@ pub fn app_name(app: &str, lang: u32) -> &str {
                 "ซ่อมแซมและกู้คืน"
             } else {
                 "Repair & Recovery"
+            }
+        }
+        "clock" => {
+            if th {
+                "นาฬิกา"
+            } else {
+                "Clock"
+            }
+        }
+        "calendar" => {
+            if th {
+                "ปฏิทิน"
+            } else {
+                "Calendar"
+            }
+        }
+        "archives" => {
+            if th {
+                "ไฟล์บีบอัด"
+            } else {
+                "Archives"
+            }
+        }
+        "disks" => {
+            if th {
+                "ดิสก์"
+            } else {
+                "Disks"
+            }
+        }
+        "logs" => {
+            if th {
+                "บันทึกระบบ"
+            } else {
+                "System Log"
+            }
+        }
+        "charmap" => {
+            if th {
+                "ตัวอักษร"
+            } else {
+                "Characters"
+            }
+        }
+        "manual" => {
+            if th {
+                "ช่วยเหลือ"
+            } else {
+                "Help"
             }
         }
         other => other,

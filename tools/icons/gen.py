@@ -168,6 +168,60 @@ ICONS["taskmgr"] = app("#2ad6b0", "#0b7c99", (
     '<path d="M64 168 L96 136 L124 150 L156 102 L192 118" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
     '<circle cx="156" cy="102" r="10" fill="#ffffff"/>'))
 
+# Clock: a white face with hands.
+ICONS["clock"] = app("#ffb35c", "#e0561f", (
+    '<circle cx="128" cy="128" r="80" fill="url(#face)"/>'
+    + "".join(f'<rect x="125" y="56" width="6" height="16" rx="3" fill="#5b6270" transform="rotate({a} 128 128)"/>' for a in range(0, 360, 30))
+    + '<path d="M128 128 L128 80" stroke="#2b2f36" stroke-width="10" stroke-linecap="round"/>'
+    '<path d="M128 128 L164 146" stroke="#2b2f36" stroke-width="8" stroke-linecap="round"/>'
+    '<path d="M128 128 L96 176" stroke="#ff5a36" stroke-width="4" stroke-linecap="round"/>'
+    '<circle cx="128" cy="128" r="9" fill="#ff5a36"/>'),
+    lin("face", "#ffffff", "#eef1f6", 0, 0, 0, 1))
+
+# Calendar: a page with a red band and a date.
+ICONS["calendar"] = app("#ff8b8b", "#d7263d", (
+    '<rect x="58" y="62" width="140" height="140" rx="18" fill="#ffffff"/>'
+    '<path d="M58 80 Q58 62 76 62 H180 Q198 62 198 80 V100 H58 Z" fill="#ff4b55"/>'
+    + "".join(f'<rect x="{x}" y="50" width="10" height="28" rx="5" fill="#5b6270"/>' for x in (88, 158))
+    + "".join(f'<rect x="{78 + c * 26}" y="{116 + r * 24}" width="18" height="14" rx="4" fill="{"#ff4b55" if (r, c) == (1, 2) else "#c9ced8"}"/>' for r in range(3) for c in range(4))))
+
+# Archives: a box with a zipper.
+ICONS["archives"] = app("#c99b6d", "#7a4b2a", (
+    '<path d="M60 92 L128 64 L196 92 L196 176 L128 204 L60 176 Z" fill="url(#box)"/>'
+    '<path d="M60 92 L128 120 L196 92" fill="none" stroke="#8a5a34" stroke-width="5"/>'
+    '<path d="M128 120 V204" stroke="#8a5a34" stroke-width="5"/>'
+    + "".join(f'<rect x="{122 if i % 2 else 128}" y="{126 + i * 10}" width="6" height="6" fill="#5b3a22"/>' for i in range(7))),
+    lin("box", "#f3d6a8", "#d6a96e", 0, 0, 0, 1))
+
+# Disks: a drive with a light.
+ICONS["disks"] = app("#8fa3bf", "#3c4b63", (
+    '<rect x="52" y="92" width="152" height="76" rx="16" fill="url(#drive)"/>'
+    '<rect x="68" y="146" width="80" height="8" rx="4" fill="#9aa4b4"/>'
+    '<circle cx="180" cy="150" r="7" fill="#4ade80"/>'),
+    lin("drive", "#ffffff", "#c9d1dd", 0, 0, 0, 1))
+
+# System Log: lines of text in a document with a magnifier.
+ICONS["logs"] = app("#7c8db5", "#2e3a5c", (
+    '<rect x="62" y="52" width="116" height="152" rx="14" fill="#ffffff"/>'
+    + "".join(f'<rect x="78" y="{y}" width="{w}" height="8" rx="4" fill="{c}"/>' for y, w, c in [(76, 70, "#a7b0be"), (96, 84, "#a7b0be"), (116, 60, "#ff6b6b"), (136, 76, "#a7b0be"), (156, 50, "#a7b0be")])
+    + '<circle cx="168" cy="166" r="26" fill="none" stroke="#2b2f36" stroke-width="10"/>'
+    '<path d="M186 184 L210 208" stroke="#2b2f36" stroke-width="12" stroke-linecap="round"/>'))
+
+# Characters: letters of several scripts.
+ICONS["charmap"] = app("#6dd3c7", "#18807a", (
+    '<rect x="56" y="56" width="144" height="144" rx="20" fill="#ffffff" fill-opacity=".95"/>'
+    '<text x="92" y="122" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="bold" fill="#18807a" text-anchor="middle">A</text>'
+    '<text x="164" y="122" font-family="DejaVu Sans, sans-serif" font-size="56" font-weight="bold" fill="#e0561f" text-anchor="middle">Ж</text>'
+    '<text x="92" y="186" font-family="DejaVu Sans, sans-serif" font-size="52" font-weight="bold" fill="#5a3df0" text-anchor="middle">Ω</text>'
+    '<text x="164" y="186" font-family="DejaVu Sans, sans-serif" font-size="52" font-weight="bold" fill="#d7263d" text-anchor="middle">ก</text>'))
+
+# Manual (help): a book with a question mark.
+ICONS["manual"] = app("#7aa7ff", "#3a4fd6", (
+    '<path d="M64 70 Q96 58 128 72 Q160 58 192 70 V194 Q160 182 128 196 Q96 182 64 194 Z" fill="url(#pages)"/>'
+    '<path d="M128 72 V196" stroke="#c9ced8" stroke-width="4"/>'
+    '<text x="128" y="160" font-family="DejaVu Sans, sans-serif" font-size="84" font-weight="bold" fill="#3a4fd6" text-anchor="middle">?</text>'),
+    lin("pages", "#ffffff", "#e6eaf1", 0, 0, 0, 1))
+
 # Repair & Recovery: a shield with a wrench.
 ICONS["recovery"] = app("#5ee0a8", "#14806a", (
     '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'

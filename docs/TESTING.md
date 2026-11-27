@@ -89,6 +89,7 @@ the whole suite.
 | `install-cancel` | core | answering No to "Erase everything" writes nothing |
 | `audio-ac97` | compatibility | the self-test's tone through an AC'97 controller (x86_64) reaches the recorded output |
 | `graphics-perf` | core | windows open, maximise and switch with Alt+Tab; `selftest wmstats` logs the compositor's frames and time per frame (drawing, present, flush), pixels and hidden areas; the self-test checks that the vector pixel conversion equals the per-pixel formula |
+| `everyday-apps` | core | the command-line modes of Clock, Calendar, Archives, System Log, Disks, Characters and Help: valid input works, and impossible times and dates, events without text, missing events, non-archives, files that already exist, unmounted volumes, surrogate code points and empty searches are refused; a Clock timer runs out on screen |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
 ### What the self-test covers
@@ -278,6 +279,12 @@ Tips:
   bits, `chmod`/`chown` refusals).
 - `gom`: command line, case files, QMP JSON escaping, screenshot and WAV analysis.
 - `tools/hostcmd`: Windows → WSL path translation.
+- `libs/archive`: zip, tar, tar.gz and gzip written by `zip`, `tar` and `gzip` read
+  back; ours accepted by `unzip -t`, `tar` and `gzip -t`; names with `..`, absolute
+  paths and drive letters refused (also from archives made by Python's zipfile and
+  tarfile); a 50 MB zip bomb and too many entries stop at the limits; every
+  truncation and 3000 single-byte changes of each kind give errors, never a panic;
+  bad CRCs and header sums; encrypted entries refused.
 - `libs/cmath`: every function of `math.h` against the host's C library over 200 000
   arguments each (spread over all binades, huge arguments for the trigonometric
   functions), worst error at most 1–3 ulps; the special values of C11 Annex F (signed

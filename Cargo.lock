@@ -52,6 +52,23 @@ name = "aml"
 version = "0.1.0"
 
 [[package]]
+name = "archive"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+]
+
+[[package]]
+name = "archives"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "archive",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -112,6 +129,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -151,6 +177,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "charmap"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -168,6 +204,15 @@ dependencies = [
  "abi",
  "cmath",
  "rt",
+]
+
+[[package]]
+name = "clock"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
 ]
 
 [[package]]
@@ -355,6 +400,15 @@ dependencies = [
  "crypto-common",
  "ctutils",
  "zeroize",
+]
+
+[[package]]
+name = "disks"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
 ]
 
 [[package]]
@@ -637,10 +691,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
 
 [[package]]
+name = "logs"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "manual"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
 
 [[package]]
 name = "mines"

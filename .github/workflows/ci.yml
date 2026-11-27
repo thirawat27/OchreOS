@@ -8,11 +8,6 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
-# A newer push to the same branch replaces a run still in progress.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   host-tests:
     name: Host tests (libraries, build tool)
@@ -20,14 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install host tools (mtools, dosfstools, e2fsprogs, sfdisk)
-        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools e2fsprogs fdisk
+        run: sudo apt-get update && sudo apt-get install -y mtools dosfstools e2fsprogs fdisk zip unzip
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all --check
       - name: Unit and interoperability tests
-        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p tls -p hostcmd -p gom
+        run: cargo test -p abi -p gfx -p text -p image -p fat -p ext4 -p gpt -p sha256 -p aml -p cmath -p archive -p tls -p hostcmd -p gom
 
   boot:
     name: Boot cases (${{ matrix.arch }})
@@ -49,10 +44,14 @@ jobs:
       - name: Clippy (kernel)
         run: cargo clippy -p kernel --target ${{ matrix.arch == 'x86_64' && 'x86_64-unknown-none' || 'aarch64-unknown-none-softfloat' }} --release -- -D warnings
       - name: Suite (core, incident and security cases)
+        # A hang fails the step (logs are still uploaded) instead of running for hours.
+        timeout-minutes: 45
+        env:
+          OCHRE_ACCEL: tcg
         run: >
           cargo gom suite --arch ${{ matrix.arch }} --timeout 240
           --skip host-unit-tests
-          --only boot,edge-runtime,stress,power-cut,home-repair,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc
+          --only boot,edge-runtime,stress,power-cut,home-repair,usb-repair,app-crash,http-hostile,tls,recovery-boot,libc,everyday-apps
       - name: Upload logs and screenshots
         if: always()
         uses: actions/upload-artifact@v5
@@ -62,4 +61,40 @@ jobs:
             build/suite-report.txt
             build/suite-*.log
             build/screen-*.ppm
+          if-no-files-found: warn
+
+  # Information only: the system under KVM (not yet the default). Its result
+  # does not turn CI red while acceleration is being tried out.
+  kvm:
+    name: Boot under KVM (x86_64, informational)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, firmware and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso mtools dosfstools e2fsprogs clang lld
+      - name: Let the runner use /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Boot case under KVM
+        timeout-minutes: 20
+        env:
+          OCHRE_ACCEL: kvm
+        run: cargo gom suite --arch x86_64 --timeout 180 --skip host-unit-tests --only boot
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: suite-kvm
+          path: |
+            build/suite-report.txt
+            build/suite-*.log
           if-no-files-found: warn

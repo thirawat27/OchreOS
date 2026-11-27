@@ -56,6 +56,10 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Calculator, Mines, Snake, 3D Studio | |
 | Screenshot | <kbd>PrintScreen</kbd> saves a 16-bit PNG to `/home/Pictures` |
 | Repair & Recovery | see above |
+| Clock, Calendar | time and date (Buddhist era in Thai), world clocks, alarm, stopwatch, timer; month view with events |
+| Archives | zip, tar, tar.gz: list, extract into a new folder, pack a folder |
+| Disks, System Log | disks and volumes with a check; the kernel log and crash reports with a filter |
+| Characters, Help | every character of a Unicode block, copy one; help pages with search (English and Thai) |
 
 Keys: <kbd>Win</kbd> Start (type to search, <kbd>Enter</kbd> opens) · <kbd>Alt</kbd>+<kbd>Tab</kbd>
 switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
@@ -111,16 +115,18 @@ cargo gom cc     --arch x86_64 hello.c   # compile a C program (docs/C.md)
 
 Options for `run` / `test`: `--gpu std|virtio`, `--disk virtio|ahci|nvme|ide`,
 `--net e1000|virtio|rtl8139|none`, `--audio hda|ac97|virtio|none`, `--headless`, `--timeout <s>`. Environment variables such as
-`OCHRE_USB_HID=1`, `OCHRE_ACCEL=kvm|whpx|hvf` and the boot-test variables are listed in
+`OCHRE_USB_HID=1`, `OCHRE_ACCEL=auto|kvm|whpx|hvf|tcg` and the boot-test variables are listed in
 `gom/src/main.rs`.
 
-Hardware acceleration is used by default when the guest has the host's architecture:
-KVM on Linux (if `/dev/kvm` can be opened), the Windows Hypervisor Platform on Windows
-(turn on the optional Windows feature *Windows Hypervisor Platform*), HVF on macOS.
-QEMU falls back to software emulation (TCG) when the accelerator cannot start;
-`OCHRE_ACCEL=tcg` forces it. Under TCG every instruction is emulated, which is slow for
-the 3D app and makes animations less smooth; the rest of the system is usable. Task
-Manager's Performance tab shows the display's frames per second and time per frame.
+`OCHRE_ACCEL=auto` uses hardware acceleration when the guest has the host's
+architecture: KVM on Linux (if `/dev/kvm` can be opened), the Windows Hypervisor
+Platform on Windows (turn on the optional Windows feature *Windows Hypervisor
+Platform*), HVF on macOS, falling back to software emulation (TCG) when the accelerator
+cannot start; `OCHRE_ACCEL=kvm` (or `whpx`, `hvf`) names one. Without it QEMU emulates
+every instruction (TCG), which is slower for the 3D app and animations; the rest of the
+system is usable. Acceleration becomes the default once the system is tested under it in
+CI. Task Manager's Performance tab shows the display's frames per second and time per
+frame.
 
 ### Boot menu
 

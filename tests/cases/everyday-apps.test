@@ -1,0 +1,83 @@
+about: Everyday apps from the Terminal (their command-line modes) and on screen: Clock checks times and runs a timer, Calendar adds and lists events and refuses impossible dates, Archives packs, lists and extracts and refuses non-archives and existing files, System Log searches, Disks checks /home, Characters looks up code points, Help searches its pages
+arch: all
+markers: selftest: PASS
+after: clock: valid time "07:30" | clock: refused time "25:61" | clock: refused time "7" | calendar: refused date "2026-02-30" | calendar: refused: | calendar: added an event on 2026-12-25 | calendar: 1 events on 2026-12-25 | calendar: refused to remove a missing event | archives: created /tmp/help.zip with 2 files | archives: listed 3 entries of /tmp/help.zip | archives: extracted 2 files to /tmp/out (0 skipped) | archives: refused /tmp/help.zip: /tmp/out/help/en.txt already exists | archives: refused /sys/help/en.txt: not a zip, tar or gzip archive | logs: refused an empty or over-long filter | disks: /home: no problems found | disks: refused to check "/nowhere": not a mounted volume | charmap: U+0E01 covered | charmap: U+4E2D covered | charmap: refused "U+D800" | manual: refused an empty search | clock: timer finished
+forbidden: panic | recovery: crash report | (terminal) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type clock --check 07:30
+key ret
+sleep 1200
+type clock --check 25:61
+key ret
+sleep 1200
+type clock --check 7
+key ret
+sleep 1200
+type calendar --add 2026-02-30 nothing
+key ret
+sleep 1200
+type calendar --add 2026-12-25
+key ret
+sleep 1200
+type calendar --add 2026-12-25 10:00 Party
+key ret
+sleep 1200
+type calendar --list 2026-12-25
+key ret
+sleep 1200
+type calendar --remove 2026-12-25 9
+key ret
+sleep 1200
+type archives --create /tmp/help.zip /sys/help
+key ret
+sleep 2000
+type archives --list /tmp/help.zip
+key ret
+sleep 1500
+type archives --extract /tmp/help.zip /tmp/out
+key ret
+sleep 1500
+type archives --extract /tmp/help.zip /tmp/out
+key ret
+sleep 1500
+type archives --list /sys/help/en.txt
+key ret
+sleep 1500
+type logs --grep
+key ret
+sleep 1500
+type logs --grep archives
+key ret
+sleep 1500
+type disks --check /home
+key ret
+sleep 4000
+type disks --check /nowhere
+key ret
+sleep 1200
+type charmap --info U+0E01
+key ret
+sleep 1500
+type charmap --info U+4E2D
+key ret
+sleep 2500
+type charmap --info U+D800
+key ret
+sleep 1200
+type manual --search
+key ret
+sleep 1200
+type manual --search sudo
+key ret
+sleep 1200
+type clock --timer 2
+key ret
+sleep 5000
+shot everyday-apps
