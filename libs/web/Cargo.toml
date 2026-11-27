@@ -1,0 +1,8 @@
+[package]
+name = "web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HTML and CSS engine: parsing, style, layout and a display list"
+
+[dependencies]
