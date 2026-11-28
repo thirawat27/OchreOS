@@ -1,6 +1,6 @@
 # UX: mouse comfort, a Browser that works, closing the gap with other systems
 
-Date: 2026-11-28. Status: approved approach (A), order agreed; design awaiting approval.
+Date: 2026-11-28. Status: approved by the owner (approach A, order agreed, Browser scope "serious").
 
 ## Intent and the why
 
@@ -160,6 +160,16 @@ Order agreed: Phase 1 (mouse/windows) → Phase 2 (Browser) → Phase 3 (gaps).
 
 - Approach A for the Browser.
 - Mouse and window comfort first, then the Browser, then the other gaps.
+
+## Browser scope: serious
+
+The owner asked for the Browser to be done seriously. So Phase 2 includes
+rebuilding the JavaScript evaluator into one that can suspend (generators,
+`async`/`await` waiting on pending promises, microtask queue per the
+specification), because modern sites and their bundles depend on it. The
+existing limits (steps, depth, objects, string and array sizes) must hold in the
+new evaluator. Even so, heavy web apps are not promised (see Non-goals); the
+measure is ordinary and moderately modern sites.
 
 ## Calls made by the designer (owner may correct)
 
