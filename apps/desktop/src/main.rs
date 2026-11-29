@@ -131,7 +131,7 @@ fn main() -> i32 {
     rt::println!("desktop: ready");
 
     loop {
-        let Some(mut e) = rt::win::event_wait(None) else { continue };
+        let Some(mut e) = ui::next_event(None) else { continue };
         let lid = launcher.win.as_ref().map(|w| w.id());
         if e.kind == ev::QUICK_PANEL {
             let same = matches!((&panel, e.code), (Some(panels::Panel::Quick(_)), 0) | (Some(panels::Panel::Calendar(_)), 1));

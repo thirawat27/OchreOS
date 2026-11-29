@@ -1,0 +1,29 @@
+about: A right-click menu does not swallow its program's other events: the Terminal's menu stays open while the program it runs ends; afterwards the Terminal has noticed and runs commands again
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: (5 items) | expect: ok /home/Documents/menu-events.txt
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest stress 3
+key ret
+sleep 500
+rclick 700 400
+sleep 7000
+key esc
+sleep 1000
+click 700 300
+sleep 500
+type write /home/Documents/menu-events.txt after
+key ret
+sleep 1000
+type run selftest expect /home/Documents/menu-events.txt after
+key ret
+sleep 1500

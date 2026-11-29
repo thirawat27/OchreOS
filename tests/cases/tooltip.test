@@ -1,8 +1,8 @@
-about: Tooltips: resting the pointer on the Browser's Back button shows "Back" under it after a moment; a click hides it
+about: Tooltips: resting the pointer on the Browser's Forward button shows "Forward" under it after a moment; moving straight onto the Back button shows "Back" (leaving one button does not cancel its neighbour's); a click hides it
 arch: all
 machine: usb-hid
 markers: desktop: ready
-after: ui: tooltip "Back"
+after: ui: tooltip "Forward" | ui: tooltip "Back"
 forbidden: panic
 script:
 sleep 3000
@@ -14,6 +14,10 @@ key ret
 wait apps/browser
 sleep 4000
 shot br
+move 276 68
+sleep 100
+move 277 69
+sleep 1500
 move 230 68
 sleep 100
 move 231 69

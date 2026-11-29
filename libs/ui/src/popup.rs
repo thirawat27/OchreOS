@@ -20,7 +20,7 @@ pub fn popup_menu(_click: &Event, items: &[&str]) -> Option<usize> {
     let flags = abi::win::BORDERLESS | abi::win::POPUP | abi::win::TOPMOST | abi::win::NO_TASKBAR | abi::win::GLASS;
     let mut win = Window::with_flags("menu", x, y, w, h, flags);
     let mut choice = None;
-    App::run(&mut win, |win, ev| {
+    App::run_modal(&mut win, |win, ev| {
         let (_, picked) = menu.event(ev);
         if picked.is_some() || (!menu.open && ev.kind != ev::NONE) {
             choice = picked;

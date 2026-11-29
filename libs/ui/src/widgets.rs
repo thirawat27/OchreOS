@@ -83,7 +83,7 @@ impl Button {
             self.tip_hover = hovered(self.rect, e, was);
             match (was, self.tip_hover) {
                 (false, true) => crate::tooltip::hover(tip),
-                (true, false) => crate::tooltip::hide(),
+                (true, false) => crate::tooltip::leave(tip),
                 _ => {}
             }
         }

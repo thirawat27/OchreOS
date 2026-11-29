@@ -1688,15 +1688,21 @@ impl Wm {
                     }
                 }
                 DragKind::Resize(e) => {
-                    let r = gfx::pointer::resize_rect(d.start, e, x - d.ox, y - d.oy, MIN_W, MIN_H);
+                    let top = self.work_area().y;
+                    let r = gfx::pointer::resize_rect_within(d.start, e, x - d.ox, y - d.oy, MIN_W, MIN_H, top);
                     if let Some(w) = self.get(d.id) {
-                        let (cw, ch) = (r.w - 2 * BORDER, r.h - TITLE_H - BORDER);
-                        let (moved, resized) = ((r.x, r.y) != (w.rect.x, w.rect.y), (cw, ch) != (w.cw, w.ch));
-                        if resized {
+                        // No larger than the window's pixel buffer holds.
+                        let max_ch = (w.frames.len() * PAGE_SIZE / 8) as i32 / w.stride.max(1);
+                        let (cw, ch) = ((r.w - 2 * BORDER).min(w.stride), (r.h - TITLE_H - BORDER).min(max_ch));
+                        if (cw, ch) != (w.cw, w.ch) {
                             let _ = self.resize_client(d.id, cw, ch);
                         }
-                        if moved {
-                            self.move_window(d.id, r.x, r.y);
+                    }
+                    // The sides that were not dragged stay put, whatever size it got.
+                    if let Some(w) = self.get(d.id) {
+                        let p = gfx::pointer::place_resized(d.start, e, w.rect.w, w.rect.h);
+                        if (p.x, p.y) != (w.rect.x, w.rect.y) {
+                            self.move_window(d.id, p.x, p.y);
                         }
                     }
                 }
@@ -1818,6 +1824,16 @@ impl Wm {
                 self.raise(id);
                 self.set_focus(Some(id));
                 self.damage_hover(h);
+                // Only the left button presses Close / Maximize / Minimize; the
+                // others act as on the rest of the title bar.
+                if bit != abi::button::LEFT {
+                    self.pressed = Hover::None;
+                    match bit {
+                        abi::button::RIGHT => self.open_sysmenu(id, x, y),
+                        abi::button::MIDDLE => self.lower(id),
+                        _ => {}
+                    }
+                }
                 return;
             }
             Hover::None => {}
@@ -1885,6 +1901,12 @@ impl Wm {
 
     fn mouse_up(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
+        // Drags and pressed title-bar or message buttons belong to the left
+        // button: releasing another one must not finish them.
+        if bit != abi::button::LEFT {
+            self.client_mouse_up(bit);
+            return;
+        }
         let pressed = core::mem::replace(&mut self.pressed, Hover::None);
         if let Some(d) = self.drag.take() {
             if let Some(target) = self.snap.take() {
@@ -1929,6 +1951,12 @@ impl Wm {
             }
             return;
         }
+        self.client_mouse_up(bit);
+    }
+
+    /// A button release for the window holding the pointer capture.
+    fn client_mouse_up(&mut self, bit: u32) {
+        let (x, y) = (self.cx, self.cy);
         if let Some(id) = self.capture {
             if self.buttons == 0 {
                 self.capture = None;

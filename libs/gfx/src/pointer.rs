@@ -105,6 +105,37 @@ pub fn resize_rect(start: Rect, e: Edge, dx: i32, dy: i32, min_w: i32, min_h: i3
     Rect::new(l, t, r - l, b - t)
 }
 
+/// [`resize_rect`], with the top side never above `top` (the top of the
+/// work area: a title bar must stay reachable).
+pub fn resize_rect_within(start: Rect, e: Edge, dx: i32, dy: i32, min_w: i32, min_h: i32, top: i32) -> Rect {
+    let r = resize_rect(start, e, dx, dy, min_w, min_h);
+    if e.has(Edge::TOP) && r.y < top {
+        let b = r.bottom();
+        return Rect::new(r.x, top, r.w, (b - top).max(min_h));
+    }
+    r
+}
+
+/// Where a window resized from `start` by edge `e` goes once its size is
+/// known to be `w` x `h` (it may be smaller than asked, e.g. when its pixel
+/// buffer is full): the sides that were not dragged stay where they were.
+pub fn place_resized(start: Rect, e: Edge, w: i32, h: i32) -> Rect {
+    let x = if e.has(Edge::LEFT) { start.right() - w } else { start.x };
+    let y = if e.has(Edge::TOP) { start.bottom() - h } else { start.y };
+    Rect::new(x, y, w, h)
+}
+
+/// Where a `w` x `h` tooltip goes for the pointer at (px, py) on a
+/// `sw` x `sh` screen: below the pointer's image, or above it when there
+/// is no room below, never on the pointer (it would take the pointer away
+/// from the control it describes).
+pub fn tooltip_place(px: i32, py: i32, w: i32, h: i32, sw: i32, sh: i32) -> (i32, i32) {
+    const BELOW: i32 = 22;
+    const ABOVE: i32 = 6;
+    let y = if py + BELOW + h <= sh { py + BELOW } else { py - ABOVE - h };
+    (px.clamp(0, (sw - w).max(0)), y.max(0))
+}
+
 /// Where a `w` x `h` menu opened at the pointer (px, py) goes on a
 /// `sw` x `sh` screen: right of and below the pointer, flipped to the left
 /// or above when it would not fit, and never off the screen.
@@ -461,6 +492,38 @@ mod tests {
         assert_eq!(menu_place(10, 50, 200, 1000, 1600, 900), (10, 0));
         // Larger than the screen: at the origin.
         assert_eq!(menu_place(5, 5, 2000, 100, 1600, 900), (0, 5));
+    }
+
+    #[test]
+    fn resized_window_keeps_its_fixed_sides() {
+        let s = Rect::new(100, 100, 400, 300);
+        // The window could only grow to 420 x 310 (its buffer is full):
+        // dragging the left / top side must not slide it.
+        assert_eq!(place_resized(s, Edge(Edge::LEFT), 420, 300), Rect::new(80, 100, 420, 300));
+        assert_eq!(place_resized(s, Edge(Edge::TOP | Edge::LEFT), 420, 310), Rect::new(80, 90, 420, 310));
+        assert_eq!(place_resized(s, Edge(Edge::RIGHT | Edge::BOTTOM), 420, 310), Rect::new(100, 100, 420, 310));
+    }
+
+    #[test]
+    fn top_side_stops_at_the_top() {
+        let s = Rect::new(100, 50, 400, 300);
+        let r = resize_rect_within(s, Edge(Edge::TOP), 0, -200, 160, 100, 0);
+        assert_eq!((r.y, r.bottom()), (0, 350));
+        // Other sides are not limited by it.
+        let r = resize_rect_within(s, Edge(Edge::BOTTOM), 0, 40, 160, 100, 0);
+        assert_eq!(r, Rect::new(100, 50, 400, 340));
+    }
+
+    #[test]
+    fn tooltips_never_cover_the_pointer() {
+        // Room below: under the pointer.
+        assert_eq!(tooltip_place(100, 100, 80, 28, 1600, 900), (100, 122));
+        // At the bottom: above the pointer, not on it.
+        let (x, y) = tooltip_place(100, 890, 80, 28, 1600, 900);
+        assert!(y + 28 <= 890 - 2, "tooltip at {x},{y} covers the pointer");
+        // At the right edge: kept on screen.
+        let (x, _) = tooltip_place(1590, 100, 80, 28, 1600, 900);
+        assert_eq!(x, 1520);
     }
 
     #[test]

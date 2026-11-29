@@ -14,6 +14,7 @@ pub mod popup;
 pub mod tooltip;
 pub mod widgets;
 
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
@@ -367,8 +368,29 @@ impl App {
     /// Run an event loop. The handler is called with every event for this
     /// window (and with a synthetic `ev::NONE` event first, for the initial
     /// paint). Return `false` to quit. `CLOSE` quits unless the handler
-    /// sets `win.cancel_close`.
-    pub fn run(win: &mut Window, mut handler: impl FnMut(&mut Window, &Event) -> bool) -> i32 {
+    /// sets `win.cancel_close`. Events for the program's other windows are
+    /// dropped.
+    pub fn run(win: &mut Window, handler: impl FnMut(&mut Window, &Event) -> bool) -> i32 {
+        Self::run_loop(win, false, handler)
+    }
+
+    /// [`run`](Self::run) for a window shown while another loop of the
+    /// program waits (a menu, a dialog): events that are not this window's
+    /// (timers, a child's exit, settings, resizes of the window below...)
+    /// are kept for the loop below instead of being dropped.
+    pub fn run_modal(win: &mut Window, handler: impl FnMut(&mut Window, &Event) -> bool) -> i32 {
+        Self::run_loop(win, true, handler)
+    }
+
+    fn run_loop(win: &mut Window, modal: bool, mut handler: impl FnMut(&mut Window, &Event) -> bool) -> i32 {
+        // The loop below keeps the pointer shape it asked for.
+        let saved_cursor = core::mem::replace(&mut cursor_state().1, abi::cursor::ARROW);
+        let r = Self::loop_body(win, modal, &mut handler);
+        cursor_state().1 = saved_cursor;
+        r
+    }
+
+    fn loop_body(win: &mut Window, modal: bool, handler: &mut impl FnMut(&mut Window, &Event) -> bool) -> i32 {
         let first = Event::default();
         if !handler(win, &first) {
             return 0;
@@ -376,12 +398,20 @@ impl App {
         win.invalidate_all();
         win.present();
         loop {
-            let Some(mut e) = rt::win::event_wait(None) else { continue };
-            if e.window != 0 && e.window != win.id() && e.kind != ev::TIMER && e.kind != ev::SETTINGS_CHANGED && e.kind != ev::CHILD_EXIT {
-                continue;
-            }
+            // A modal loop reads only new events: the ones it kept are for
+            // the loop below (reading them back would only keep them again).
+            let got = if modal { rt::win::event_wait(None) } else { next_event(None) };
+            let Some(mut e) = got else { continue };
             if e.kind == ev::TIMER && e.code == tooltip::TIMER_ID {
                 tooltip::fire();
+                continue;
+            }
+            let ours = e.window == win.id();
+            if modal && !ours {
+                defer(e);
+                continue;
+            }
+            if !ours && e.window != 0 && e.kind != ev::TIMER && e.kind != ev::SETTINGS_CHANGED && e.kind != ev::CHILD_EXIT {
                 continue;
             }
             if matches!(e.kind, ev::MOUSE_DOWN | ev::KEY_DOWN | ev::BLUR | ev::CLOSE | ev::WHEEL) {
@@ -394,11 +424,37 @@ impl App {
             let keep = handler(win, &e);
             show_cursor(win.id());
             win.present();
-            if !keep || (e.kind == ev::CLOSE && e.window == win.id() && !core::mem::take(&mut win.cancel_close)) {
+            if !keep || (e.kind == ev::CLOSE && ours && !core::mem::take(&mut win.cancel_close)) {
                 return 0;
             }
         }
     }
+}
+
+/// Events a modal loop kept for the loop below it.
+static DEFERRED: Global<VecDeque<Event>> = Global(UnsafeCell::new(None));
+
+fn deferred() -> &'static mut VecDeque<Event> {
+    unsafe { (*DEFERRED.0.get()).get_or_insert_with(VecDeque::new) }
+}
+
+/// Keep an event for the loop below a modal one. Pointer and keyboard input
+/// meant for other windows is stale by the time that loop runs and is
+/// dropped; a timer already waiting is not queued twice.
+fn defer(e: Event) {
+    let input = matches!(e.kind, ev::MOUSE_MOVE | ev::MOUSE_DOWN | ev::MOUSE_UP | ev::MOUSE_LEAVE | ev::WHEEL | ev::HWHEEL | ev::KEY_DOWN | ev::KEY_UP);
+    let q = deferred();
+    if input || (e.kind == ev::TIMER && q.iter().any(|d| d.kind == ev::TIMER && d.code == e.code)) || q.len() >= 256 {
+        return;
+    }
+    q.push_back(e);
+}
+
+/// The next event of the program: one a modal loop kept first, else from
+/// the window server (`None` on a timeout). Programs with their own event
+/// loop use this instead of `rt::win::event_wait`.
+pub fn next_event(timeout_ms: Option<u64>) -> Option<Event> {
+    deferred().pop_front().or_else(|| rt::win::event_wait(timeout_ms))
 }
 
 /// Click count (1, 2, 3) of a `MOUSE_DOWN` stamped by [`Window::stamp`]

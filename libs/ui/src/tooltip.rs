@@ -15,7 +15,8 @@ pub const DELAY_MS: u64 = 600;
 struct State {
     /// Text waiting for the delay to pass.
     pending: Option<String>,
-    shown: Option<Window>,
+    /// The tooltip on screen and its text.
+    shown: Option<(String, Window)>,
 }
 
 static STATE: Global<State> = Global(UnsafeCell::new(None));
@@ -31,7 +32,18 @@ pub fn hover(text: &str) {
     rt::win::timer_set(TIMER_ID, DELAY_MS);
 }
 
-/// The pointer left the control, or the user clicked or typed.
+/// The pointer left the control whose tooltip is `text`: hide it if it is
+/// still that control's (moving straight onto a neighbour may already have
+/// armed the neighbour's, which must stay).
+pub fn leave(text: &str) {
+    let st = state();
+    let mine = st.pending.as_deref() == Some(text) || st.shown.as_ref().is_some_and(|(t, _)| t == text);
+    if mine {
+        hide();
+    }
+}
+
+/// The user clicked or typed: no tooltip.
 pub fn hide() {
     let st = state();
     if st.pending.take().is_some() {
@@ -47,7 +59,7 @@ pub fn fire() {
     let Some(text) = st.pending.take() else { return };
     let (w, h) = (measure(&text) + 20, crate::line_height() + 10);
     let s = rt::win::screen_info();
-    let (x, y) = gfx::pointer::menu_place(s.cursor_x, s.cursor_y + 22, w, h, s.width as i32, s.height as i32);
+    let (x, y) = gfx::pointer::tooltip_place(s.cursor_x, s.cursor_y, w, h, s.width as i32, s.height as i32);
     // Not glass: a plain borderless window is blended, so the pill keeps
     // its own round ends without the glass backdrop around them.
     let flags = abi::win::BORDERLESS | abi::win::TOPMOST | abi::win::NO_TASKBAR | abi::win::NO_FOCUS;
@@ -63,5 +75,5 @@ pub fn fire() {
     }
     win.present_all();
     rt::log(&alloc::format!("ui: tooltip \"{}\"", text));
-    st.shown = Some(win);
+    st.shown = Some((text, win));
 }

@@ -36,4 +36,4 @@ sleep 1500
 key ret
 sleep 1500
 shot files-after
-changed files files-after 470 280 400 40
+changed files files-after 460 140 740 460

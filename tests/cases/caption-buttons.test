@@ -1,0 +1,26 @@
+about: Only the left button presses a window's Close / Maximize / Minimize: a right click on the Terminal's Close button opens the window menu instead (Escape closes it) and the Terminal stays open and usable
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: wm: window menu for | expect: ok /home/Documents/still.txt
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+rclick 1068 73
+sleep 1000
+key esc
+sleep 800
+click 700 300
+sleep 500
+type write /home/Documents/still.txt alive
+key ret
+sleep 1000
+type run selftest expect /home/Documents/still.txt alive
+key ret
+sleep 1500

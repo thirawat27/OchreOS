@@ -30,7 +30,7 @@ pub fn message(title: &str, text: &str, icon: Icon, buttons: &[&str]) -> usize {
         })
         .collect();
     let mut result = buttons.len().saturating_sub(1);
-    App::run(&mut win, |win, e| {
+    App::run_modal(&mut win, |win, e| {
         for (i, b) in btns.iter_mut().enumerate() {
             if b.event(e) {
                 result = i;
@@ -83,7 +83,7 @@ pub fn input(title: &str, prompt: &str, default: &str) -> Option<String> {
     let mut ok = Button::new(w - 220, h - 50, 96, 34, &tr("OK")).primary();
     let mut cancel = Button::new(w - 116, h - 50, 96, 34, &tr("Cancel"));
     let mut result = None;
-    App::run(&mut win, |win, e| {
+    App::run_modal(&mut win, |win, e| {
         tb.event(e);
         if ok.event(e) || tb.submitted(e) {
             result = Some(tb.text().to_string());
@@ -163,7 +163,7 @@ pub fn file_dialog(title: &str, start: &str, exts: &[&str], save: bool, default_
     };
     fill(&mut list, &entries);
     let mut result = None;
-    App::run(&mut win, |win, e| {
+    App::run_modal(&mut win, |win, e| {
         let mut go: Option<String> = None;
         let mut accept: Option<String> = None;
         if nav.event(e) {
