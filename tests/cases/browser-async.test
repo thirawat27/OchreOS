@@ -24,7 +24,7 @@ sleep 100
 type xyz
 sleep 700
 shot typing-after
-changed typing-before typing-after 420 55 400 30
+changed typing-before typing-after 420 91 400 30
 wait browser: image http://${HOST_IP}:${HTTP_PORT}/slow.png
 key ctrl+l
 sleep 300

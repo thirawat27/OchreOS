@@ -1,0 +1,43 @@
+about: Tabs in the Browser: Ctrl+T opens a tab, a middle click on a link opens it in a new tab, Ctrl+Tab switches, Ctrl+W closes; closing the last tab leaves a new-tab page
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: tab opened 2 | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure) | browser: tab opened 3 | browser: tab closed 2 | browser: tab closed 1 | browser: tab closed 0
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+sleep 1000
+shot tabs-index
+mclick 248 270
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+sleep 800
+key ctrl+t
+sleep 1000
+shot tab-new
+key ctrl+tab
+sleep 1000
+shot tab-first
+changed tab-new tab-first 220 120 600 200
+# The address bar shows the first tab's address again: Enter there reloads it.
+click 700 104
+sleep 300
+key ret
+waitn 2 browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+key ctrl+w
+sleep 800
+key ctrl+w
+sleep 800
+key ctrl+w
+sleep 1500
+shot tabs-closed

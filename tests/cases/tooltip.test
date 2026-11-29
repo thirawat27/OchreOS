@@ -14,17 +14,17 @@ key ret
 wait apps/browser
 sleep 4000
 shot br
-move 276 68
+move 276 104
 sleep 100
-move 277 69
+move 277 105
 sleep 1500
-move 230 68
+move 230 104
 sleep 100
-move 231 69
+move 231 105
 sleep 1500
 shot tip
-changed br tip 200 85 140 50
+changed br tip 200 121 140 50
 click 700 500
 sleep 800
 shot tip-gone
-changed tip tip-gone 200 85 140 50
+changed tip tip-gone 200 121 140 50

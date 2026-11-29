@@ -1,14 +1,14 @@
 //! Loader threads: documents, scripts, style sheets and images are fetched
 //! (and images decoded) away from the UI thread, so the window keeps
 //! answering while a page loads. Every job carries the generation of the
-//! load it belongs to; the UI thread drops results of older generations, and
-//! [`Pool::cancel_below`] makes workers skip jobs nobody wants any more.
+//! load it belongs to (each load of each tab has its own); the UI thread
+//! hands results to the tab loading that generation, and [`Pool::cancel`]
+//! makes workers skip jobs of a load nobody wants any more.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
 
 use rt::sync::{Mutex, Notify};
 
@@ -58,9 +58,12 @@ struct Shared {
     jobs: Mutex<VecDeque<(u64, Job)>>,
     done: Mutex<Vec<(u64, Done)>>,
     work: Notify,
-    /// Jobs of generations below this are skipped.
-    floor: AtomicU64,
+    /// Recently cancelled generations: their jobs are skipped.
+    cancelled: Mutex<VecDeque<u64>>,
 }
+
+/// Cancelled generations remembered (older ones have no jobs left).
+const CANCELLED_KEPT: usize = 64;
 
 pub struct Pool {
     shared: &'static Shared,
@@ -68,8 +71,12 @@ pub struct Pool {
 
 impl Pool {
     pub fn new() -> Pool {
-        let shared: &'static Shared =
-            Box::leak(Box::new(Shared { jobs: Mutex::new(VecDeque::new()), done: Mutex::new(Vec::new()), work: Notify::new(), floor: AtomicU64::new(0) }));
+        let shared: &'static Shared = Box::leak(Box::new(Shared {
+            jobs: Mutex::new(VecDeque::new()),
+            done: Mutex::new(Vec::new()),
+            work: Notify::new(),
+            cancelled: Mutex::new(VecDeque::new()),
+        }));
         for _ in 0..WORKERS {
             if let Err(e) = rt::thread::spawn_with_stack(STACK, move || worker(shared)) {
                 rt::println!("browser: cannot start a loader thread: {}", abi::err::name(e));
@@ -83,10 +90,16 @@ impl Pool {
         self.shared.work.notify_all();
     }
 
-    /// Skip (and drop the queued) jobs of generations below `generation`.
-    pub fn cancel_below(&self, generation: u64) {
-        self.shared.floor.fetch_max(generation, Ordering::AcqRel);
-        self.shared.jobs.lock().retain(|(g, _)| *g >= generation);
+    /// Drop the queued jobs of a load and skip those not started yet.
+    pub fn cancel(&self, generation: u64) {
+        {
+            let mut c = self.shared.cancelled.lock();
+            if c.len() >= CANCELLED_KEPT {
+                c.pop_front();
+            }
+            c.push_back(generation);
+        }
+        self.shared.jobs.lock().retain(|(g, _)| *g != generation);
     }
 
     /// Results finished since the last call.
@@ -103,7 +116,7 @@ fn worker(s: &'static Shared) {
             s.work.wait(seen);
             continue;
         };
-        if generation >= s.floor.load(Ordering::Acquire) {
+        if !s.cancelled.lock().contains(&generation) {
             let done = run(job);
             s.done.lock().push((generation, done));
         }

@@ -65,10 +65,10 @@ sleep 500
 key ret
 wait apps/browser
 sleep 4000
-rclick 600 68
+rclick 600 104
 sleep 1000
 shot addr-menu
-click 640 159
+click 640 196
 sleep 600
 key ret
 sleep 3000

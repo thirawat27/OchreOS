@@ -18,6 +18,6 @@ type http://${HOST_IP}:${HTTP_PORT}/styled.html
 key ret
 sleep 6000
 shot browser-css
-click 431 246
+click 431 282
 sleep 4000
 shot browser-css-next

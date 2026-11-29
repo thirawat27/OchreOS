@@ -19,21 +19,27 @@ use alloc::vec::Vec;
 
 use abi::{Event, Rect, ev, key, mods};
 use gfx::Px;
-use ui::{Button, Icon, Style, TextBox, Window, color, fonts, tr};
+use ui::{Button, Icon, Style, TextBox, Window, fonts, tr};
 
 mod engine;
 mod loader;
 mod net;
 mod pages;
 mod search;
+mod tab;
 
-use loader::{Done, Job, Kind, Pool};
-use net::{Security, resolve};
+use loader::Pool;
+use net::Security;
 use pages::HOME;
+use tab::{Nav, StripHit, Tab};
 
 rt::entry!(main);
 
+/// The toolbar sits under the tab strip.
+const TOOLBAR_Y: i32 = tab::STRIP_H;
 const TOOLBAR_H: i32 = 56;
+/// Everything above the page.
+const CHROME_H: i32 = TOOLBAR_Y + TOOLBAR_H;
 const STATUS_H: i32 = 28;
 /// Left edge of the security badge; the address field follows it.
 const ADDR_X: i32 = 170;
@@ -81,333 +87,116 @@ fn draw_security_badge(c: &mut gfx::Canvas, t: &gfx::Theme, x: i32, y: i32, sec:
 
 // ---- app ------------------------------------------------------------------------------
 
-/// What a right click on the page asked for.
-enum PageAction {
-    Back,
-    Forward,
-    Reload,
-    Open(String),
-}
-
-/// Right click on the page: Open link and Copy link address over a link,
-/// else Back, Forward and Reload.
-fn page_menu(e: &Event, link: Option<String>) -> Option<PageAction> {
-    if let Some(l) = link {
-        return match ui::popup_menu(e, &[&tr("Open link"), &tr("Copy link address")])? {
-            0 => Some(PageAction::Open(l)),
-            _ => {
-                rt::win::clip_set(&l);
-                None
-            }
-        };
-    }
-    let items = [format!("{}\tAlt+Left", tr("Back")), format!("{}\tAlt+Right", tr("Forward")), format!("{}\tF5", tr("Reload"))];
-    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
-    match ui::popup_menu(e, &refs)? {
-        0 => Some(PageAction::Back),
-        1 => Some(PageAction::Forward),
-        _ => Some(PageAction::Reload),
-    }
-}
-
-/// How a navigation moves through the history once its page shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Nav {
-    /// A new page: the current one goes on the back list.
-    Push,
-    /// Instead of the current page (a reload, a script's redirect, the first page).
-    Replace,
-    /// The last page of the back list.
-    Back,
-    /// The first page of the forward list.
-    Forward,
-}
-
-/// A page being loaded.
-struct Load {
-    generation: u64,
-    /// What was asked for.
-    url: String,
-    nav: Nav,
-    /// The document, once it came, while its scripts and style sheets come.
-    doc: Option<pages::Doc>,
-    texts_due: usize,
-    texts: Vec<(String, String)>,
-    images_due: usize,
-    /// Images that came before the page was shown.
-    early_images: Vec<(loader::Resource, engine::Decoded)>,
-    /// Resources asked for and finished (for the status bar).
-    total: usize,
-    finished: usize,
-    shown: bool,
-}
-
-struct Browser {
-    url: String,
-    sec: Security,
-    title: String,
-    page: engine::Page,
-    lay: Option<engine::Laid>,
-    back: Vec<String>,
-    fwd: Vec<String>,
-    scroll: i32,
-    hover_link: Option<String>,
-    /// The last `alert()` of the page, shown in the status bar.
-    alert: Option<String>,
-    viewport: (i32, i32),
-    load: Option<Load>,
-    /// Generation of the newest load; results of older ones are dropped.
-    generation: u64,
-    /// Shown in the status bar ("Stopped").
-    status: Option<String>,
-}
-
-/// Window timers: the page's JavaScript timers, and collecting what the
+/// Window timers: the pages' JavaScript timers, and collecting what the
 /// loader threads finished (only while a page loads).
 const JS_TIMER: u32 = 7;
 const LOAD_TIMER: u32 = 8;
 
-impl Browser {
-    /// After scripts ran: show alerts, start or stop the timer tick, and
-    /// report a navigation the page asked for.
-    fn after_scripts(&mut self) -> Option<String> {
-        engine::drain_console(&mut self.page);
-        let d = self.page.script.dom();
-        if let Some(a) = d.alerts.drain(..).last() {
-            rt::println!("browser: alert: {}", a);
-            self.alert = Some(a);
-        }
-        let nav = d.navigate.take();
-        rt::win::timer_set(JS_TIMER, if self.page.script.next_timer().is_some() { 20 } else { 0 });
-        if let Some(t) = self.page.doc().title().filter(|t| !t.trim().is_empty()) {
-            self.title = t;
-        }
-        nav.map(|u| resolve(&self.page.base, &u))
-    }
-
-    /// Start loading `url`; the current page stays until the new one is ready.
-    fn navigate(&mut self, pool: &Pool, url: &str, nav: Nav) {
-        self.generation += 1;
-        pool.cancel_below(self.generation);
-        self.status = None;
-        if url == HOME || url.is_empty() {
-            self.load = None;
-            rt::win::timer_set(LOAD_TIMER, 0);
-            self.show(pool, pages::home(), nav, &[]);
-            return;
-        }
-        self.load = Some(Load {
-            generation: self.generation,
-            url: url.to_string(),
-            nav,
-            doc: None,
-            texts_due: 0,
-            texts: Vec::new(),
-            images_due: 0,
-            early_images: Vec::new(),
-            total: 1,
-            finished: 0,
-            shown: false,
-        });
-        pool.submit(self.generation, Job::Document(url.to_string()));
-        rt::win::timer_set(LOAD_TIMER, 30);
-    }
-
-    /// Stop the page being loaded (the current page stays).
-    fn stop(&mut self, pool: &Pool) {
-        if let Some(l) = self.load.take() {
-            rt::println!("browser: stopped {}", l.url);
-            self.generation += 1;
-            pool.cancel_below(self.generation);
-            rt::win::timer_set(LOAD_TIMER, 0);
-            self.status = Some(tr("Stopped"));
-        }
-    }
-
-    /// Show a document: move through the history, run its scripts with the
-    /// texts fetched for it, and follow a script's redirect.
-    fn show(&mut self, pool: &Pool, doc: pages::Doc, nav: Nav, texts: &[(String, String)]) {
-        let old = core::mem::replace(&mut self.url, doc.url.clone());
-        match nav {
-            Nav::Push if !old.is_empty() => {
-                self.back.push(old);
-                self.fwd.clear();
-            }
-            Nav::Back => {
-                self.back.pop();
-                self.fwd.push(old);
-            }
-            Nav::Forward => {
-                self.fwd.pop();
-                self.back.push(old);
-            }
-            _ => {}
-        }
-        self.sec = doc.sec;
-        self.page = engine::prepare(&doc.html, &doc.url, self.viewport, &|u| texts.iter().find(|(k, _)| k == u).map(|(_, t)| t.clone()));
-        self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| doc.url.clone());
-        self.lay = None;
-        self.scroll = 0;
-        self.hover_link = None;
-        self.alert = None;
-        // A page that navigates while loading (a redirect by script) goes on.
-        if let Some(next) = self.after_scripts()
-            && next != self.url
-        {
-            rt::println!("browser: script navigates to {}", next);
-            self.navigate(pool, &next, Nav::Replace);
-        }
-    }
-
-    /// Take what the loader threads finished for the current load. Returns
-    /// whether anything changed.
-    fn poll(&mut self, pool: &Pool) -> bool {
-        let done = pool.take_done();
-        let Some(mut l) = self.load.take() else { return false };
-        let mut changed = false;
-        for (generation, d) in done {
-            if generation != l.generation {
-                continue;
-            }
-            changed = true;
-            match d {
-                Done::Document(outcome, resources) => {
-                    l.finished += 1;
-                    for r in resources {
-                        match r.kind {
-                            Kind::Image => l.images_due += 1,
-                            _ => l.texts_due += 1,
-                        }
-                        l.total += 1;
-                        pool.submit(generation, Job::Resource(r));
-                    }
-                    l.doc = Some(pages::from_outcome(outcome));
-                }
-                Done::Text(r, got) => {
-                    l.texts_due -= 1;
-                    l.finished += 1;
-                    if let Ok(t) = got {
-                        l.texts.push((r.url, t));
-                    }
-                }
-                Done::Image(r, got) => {
-                    l.images_due -= 1;
-                    l.finished += 1;
-                    match got {
-                        Ok(d) if l.shown => {
-                            if self.page.add_image(&r.key, &r.url, d) {
-                                self.lay = None;
-                            }
-                        }
-                        Ok(d) => l.early_images.push((r, d)),
-                        Err(m) if !m.is_empty() => rt::println!("browser: image {}{}", engine::shown_name(&r.url), m),
-                        Err(_) => {}
-                    }
-                }
-            }
-            if !l.shown
-                && l.texts_due == 0
-                && let Some(doc) = l.doc.take()
-            {
-                l.shown = true;
-                let texts = core::mem::take(&mut l.texts);
-                self.show(pool, doc, l.nav, &texts);
-                if self.load.is_some() {
-                    // The page's script went somewhere else: that load goes on.
-                    return true;
-                }
-                for (r, d) in core::mem::take(&mut l.early_images) {
-                    self.page.add_image(&r.key, &r.url, d);
-                }
-            }
-        }
-        if l.shown && l.texts_due == 0 && l.images_due == 0 {
-            rt::win::timer_set(LOAD_TIMER, 0);
-        } else {
-            self.load = Some(l);
-        }
-        changed
-    }
-
-    /// "Loading… 3 of 7" while a page loads.
-    fn progress(&self) -> Option<String> {
-        self.load.as_ref().map(|l| format!("{} {} / {}", tr("Loading…"), l.finished, l.total))
-    }
+/// A new tab loading `url` (the start page for `HOME`).
+fn new_tab(pool: &Pool, url: &str, viewport: (i32, i32), count_after: usize) -> Tab {
+    let mut t = Tab::new();
+    t.viewport = viewport;
+    t.navigate(pool, url, Nav::Replace);
+    rt::println!("browser: tab opened {}", count_after);
+    t
 }
 
 fn main() -> i32 {
     let mut win = Window::resizable(&tr("Browser"), 1000, 680);
-    let mut br = Browser {
-        url: String::new(),
-        sec: Security::Local,
-        title: String::new(),
-        page: engine::prepare("", HOME, (1000, 600), &|_| None),
-        lay: None,
-        back: Vec::new(),
-        fwd: Vec::new(),
-        scroll: 0,
-        hover_link: None,
-        alert: None,
-        viewport: (1000, 600),
-        load: None,
-        generation: 0,
-        status: None,
-    };
     let pool = Pool::new();
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
-    br.navigate(&pool, &start, Nav::Replace);
-    let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
-    let mut b_fwd = Button::new(48, 12, 36, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
-    let mut b_reload = Button::new(86, 12, 36, 32, "").subtle().with_icon(Icon::Refresh).with_tooltip(&tr("Reload"));
-    let mut b_home = Button::new(124, 12, 36, 32, "").subtle().with_icon(Icon::Logo).with_tooltip(&tr("Home"));
-    let mut addr = TextBox::new(ADDR_X, 11, 600, 34).with_placeholder(&tr("Search or enter address"));
-    addr.set_text(if start == HOME { "" } else { &start });
-    let mut shown_url = br.url.clone();
-    let mut lay_w = 0;
+    let mut tabs: Vec<Tab> = alloc::vec![Tab::new()];
+    let mut active = 0usize;
+    tabs[0].navigate(&pool, &start, Nav::Replace);
+    let y = TOOLBAR_Y + 12;
+    let mut b_back = Button::new(10, y, 36, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
+    let mut b_fwd = Button::new(48, y, 36, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
+    let mut b_reload = Button::new(86, y, 36, 32, "").subtle().with_icon(Icon::Refresh).with_tooltip(&tr("Reload"));
+    let mut b_home = Button::new(124, y, 36, 32, "").subtle().with_icon(Icon::Logo).with_tooltip(&tr("Home"));
+    let mut addr = TextBox::new(ADDR_X, TOOLBAR_Y + 11, 600, 34).with_placeholder(&tr("Search or enter address"));
+    // The address bar follows the active tab's address unless the user is typing.
+    let mut shown_addr = (usize::MAX, String::new());
+    let mut strip_hover: Option<StripHit> = None;
+    let (mut load_timer_on, mut js_timer_on) = (false, false);
     let mut last_title = String::new();
 
     ui::App::run(&mut win, |win, e: &Event| {
         let (w, h) = (win.width, win.height);
-        let badge_w = security_badge_width(br.sec);
+        let view = Rect::new(0, CHROME_H, w, h - CHROME_H - STATUS_H);
+        for t in tabs.iter_mut() {
+            t.viewport = (view.w, view.h);
+        }
+        // What the loader threads finished goes to the tab that asked.
+        for (generation, d) in pool.take_done() {
+            if let Some(t) = tabs.iter_mut().find(|t| t.generation() == Some(generation)) {
+                t.accept(&pool, d);
+            }
+        }
+        let mut go: Option<(String, Nav)> = None;
+        let mut opened: Vec<String> = Vec::new();
+        let mut open_blank = false;
+        let mut close: Option<usize> = None;
+        let mut switch_to: Option<usize> = None;
+        // Every tab's JavaScript timers.
+        if e.kind == ev::TIMER && e.code == JS_TIMER {
+            for (i, t) in tabs.iter_mut().enumerate() {
+                if let Some(u) = t.tick_scripts() {
+                    if i == active {
+                        go = Some((u, Nav::Push));
+                    } else {
+                        t.navigate(&pool, &u, Nav::Push);
+                    }
+                }
+            }
+        }
+        // The tab strip.
+        match e.kind {
+            ev::MOUSE_MOVE => strip_hover = if e.y < tab::STRIP_H { tab::strip_hit(w, tabs.len(), e.x, e.y) } else { None },
+            ev::MOUSE_LEAVE => strip_hover = None,
+            ev::MOUSE_DOWN if e.y < tab::STRIP_H => match (tab::strip_hit(w, tabs.len(), e.x, e.y), e.code) {
+                (Some(StripHit::Tab(i)), abi::button::LEFT) => switch_to = Some(i),
+                (Some(StripHit::Close(i)), abi::button::LEFT) => close = Some(i),
+                (Some(StripHit::Tab(i) | StripHit::Close(i)), abi::button::MIDDLE) => close = Some(i),
+                (Some(StripHit::Plus), abi::button::LEFT) => open_blank = true,
+                _ => {}
+            },
+            _ => {}
+        }
+        // Tab keys.
+        if e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0 {
+            let n = tabs.len();
+            match e.code {
+                c if c == key::letter(b't') => open_blank = true,
+                c if c == key::letter(b'w') => close = Some(active),
+                key::TAB if e.mods & mods::SHIFT != 0 => switch_to = Some((active + n - 1) % n),
+                key::TAB => switch_to = Some((active + 1) % n),
+                c if (key::N1..key::N1 + 8).contains(&c) => switch_to = Some((c - key::N1) as usize),
+                c if c == key::N1 + 8 => switch_to = Some(n - 1),
+                _ => {}
+            }
+        }
+        // Toolbar.
+        let tab = &mut tabs[active];
+        let badge_w = security_badge_width(tab.sec);
         addr.rect.x = ADDR_X + badge_w;
         addr.rect.w = w - addr.rect.x - 14;
-        let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
-        br.viewport = (view.w, view.h);
-        let mut go: Option<(String, Nav)> = None;
-        // What the loader threads finished (timed while loading, and on any event).
-        br.poll(&pool);
-        if br.url != shown_url && !addr.focused {
-            addr.set_text(if br.url == HOME { "" } else { &br.url });
-            shown_url = br.url.clone();
-        }
-        // The page's timers.
-        if e.kind == ev::TIMER && e.code == JS_TIMER {
-            br.page.script.tick(engine::now_ms());
-            if br.page.script.take_dirty() {
-                br.lay = None;
-            }
-            if let Some(u) = br.after_scripts() {
-                go = Some((u, Nav::Push));
-            }
-        }
         if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
-            && let Some(u) = br.back.last()
+            && let Some(u) = tab.back.last()
         {
             go = Some((u.clone(), Nav::Back));
         }
         if (b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT))
-            && let Some(u) = br.fwd.last()
+            && let Some(u) = tab.fwd.last()
         {
             go = Some((u.clone(), Nav::Forward));
         }
-        let loading = br.load.is_some();
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
-            if loading {
-                br.stop(&pool);
+            if tab.loading() {
+                tab.stop(&pool);
             } else {
                 // Re-read /home/certs, so a certificate copied there just now takes effect.
                 rt::net::tls_reload_trust();
-                go = Some((br.url.clone(), Nav::Replace));
+                go = Some((tab.url.clone(), Nav::Replace));
             }
         }
         if b_home.event(e) {
@@ -428,105 +217,66 @@ fn main() -> i32 {
             }
             addr.focused = false;
         }
-        // A click goes to the page's scripts first; a link is followed unless
-        // a handler called preventDefault().
-        let mut prevented = false;
-        let left_down = e.kind == ev::MOUSE_DOWN && e.code == abi::button::LEFT;
-        if left_down
-            && view.contains(e.x, e.y)
-            && let Some(lay) = br.lay.as_ref()
-        {
-            let (px, py) = (e.x - view.x, e.y - view.y + br.scroll);
-            if let Some(n) = web::node_at(&lay.boxes, px, py) {
-                let extra =
-                    [("clientX", js::Value::Num((e.x - view.x) as f64)), ("clientY", js::Value::Num((e.y - view.y) as f64)), ("button", js::Value::Num(0.0))];
-                prevented = br.page.script.dispatch(n, "click", Some(&extra));
-                if br.page.script.take_dirty() {
-                    br.lay = None;
-                }
-                if let Some(u) = br.after_scripts() {
-                    go = Some((u, Nav::Push));
-                }
-            }
+        // The page.
+        let out = tab.page_event(e, view, !addr.focused, &pool);
+        if go.is_none() {
+            go = out.go;
         }
-        // content interaction
-        if br.lay.is_none() || lay_w != w {
-            br.lay = Some(engine::lay_out(&mut br.page, w));
-            lay_w = w;
-        }
-        let lay = br.lay.as_ref().unwrap();
-        let page_h = lay.layout.height();
-        let max_scroll = (page_h - view.h).max(0);
-        let base = br.page.base.clone();
-        let link_at = |x: i32, y: i32, scroll: i32| -> Option<String> {
-            if !view.contains(x, y) {
-                return None;
-            }
-            let href = lay.layout.link_at(x - view.x, y - view.y + scroll)?;
-            if href.trim_start().to_ascii_lowercase().starts_with("javascript:") {
-                return None;
-            }
-            Some(search::unwrap_redirect(href).unwrap_or_else(|| resolve(&base, href)))
-        };
-        // A right click's choice, carried out once the layout is no longer borrowed.
-        let mut menu_choice: Option<PageAction> = None;
-        match e.kind {
-            ev::WHEEL if view.contains(e.x, e.y) => br.scroll = (br.scroll + e.code as i32 * 60).clamp(0, max_scroll),
-            ev::MOUSE_MOVE => {
-                br.hover_link = link_at(e.x, e.y, br.scroll);
-                if br.hover_link.is_some() {
-                    ui::want_cursor(abi::cursor::HAND);
-                }
-            }
-            ev::MOUSE_DOWN if left_down && !prevented && go.is_none() => {
-                if let Some(l) = link_at(e.x, e.y, br.scroll) {
-                    go = Some((l, Nav::Push));
-                }
-            }
-            ev::MOUSE_DOWN if e.code == abi::button::RIGHT && view.contains(e.x, e.y) => {
-                menu_choice = page_menu(e, link_at(e.x, e.y, br.scroll));
-            }
-            ev::KEY_DOWN if !addr.focused => match e.code {
-                key::DOWN => br.scroll = (br.scroll + 40).min(max_scroll),
-                key::UP => br.scroll = (br.scroll - 40).max(0),
-                key::PAGEDOWN | key::SPACE => br.scroll = (br.scroll + view.h - 40).min(max_scroll),
-                key::PAGEUP => br.scroll = (br.scroll - view.h + 40).max(0),
-                key::HOME => br.scroll = 0,
-                key::END => br.scroll = max_scroll,
-                key::BACKSPACE => {
-                    if let Some(u) = br.back.last() {
-                        go = Some((u.clone(), Nav::Back));
-                    }
-                }
-                key::ESCAPE => br.stop(&pool),
-                _ => {}
-            },
-            _ => {}
-        }
-        match menu_choice {
-            Some(PageAction::Back) => go = br.back.last().map(|u| (u.clone(), Nav::Back)).or(go),
-            Some(PageAction::Forward) => go = br.fwd.last().map(|u| (u.clone(), Nav::Forward)).or(go),
-            Some(PageAction::Reload) => {
-                rt::net::tls_reload_trust();
-                go = Some((br.url.clone(), Nav::Replace));
-            }
-            Some(PageAction::Open(l)) => go = Some((l, Nav::Push)),
-            None => {}
-        }
+        opened.extend(out.new_tab);
         if let Some((u, nav)) = go {
-            addr.set_text(if u == HOME { "" } else { &u });
             addr.focused = false;
-            br.navigate(&pool, &u, nav);
-            shown_url = br.url.clone();
+            tab.navigate(&pool, &u, nav);
         }
-        if br.lay.is_none() || lay_w != w {
-            br.lay = Some(engine::lay_out(&mut br.page, w));
-            lay_w = w;
+        // Tabs opened, closed or switched to.
+        for u in opened {
+            let t = new_tab(&pool, &u, (view.w, view.h), tabs.len() + 1);
+            tabs.insert(active + 1, t);
         }
-        let title = match br.load {
-            Some(_) => format!("{} — {}", tr("Loading…"), tr("Browser")),
-            None => format!("{} — {}", br.title, tr("Browser")),
-        };
+        if open_blank {
+            tabs.push(new_tab(&pool, HOME, (view.w, view.h), tabs.len() + 1));
+            active = tabs.len() - 1;
+            addr.set_text("");
+            addr.focused = true;
+            shown_addr.0 = usize::MAX;
+        }
+        if let Some(i) = close.filter(|&i| i < tabs.len()) {
+            let t = tabs.remove(i);
+            if let Some(g) = t.generation() {
+                pool.cancel(g);
+            }
+            rt::println!("browser: tab closed {}", tabs.len());
+            if tabs.is_empty() {
+                tabs.push(new_tab(&pool, HOME, (view.w, view.h), 1));
+            }
+            if i < active || active >= tabs.len() {
+                active = active.saturating_sub(1).min(tabs.len() - 1);
+            }
+            addr.focused = false;
+            shown_addr.0 = usize::MAX;
+        }
+        if let Some(i) = switch_to.filter(|&i| i < tabs.len()) {
+            active = i;
+            addr.focused = false;
+            shown_addr.0 = usize::MAX;
+        }
+        let tab = &mut tabs[active];
+        if !addr.focused && (shown_addr.0 != active || shown_addr.1 != tab.address()) {
+            addr.set_text(tab.address());
+            shown_addr = (active, tab.address().to_string());
+        }
+        // Timers run only while needed.
+        let loading = tabs.iter().any(|t| t.loading());
+        if loading != load_timer_on {
+            rt::win::timer_set(LOAD_TIMER, if loading { 30 } else { 0 });
+            load_timer_on = loading;
+        }
+        let js = tabs.iter().any(|t| t.wants_js_timer());
+        if js != js_timer_on {
+            rt::win::timer_set(JS_TIMER, if js { 20 } else { 0 });
+            js_timer_on = js;
+        }
+        let tab = &mut tabs[active];
+        let title = if tab.loading() { format!("{} — {}", tr("Loading…"), tr("Browser")) } else { format!("{} — {}", tab.title, tr("Browser")) };
         if title != last_title {
             win.set_title(&title);
             last_title = title;
@@ -534,50 +284,36 @@ fn main() -> i32 {
 
         // ---- paint ----
         let t = win.theme;
-        let lay = br.lay.as_ref().unwrap();
         let mut c = win.canvas();
-        c.fill_rect(view, lay.canvas);
-        let old = c.clip();
-        c.set_clip(view.intersect(&old));
-        engine::paint(&mut c, lay, &br.page.images, view.x, view.y - br.scroll, br.hover_link.as_deref());
-        c.set_clip(old);
-        // scrollbar
-        if page_h > view.h {
-            let th = (view.h * view.h / page_h).max(30);
-            let ty = view.y + (view.h - th) * br.scroll / (page_h - view.h).max(1);
-            c.round_rect(Rect::new(w - 8, ty, 5, th), 2, color::alpha(t.text, 80));
-        }
+        tabs[active].paint(&mut c, &t, view);
+        tab::draw_strip(&mut c, &t, w, &tabs, active, strip_hover);
+        let tab = &tabs[active];
         // toolbar
-        c.fill_rect(Rect::new(0, 0, w, TOOLBAR_H), t.bg);
-        c.hline(0, TOOLBAR_H - 1, w, t.border);
-        b_back.enabled = !br.back.is_empty();
-        b_fwd.enabled = !br.fwd.is_empty();
+        c.fill_rect(Rect::new(0, TOOLBAR_Y, w, TOOLBAR_H), t.bg);
+        c.hline(0, CHROME_H - 1, w, t.border);
+        b_back.enabled = !tab.back.is_empty();
+        b_fwd.enabled = !tab.fwd.is_empty();
         // While a page loads, Reload is Stop.
-        let (icon, tip) = if br.load.is_some() { (Icon::Stop, "Stop") } else { (Icon::Refresh, "Reload") };
+        let (icon, tip) = if tab.loading() { (Icon::Stop, "Stop") } else { (Icon::Refresh, "Reload") };
         b_reload.icon = Some(icon);
         b_reload.tooltip = Some(tr(tip));
         for b in [&b_back, &b_fwd, &b_reload, &b_home] {
             b.draw(&mut c, &t);
         }
         addr.draw(&mut c, &t);
-        draw_security_badge(&mut c, &t, ADDR_X, addr.rect.y, br.sec);
+        draw_security_badge(&mut c, &t, ADDR_X, addr.rect.y, tab.sec);
         // status
         let sy = h - STATUS_H;
         c.fill_rect(Rect::new(0, sy, w, STATUS_H), t.bg);
         c.hline(0, sy, w, t.border);
-        let status = match (&br.hover_link, &br.alert) {
+        let status = match (&tab.hover_link, &tab.alert) {
             (Some(l), _) => l.clone(),
-            _ if br.load.is_some() => br.progress().unwrap_or_default(),
+            _ if tab.loading() => tab.progress().unwrap_or_default(),
             (None, Some(a)) => format!("{}: {}", tr("Page says"), a),
-            (None, None) if br.status.is_some() => br.status.clone().unwrap_or_default(),
-            (None, None) => match lay.layout.links.len() {
-                0 => tr("No links"),
-                1 => tr("1 link"),
-                n => format!("{} {}", n, tr("links")),
-            },
+            (None, None) => tab.status.clone().unwrap_or_else(|| tab.links_status()),
         };
         ui::text(&mut c, 12, sy + 6, &status, t.text2);
-        if let Security::Secure(i) = br.sec {
+        if let Security::Secure(i) = tab.sec {
             let s = format!("{} · {}", i.version, i.suite);
             let sw = fonts().measure(&s, ui::FONT_SIZE, Style::Regular);
             ui::text(&mut c, w - sw - 14, sy + 6, &s, t.text2);

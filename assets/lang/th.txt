@@ -690,3 +690,4 @@ Open Files = เปิดไฟล์
 Personalize = ปรับแต่ง
 Display settings = ตั้งค่าการแสดงผล
 Stopped = หยุดแล้ว
+Open link in new tab = เปิดลิงก์ในแท็บใหม่

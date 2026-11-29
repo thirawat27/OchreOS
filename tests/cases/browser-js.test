@@ -20,10 +20,10 @@ key ret
 wait browser: js: ochre-js-ran
 sleep 2500
 shot browser-js
-click 400 150
+click 400 186
 sleep 2500
 shot browser-js-clicked
-changed browser-js browser-js-clicked 202 96 1000 300
+changed browser-js browser-js-clicked 202 132 1000 300
 key ctrl+l
 sleep 300
 type http://${HOST_IP}:${HTTP_PORT}/js-hostile.html
