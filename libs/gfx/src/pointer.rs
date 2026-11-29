@@ -68,6 +68,25 @@ pub fn resize_edge(r: Rect, x: i32, y: i32) -> Edge {
     Edge(e)
 }
 
+/// Which window a press at (x, y) resizes, given windows from the top down
+/// as (outer rectangle, can be resized). The topmost window whose
+/// rectangle holds the point decides: its edge if it can be resized and the
+/// point is in its band, else nothing. Above that, the outer band of a
+/// resizable window takes the press; bands of windows that cannot be
+/// resized are ignored.
+pub fn band_owner(windows_top_down: &[(Rect, bool)], x: i32, y: i32) -> Option<(usize, Edge)> {
+    for (i, &(r, resizable)) in windows_top_down.iter().enumerate() {
+        let e = if resizable { resize_edge(r, x, y) } else { Edge(0) };
+        if r.contains(x, y) {
+            return (!e.is_empty()).then_some((i, e));
+        }
+        if !e.is_empty() {
+            return Some((i, e));
+        }
+    }
+    None
+}
+
 /// `start` with the sides in `e` moved by (dx, dy). A side that would make
 /// the rectangle smaller than `min_w` x `min_h` stops there; the opposite
 /// side never moves.
@@ -362,6 +381,22 @@ mod tests {
             assert!(hy >= 0 && (hy as usize) < art.len(), "shape {s}");
             assert!(hx >= 0 && (hx as usize) < art.iter().map(|r| r.len()).max().unwrap(), "shape {s}");
         }
+    }
+
+    #[test]
+    fn topmost_band_wins() {
+        // Window 0 on top at x 300..700; window 1 below at x 0..400.
+        let wins = [(Rect::new(300, 100, 400, 300), true), (Rect::new(0, 100, 400, 300), true)];
+        // Inside window 0's client area, right on window 1's right edge: no resize.
+        assert_eq!(band_owner(&wins, 401, 250), None);
+        // Window 0's left band (outside it, over window 1's client area).
+        assert_eq!(band_owner(&wins, 296, 250), Some((0, Edge(Edge::LEFT))));
+        // Window 1's left band, nothing above it.
+        assert_eq!(band_owner(&wins, -3, 250), Some((1, Edge(Edge::LEFT))));
+        // A window that cannot be resized neither resizes nor blocks the one below.
+        let wins = [(Rect::new(300, 100, 400, 300), false), (Rect::new(0, 100, 296, 300), true)];
+        assert_eq!(band_owner(&wins, 298, 250), Some((1, Edge(Edge::RIGHT))));
+        assert_eq!(band_owner(&wins, 302, 250), None);
     }
 
     #[test]

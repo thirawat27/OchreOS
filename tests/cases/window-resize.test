@@ -1,0 +1,76 @@
+about: Windows resize from every edge and corner: the Terminal's left edge dragged left (the window grows to the left, its right side stays), then its bottom-right corner dragged out; the pointer shows the resize shape over an edge
+arch: all
+machine: usb-hid
+markers: desktop: ready
+after: wm: resize start 1 | wm: resize start 10
+forbidden: panic
+script:
+sleep 3000
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+shot before
+move 310 300
+sleep 600
+shot band-left
+down
+move 300 300
+sleep 16
+move 290 300
+sleep 16
+move 280 300
+sleep 16
+move 270 300
+sleep 16
+move 260 300
+sleep 16
+move 250 300
+sleep 16
+move 240 300
+sleep 16
+move 230 300
+sleep 16
+move 220 300
+sleep 16
+move 210 300
+sleep 16
+move 200 300
+sleep 16
+move 190 300
+sleep 16
+up
+sleep 1500
+shot after-left
+changed before after-left 200 250 100 100
+move 1091 569
+sleep 600
+shot band-corner
+down
+move 1107 581
+sleep 16
+move 1123 593
+sleep 16
+move 1139 605
+sleep 16
+move 1155 617
+sleep 16
+move 1171 629
+sleep 16
+move 1187 641
+sleep 16
+move 1203 653
+sleep 16
+move 1219 665
+sleep 16
+move 1235 677
+sleep 16
+move 1251 689
+sleep 16
+up
+sleep 1500
+shot after-corner
+changed after-left after-corner 1110 600 120 80

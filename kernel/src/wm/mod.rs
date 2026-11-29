@@ -27,6 +27,7 @@ use crate::sched::{self, Mutex, WaitQueue};
 use abi::win::{BORDER, RADIUS, TASKBAR_H, TITLE_H};
 use abi::{Event, Rect, WinCreate, err, ev, key, mods, win};
 use display::Display;
+use gfx::pointer::Edge;
 use gfx::{Px, color};
 
 static WQ: WaitQueue = WaitQueue::new();
@@ -145,7 +146,8 @@ impl Window {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragKind {
     Move,
-    Resize,
+    /// Resizing by the sides in the edge.
+    Resize(Edge),
 }
 
 /// A dragged window gliding towards where the pointer puts it: each frame
@@ -182,6 +184,9 @@ struct Drag {
     start: Rect,
 }
 
+/// Smallest outer size a window is resized to by dragging its edges.
+const MIN_W: i32 = 160;
+const MIN_H: i32 = 100;
 /// Largest window width or height an application can ask for.
 const MAX_WINDOW_SIDE: u32 = 4096;
 /// Timers one process can have at a time (TIMER_SET).
@@ -1420,17 +1425,45 @@ impl Wm {
     fn pointer_shape(&self) -> u32 {
         if let Some(d) = self.drag {
             return match d.kind {
-                DragKind::Resize => abi::cursor::RESIZE_NWSE,
+                DragKind::Resize(e) => e.shape(),
                 DragKind::Move => abi::cursor::ARROW,
             };
         }
         let (x, y) = (self.cx, self.cy);
+        if self.hover != Hover::None || self.switcher.is_some() {
+            return abi::cursor::ARROW;
+        }
+        if self.capture.is_none()
+            && let Some((_, e)) = self.band_at(x, y)
+        {
+            return e.shape();
+        }
         let Some(id) = self.capture.or_else(|| self.window_at(x, y)) else { return abi::cursor::ARROW };
         let Some(w) = self.get(id) else { return abi::cursor::ARROW };
         if w.minimized || !w.client().contains(x, y) || self.hover != Hover::None || self.switcher.is_some() {
             return abi::cursor::ARROW;
         }
         w.cursor
+    }
+
+    /// The window whose resize band is at (x, y), and the edge: see
+    /// [`gfx::pointer::band_owner`]. Framed resizable windows have bands,
+    /// also when snapped to half the screen, but not when maximized.
+    fn band_at(&self, x: i32, y: i32) -> Option<(u32, Edge)> {
+        let wa = self.work_area();
+        let wins: Vec<(Rect, bool)> = self
+            .windows
+            .iter()
+            .rev()
+            .filter(|w| !w.minimized)
+            .map(|w| {
+                let full = w.maximized.is_some() && w.rect.w >= wa.w && w.rect.h >= wa.h;
+                (w.rect, w.framed() && w.flags & win::RESIZABLE != 0 && w.msgbox.is_none() && !full)
+            })
+            .collect();
+        let (i, e) = gfx::pointer::band_owner(&wins, x, y)?;
+        let id = self.windows.iter().rev().filter(|w| !w.minimized).nth(i)?.id;
+        Some((id, e))
     }
 
     /// Show the shape `pointer_shape` picks, if it changed.
@@ -1556,13 +1589,16 @@ impl Wm {
                         self.snap = zone;
                     }
                 }
-                DragKind::Resize => {
-                    let nw = (d.start.w + (x - d.ox)).max(160);
-                    let nh = (d.start.h + (y - d.oy)).max(100);
+                DragKind::Resize(e) => {
+                    let r = gfx::pointer::resize_rect(d.start, e, x - d.ox, y - d.oy, MIN_W, MIN_H);
                     if let Some(w) = self.get(d.id) {
-                        let (cw, ch) = (nw - 2 * BORDER, nh - TITLE_H - BORDER);
-                        if (cw, ch) != (w.cw, w.ch) {
+                        let (cw, ch) = (r.w - 2 * BORDER, r.h - TITLE_H - BORDER);
+                        let (moved, resized) = ((r.x, r.y) != (w.rect.x, w.rect.y), (cw, ch) != (w.cw, w.ch));
+                        if resized {
                             let _ = self.resize_client(d.id, cw, ch);
+                        }
+                        if moved {
+                            self.move_window(d.id, r.x, r.y);
                         }
                     }
                 }
@@ -1667,6 +1703,21 @@ impl Wm {
             }
             Hover::None => {}
         }
+        if bit == abi::button::LEFT
+            && let Some((id, edge)) = self.band_at(x, y)
+        {
+            self.close_popups_except(Some(id));
+            self.raise(id);
+            self.set_focus(Some(id));
+            if let Some(w) = self.get_mut(id) {
+                // A window snapped to half the screen keeps its new size.
+                w.maximized = None;
+            }
+            let rect = self.get(id).unwrap().rect;
+            klog!("wm: resize start {}", edge.0);
+            self.drag = Some(Drag { id, kind: DragKind::Resize(edge), ox: x, oy: y, start: rect });
+            return;
+        }
         let Some(id) = self.window_at(x, y) else {
             self.close_popups_except(None);
             return;
@@ -1686,11 +1737,6 @@ impl Wm {
             if bit != abi::button::LEFT {
                 return;
             }
-            let resize_zone = flags & win::RESIZABLE != 0 && x >= rect.right() - 14 && y >= rect.bottom() - 14;
-            if resize_zone {
-                self.drag = Some(Drag { id, kind: DragKind::Resize, ox: x, oy: y, start: rect });
-                return;
-            }
             if y < client.y {
                 let now = crate::hal::now_ns();
                 if now - self.last_click.0 < DOUBLE_CLICK_NS && self.last_click.3 == id && (x - self.last_click.1).abs() < 5 {
@@ -1704,10 +1750,6 @@ impl Wm {
             return;
         }
         if is_msgbox {
-            return;
-        }
-        if flags & win::RESIZABLE != 0 && x >= rect.right() - 10 && y >= rect.bottom() - 10 && bit == abi::button::LEFT {
-            self.drag = Some(Drag { id, kind: DragKind::Resize, ox: x, oy: y, start: rect });
             return;
         }
         self.capture = Some(id);
@@ -1726,7 +1768,7 @@ impl Wm {
                 }
                 return;
             }
-            if d.kind == DragKind::Resize
+            if matches!(d.kind, DragKind::Resize(_))
                 && let Some(w) = self.get(d.id)
             {
                 let (cw, ch) = (w.cw, w.ch);
