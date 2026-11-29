@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod dialog;
 pub mod grid;
 pub mod popup;
+pub mod tooltip;
 pub mod widgets;
 
 use alloc::string::String;
@@ -377,6 +378,13 @@ impl App {
             let Some(mut e) = rt::win::event_wait(None) else { continue };
             if e.window != 0 && e.window != win.id() && e.kind != ev::TIMER && e.kind != ev::SETTINGS_CHANGED && e.kind != ev::CHILD_EXIT {
                 continue;
+            }
+            if e.kind == ev::TIMER && e.code == tooltip::TIMER_ID {
+                tooltip::fire();
+                continue;
+            }
+            if matches!(e.kind, ev::MOUSE_DOWN | ev::KEY_DOWN | ev::BLUR | ev::CLOSE | ev::WHEEL) {
+                tooltip::hide();
             }
             win.stamp(&mut e);
             if e.kind == ev::MOUSE_MOVE {

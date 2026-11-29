@@ -675,3 +675,10 @@ stalemate, a draw = อับ เสมอ
 draw by the move limit = เสมอเพราะครบจำนวนตา
 draw by repetition = เสมอเพราะตำแหน่งซ้ำ
 draw, nobody can mate = เสมอ ไม่มีฝ่ายใดรุกจนได้
+
+# Tooltips and menus (mouse and windows)
+Back = ย้อนกลับ
+Forward = ไปข้างหน้า
+Reload = โหลดใหม่
+Previous = ก่อนหน้า
+Next = ถัดไป

@@ -270,11 +270,11 @@ fn main() -> i32 {
     if let Some(a) = rt::args().first() {
         p.open(a);
     }
-    let mut btn_new = Button::new(10, 14, 36, 36, "").subtle().with_icon(Icon::Plus);
-    let mut btn_open = Button::new(48, 14, 36, 36, "").subtle().with_icon(Icon::Folder);
-    let mut btn_save = Button::new(86, 14, 36, 36, "").subtle().with_icon(Icon::Document);
-    let mut btn_undo = Button::new(130, 14, 36, 36, "").subtle().with_icon(Icon::Back);
-    let mut btn_redo = Button::new(168, 14, 36, 36, "").subtle().with_icon(Icon::Forward);
+    let mut btn_new = Button::new(10, 14, 36, 36, "").subtle().with_icon(Icon::Plus).with_tooltip(&tr("New"));
+    let mut btn_open = Button::new(48, 14, 36, 36, "").subtle().with_icon(Icon::Folder).with_tooltip(&tr("Open"));
+    let mut btn_save = Button::new(86, 14, 36, 36, "").subtle().with_icon(Icon::Document).with_tooltip(&tr("Save"));
+    let mut btn_undo = Button::new(130, 14, 36, 36, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Undo"));
+    let mut btn_redo = Button::new(168, 14, 36, 36, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Redo"));
     let tool_x0 = 222;
     let tool_rect = |i: usize| Rect::new(tool_x0 + i as i32 * 40, 14, 36, 36);
     let sizes = [2, 4, 6, 10, 16, 24];

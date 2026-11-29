@@ -138,13 +138,13 @@ fn main() -> i32 {
             None => return 0,
         },
     }
-    let mut prev = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Back);
-    let mut next = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Forward);
-    let mut zout = Button::new(0, 0, 40, 36, "−").subtle();
-    let mut zin = Button::new(0, 0, 40, 36, "+").subtle();
+    let mut prev = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Previous"));
+    let mut next = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Next"));
+    let mut zout = Button::new(0, 0, 40, 36, "−").subtle().with_tooltip(&tr("Zoom out"));
+    let mut zin = Button::new(0, 0, 40, 36, "+").subtle().with_tooltip(&tr("Zoom in"));
     let mut fit = Button::new(0, 0, 64, 36, &tr("Fit")).subtle();
-    let mut rot = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Refresh);
-    let mut open = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Folder);
+    let mut rot = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Refresh).with_tooltip(&tr("Rotate"));
+    let mut open = Button::new(0, 0, 40, 36, "").subtle().with_icon(Icon::Folder).with_tooltip(&tr("Open"));
 
     ui::App::run(&mut win, |win, e: &Event| {
         let area = Rect::new(0, 0, win.width, win.height);

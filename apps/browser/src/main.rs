@@ -370,10 +370,10 @@ fn main() -> i32 {
     };
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
     br.load(&start, false);
-    let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back);
-    let mut b_fwd = Button::new(48, 12, 36, 32, "").subtle().with_icon(Icon::Forward);
-    let mut b_reload = Button::new(86, 12, 36, 32, "").subtle().with_icon(Icon::Refresh);
-    let mut b_home = Button::new(124, 12, 36, 32, "").subtle().with_icon(Icon::Logo);
+    let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
+    let mut b_fwd = Button::new(48, 12, 36, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
+    let mut b_reload = Button::new(86, 12, 36, 32, "").subtle().with_icon(Icon::Refresh).with_tooltip(&tr("Reload"));
+    let mut b_home = Button::new(124, 12, 36, 32, "").subtle().with_icon(Icon::Logo).with_tooltip(&tr("Home"));
     let mut addr = TextBox::new(ADDR_X, 11, 600, 34).with_placeholder(&tr("Search or enter address"));
     addr.set_text(if br.url == HOME { "" } else { &br.url });
     let mut lay_w = 0;

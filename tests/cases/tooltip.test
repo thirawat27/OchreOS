@@ -1,0 +1,26 @@
+about: Tooltips: resting the pointer on the Browser's Back button shows "Back" under it after a moment; a click hides it
+arch: all
+machine: usb-hid
+markers: desktop: ready
+after: ui: tooltip "Back"
+forbidden: panic
+script:
+sleep 3000
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+shot br
+move 230 68
+sleep 100
+move 231 69
+sleep 1500
+shot tip
+changed br tip 200 85 140 50
+click 700 500
+sleep 800
+shot tip-gone
+changed tip tip-gone 200 85 140 50

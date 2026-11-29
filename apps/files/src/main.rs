@@ -337,9 +337,9 @@ fn main() -> i32 {
     };
     b.list.row_h = 36;
     b.load();
-    let mut btn_back = Button::new(10, 10, 34, 32, "").subtle().with_icon(Icon::Back);
-    let mut btn_fwd = Button::new(48, 10, 34, 32, "").subtle().with_icon(Icon::Forward);
-    let mut btn_up = Button::new(86, 10, 34, 32, "").subtle().with_icon(Icon::Up);
+    let mut btn_back = Button::new(10, 10, 34, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
+    let mut btn_fwd = Button::new(48, 10, 34, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
+    let mut btn_up = Button::new(86, 10, 34, 32, "").subtle().with_icon(Icon::Up).with_tooltip(&tr("Up"));
     let mut btn_new = Button::new(0, 10, 120, 32, &tr("New folder")).with_icon(Icon::Folder);
     let mut search = TextBox::new(0, 10, 200, 32).with_placeholder(&tr("Search"));
     let mut ctx = Menu::new(&[]);

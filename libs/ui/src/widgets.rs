@@ -38,6 +38,10 @@ pub struct Button {
     pub hover: bool,
     pub pressed: bool,
     pub toggled: bool,
+    /// Shown after the pointer rests on the button (icon-only buttons),
+    /// also while it is disabled.
+    pub tooltip: Option<String>,
+    tip_hover: bool,
 }
 
 impl Button {
@@ -51,7 +55,13 @@ impl Button {
             hover: false,
             pressed: false,
             toggled: false,
+            tooltip: None,
+            tip_hover: false,
         }
+    }
+    pub fn with_tooltip(mut self, text: &str) -> Button {
+        self.tooltip = Some(text.to_string());
+        self
     }
     pub fn primary(mut self) -> Button {
         self.kind = ButtonKind::Primary;
@@ -68,6 +78,15 @@ impl Button {
 
     /// Returns true when clicked.
     pub fn event(&mut self, e: &Event) -> bool {
+        if let Some(tip) = &self.tooltip {
+            let was = self.tip_hover;
+            self.tip_hover = hovered(self.rect, e, was);
+            match (was, self.tip_hover) {
+                (false, true) => crate::tooltip::hover(tip),
+                (true, false) => crate::tooltip::hide(),
+                _ => {}
+            }
+        }
         if !self.enabled {
             return false;
         }
