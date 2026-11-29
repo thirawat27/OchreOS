@@ -259,15 +259,31 @@ impl EditBuf {
         let to = if !shift && self.selection().is_some() { self.selection().unwrap().1 } else { text::next_boundary(&self.text, self.cursor) };
         self.select_move(shift, to);
     }
+    /// Start of the word before the cursor (spaces skipped; Thai words by
+    /// the dictionary).
     pub fn word_left(&mut self, shift: bool) {
-        let b = self.text[..self.cursor].trim_end().rfind([' ', '\n', '\t']).map(|i| i + 1).unwrap_or(0);
+        let before = self.text[..self.cursor].trim_end();
+        let b = if before.is_empty() { 0 } else { text::wordbreak::word_bounds(&self.text, before.len() - 1, crate::dict()).0 };
         self.select_move(shift, b);
     }
+    /// End of the word after the cursor (spaces skipped).
     pub fn word_right(&mut self, shift: bool) {
         let rest = &self.text[self.cursor..];
-        let skip = rest.len() - rest.trim_start().len();
-        let b = rest[skip..].find([' ', '\n', '\t']).map(|i| self.cursor + skip + i).unwrap_or(self.text.len());
+        let at = self.cursor + (rest.len() - rest.trim_start().len());
+        let b = if at >= self.text.len() { self.text.len() } else { text::wordbreak::word_bounds(&self.text, at, crate::dict()).1 };
         self.select_move(shift, b);
+    }
+    /// Select the word at byte offset `i` (a double click).
+    pub fn select_word_at(&mut self, i: usize) {
+        let (a, b) = text::wordbreak::word_at_caret(&self.text, i, crate::dict());
+        self.anchor = Some(a);
+        self.cursor = b;
+    }
+    /// Select the line holding byte offset `i` (a triple click).
+    pub fn select_line_at(&mut self, i: usize) {
+        let i = text::floor_char(&self.text, i.min(self.text.len()));
+        self.anchor = Some(self.line_start(i));
+        self.cursor = self.line_end(i);
     }
     pub fn line_start(&self, i: usize) -> usize {
         self.text[..i].rfind('\n').map(|p| p + 1).unwrap_or(0)
@@ -443,9 +459,15 @@ impl TextBox {
                 self.focused = inside;
                 if inside {
                     let p = self.pos_at(e.x);
-                    self.buf.cursor = p;
-                    self.buf.anchor = Some(p);
-                    self.dragging = true;
+                    match crate::click_count(e) {
+                        2 if !self.password => self.buf.select_word_at(p),
+                        2 | 3 => self.buf.select_all(),
+                        _ => {
+                            self.buf.cursor = p;
+                            self.buf.anchor = Some(p);
+                            self.dragging = true;
+                        }
+                    }
                 }
                 false
             }
@@ -680,16 +702,22 @@ impl TextArea {
             ev::MOUSE_DOWN if self.rect.contains(e.x, e.y) => {
                 self.focused = true;
                 let p = self.pos_at(e.x, e.y);
-                if e.mods & mods::SHIFT != 0 {
-                    if self.buf.anchor.is_none() {
-                        self.buf.anchor = Some(self.buf.cursor);
-                    }
-                } else {
-                    self.buf.anchor = Some(p);
-                }
-                self.buf.cursor = p;
-                self.dragging = true;
                 self.goal_x = None;
+                match crate::click_count(e) {
+                    2 => self.buf.select_word_at(p),
+                    3 => self.buf.select_line_at(p),
+                    _ => {
+                        if e.mods & mods::SHIFT != 0 {
+                            if self.buf.anchor.is_none() {
+                                self.buf.anchor = Some(self.buf.cursor);
+                            }
+                        } else {
+                            self.buf.anchor = Some(p);
+                        }
+                        self.buf.cursor = p;
+                        self.dragging = true;
+                    }
+                }
                 false
             }
             ev::MOUSE_MOVE if self.dragging => {

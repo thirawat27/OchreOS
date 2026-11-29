@@ -1,0 +1,51 @@
+about: Double and triple clicks select text: in Notepad a double click selects one word, which typing replaces; a triple click selects the line; the file saved shows both
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: expect: ok /home/Documents/select.txt | expect: ok /home/Documents/select.txt
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type write /home/Documents/select.txt alpha beta gamma
+key ret
+sleep 1000
+type notepad /home/Documents/select.txt
+key ret
+wait apps/notepad
+sleep 3000
+dclick 437 139
+sleep 600
+type X
+sleep 400
+key end
+key ret
+type zeta eta theta
+sleep 600
+dclick 470 160
+click
+sleep 600
+type omega
+key home
+type (
+key end
+type )
+sleep 400
+key ctrl+s
+sleep 1500
+shot saved
+click 1087 71
+sleep 1500
+click 700 300
+sleep 1000
+type run selftest expect /home/Documents/select.txt alpha X gamma
+key ret
+sleep 1500
+type run selftest expect /home/Documents/select.txt (omega)
+key ret
+sleep 1500

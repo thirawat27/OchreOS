@@ -149,6 +149,73 @@ pub fn breaks(text: &str, dict: Option<&Dict>) -> Vec<usize> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Word,
+    Thai,
+    Space,
+    Other,
+}
+
+fn class(c: char) -> Class {
+    if thai::is_thai(c) {
+        Class::Thai
+    } else if c.is_alphanumeric() || c == '_' {
+        Class::Word
+    } else if c.is_whitespace() {
+        Class::Space
+    } else {
+        Class::Other
+    }
+}
+
+/// The word around byte offset `i` of `text` (what a double click selects),
+/// as a byte range: a run of letters and digits, a dictionary word inside a
+/// Thai run (the whole run without a dictionary), a run of spaces, or one
+/// other character. At the end of the text, the word before it.
+pub fn word_bounds(text: &str, i: usize, dict: Option<&Dict>) -> (usize, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    let mut i = crate::floor_char(text, i.min(text.len()));
+    if i == text.len() {
+        i = crate::floor_char(text, i - 1);
+    }
+    let c = text[i..].chars().next().unwrap_or(' ');
+    let k = class(c);
+    if k == Class::Other {
+        return (i, i + c.len_utf8());
+    }
+    let start = text[..i].char_indices().rev().take_while(|&(_, c)| class(c) == k).last().map_or(i, |(p, _)| p);
+    let end = text[i..].char_indices().find(|&(_, c)| class(c) != k).map_or(text.len(), |(p, _)| i + p);
+    if k != Class::Thai {
+        return (start, end);
+    }
+    let Some(d) = dict else { return (start, end) };
+    let mut lo = start;
+    for cut in segment_thai(&text[start..end], d) {
+        let at = start + cut;
+        if at > i {
+            return (lo, at);
+        }
+        lo = at;
+    }
+    (lo, end)
+}
+
+/// The word a double click at caret position `caret` means: the word that
+/// ends there if the caret sits right after letters or Thai (a click on the
+/// right half of a word's last letter), else [`word_bounds`] at the caret.
+pub fn word_at_caret(text: &str, caret: usize, dict: Option<&Dict>) -> (usize, usize) {
+    let caret = crate::floor_char(text, caret.min(text.len()));
+    let before = text[..caret].chars().next_back().map(class);
+    let at = text[caret..].chars().next().map(class);
+    match before {
+        Some(k @ (Class::Word | Class::Thai)) if at != Some(k) => word_bounds(text, caret - 1, dict),
+        _ => word_bounds(text, caret, dict),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +232,46 @@ mod tests {
         }
         out.push(&s[last..]);
         out
+    }
+
+    #[test]
+    fn latin_word_bounds() {
+        assert_eq!(word_bounds("hello big world", 7, None), (6, 9));
+        assert_eq!(word_bounds("hello big world", 6, None), (6, 9));
+        assert_eq!(word_bounds("hello  world", 6, None), (5, 7));
+        assert_eq!(word_bounds("a,b", 1, None), (1, 2));
+        assert_eq!(word_bounds("end", 3, None), (0, 3));
+        assert_eq!(word_bounds("", 0, None), (0, 0));
+        assert_eq!(word_bounds("x2_y z", 1, None), (0, 4));
+        assert_eq!(word_bounds("héllo wörld", 8, None), (7, 13));
+    }
+
+    #[test]
+    fn word_at_a_caret() {
+        // A caret right after a word (a click on the right half of its last
+        // letter) means that word, not the space after it.
+        assert_eq!(word_at_caret("alpha beta gamma", 10, None), (6, 10));
+        assert_eq!(word_at_caret("alpha beta gamma", 16, None), (11, 16));
+        assert_eq!(word_at_caret("alpha beta gamma", 7, None), (6, 10));
+        assert_eq!(word_at_caret("alpha beta gamma", 6, None), (6, 10));
+        // Between two spaces: the spaces.
+        assert_eq!(word_at_caret("a  b", 2, None), (1, 3));
+        assert_eq!(word_at_caret("", 0, None), (0, 0));
+    }
+
+    #[test]
+    fn thai_word_bounds() {
+        let d = Dict::new("สวัสดี\nครับ\n");
+        let s = "สวัสดีครับ";
+        let i = s.find("ครับ").unwrap();
+        assert_eq!(word_bounds(s, i + 3, Some(&d)), (i, s.len()));
+        assert_eq!(word_bounds(s, 0, Some(&d)), (0, i));
+        // Without a dictionary the whole Thai run is one word.
+        assert_eq!(word_bounds(s, 0, None), (0, s.len()));
+        // Thai next to Latin: each script is its own word.
+        let m = "abcครับ";
+        assert_eq!(word_bounds(m, 1, Some(&d)), (0, 3));
+        assert_eq!(word_bounds(m, 4, Some(&d)), (3, m.len()));
     }
 
     #[test]
