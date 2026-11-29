@@ -1,0 +1,39 @@
+about: Right-click menus in apps: the desktop's (Open Terminal, Open Files, Personalize, Display settings; Open Terminal opens it), the Terminal's (Paste, Select all, Clear; Clear empties it) and the menu of an empty spot in a Files folder (New folder, New text document, Paste, Refresh, Open in Terminal; New folder makes one)
+arch: all
+machine: usb-hid
+markers: desktop: ready
+after: (5 items) | (7 items)
+forbidden: panic
+script:
+sleep 3000
+rclick 800 300
+sleep 1000
+click 850 320
+wait apps/terminal
+sleep 2500
+type echo menus
+key ret
+sleep 800
+shot term
+rclick 700 400
+sleep 1000
+click 750 502
+sleep 1000
+shot term-cleared
+changed term term-cleared 330 90 500 120
+key meta_l
+sleep 1500
+type files
+sleep 500
+key ret
+wait apps/files
+sleep 3000
+shot files
+rclick 800 450
+sleep 1000
+click 850 470
+sleep 1500
+key ret
+sleep 1500
+shot files-after
+changed files files-after 470 280 400 40

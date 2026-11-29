@@ -210,6 +210,15 @@ fn main() -> i32 {
         if e.window == desk.id() {
             desk.stamp(&mut e);
             match e.kind {
+                ev::MOUSE_DOWN if e.code == abi::button::RIGHT => {
+                    let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));
+                    if hit != selected {
+                        selected = hit;
+                        draw_desktop(&mut desk, &icons_on_desk, selected);
+                        desk.present_all();
+                    }
+                    desktop_menu(&e, hit.map(|i| &icons_on_desk[i].entry));
+                }
                 ev::MOUSE_DOWN => {
                     let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));
                     if desk.is_double_click(&e)
@@ -231,6 +240,30 @@ fn main() -> i32 {
                 _ => {}
             }
         }
+    }
+}
+
+/// Right click on the desktop: Open for an icon; else open the Terminal or
+/// Files, or Settings at Personalization or Display.
+fn desktop_menu(e: &Event, icon: Option<&AppEntry>) {
+    if let Some(app) = icon {
+        let open = alloc::format!("{}\tEnter", tr("Open"));
+        if ui::popup_menu(e, &[&open]) == Some(0) {
+            launch(app);
+        }
+        return;
+    }
+    let items = [tr("Open Terminal"), tr("Open Files"), String::from("-"), tr("Personalize"), tr("Display settings")];
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    let (path, args): (&str, &[&str]) = match ui::popup_menu(e, &refs) {
+        Some(0) => ("/sys/apps/terminal", &[]),
+        Some(1) => ("/sys/apps/files", &[]),
+        Some(3) => ("/sys/apps/settings", &[]),
+        Some(4) => ("/sys/apps/settings", &["display"]),
+        _ => return,
+    };
+    if let Err(err) = rt::proc::spawn(path, args) {
+        rt::println!("desktop: cannot start {}: {}", path, abi::err::name(err));
     }
 }
 

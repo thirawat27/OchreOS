@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use abi::{Event, Rect, ev, key, mods};
 use ui::widgets::EditBuf;
-use ui::{Px, Style, Window, color, fonts};
+use ui::{Px, Style, Window, color, fonts, tr};
 
 rt::entry!(main);
 
@@ -210,6 +210,41 @@ fn selected_text(t: &Term) -> String {
     out
 }
 
+/// Right click: Copy (with a selection), Paste, Select all, Clear.
+fn context_menu(t: &mut Term, e: &Event) {
+    let has_sel = !selected_text(t).is_empty();
+    let mut acts: Vec<u8> = Vec::new();
+    let mut items: Vec<String> = Vec::new();
+    if has_sel {
+        acts.push(0);
+        items.push(tr("Copy"));
+    }
+    acts.extend([1, 9, 2, 9, 3]);
+    items.extend([tr("Paste"), String::from("-"), tr("Select all"), String::from("-"), tr("Clear")]);
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    match ui::popup_menu(e, &refs).map(|i| acts[i]) {
+        Some(0) => {
+            rt::win::clip_set(&selected_text(t));
+            t.sel = None;
+        }
+        Some(1) => {
+            let s = rt::win::clip_get();
+            t.input.insert(&s.replace(['\r', '\n'], " "));
+        }
+        Some(2) => {
+            let last = t.lines.len().saturating_sub(1);
+            let end = t.lines.last().map_or(0, |l| l.text.len());
+            t.sel = Some(((0, 0), (last, end)));
+        }
+        Some(3) => {
+            t.lines.clear();
+            t.sel = None;
+            t.scroll = 0;
+        }
+        _ => {}
+    }
+}
+
 fn handle(win: &mut Window, t: &mut Term, e: &Event) {
     // Keep the job's terminal size in step with the window (SIGWINCH on change).
     let cw = fonts().x_of("M", SIZE, Style::Mono, 1).max(1);
@@ -307,22 +342,20 @@ fn handle(win: &mut Window, t: &mut Term, e: &Event) {
         }
         ev::MOUSE_DOWN if e.code == abi::button::LEFT => {
             let p = hit(win, t, e.x, e.y);
-            t.sel = Some((p, p));
-            t.selecting = true;
-        }
-        ev::MOUSE_DOWN if e.code == abi::button::RIGHT => {
-            // right click: copy selection or paste
-            if t.sel.is_some() {
-                let s = selected_text(t);
-                if !s.is_empty() {
-                    rt::win::clip_set(&s);
+            let line = t.lines.get(p.0).map(|l| l.text.as_str()).unwrap_or("");
+            match ui::click_count(e) {
+                2 => {
+                    let (a, b) = ui::wordbreak::word_at_caret(line, p.1, ui::dict());
+                    t.sel = Some(((p.0, a), (p.0, b)));
                 }
-                t.sel = None;
-            } else {
-                let s = rt::win::clip_get();
-                t.input.insert(&s.replace(['\r', '\n'], " "));
+                3 => t.sel = Some(((p.0, 0), (p.0, line.len()))),
+                _ => {
+                    t.sel = Some((p, p));
+                    t.selecting = true;
+                }
             }
         }
+        ev::MOUSE_DOWN if e.code == abi::button::RIGHT => context_menu(t, e),
         ev::MOUSE_MOVE if t.selecting => {
             let p = hit(win, t, e.x, e.y);
             if let Some((a, _)) = t.sel {

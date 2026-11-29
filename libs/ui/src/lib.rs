@@ -24,6 +24,7 @@ pub use gfx::{Canvas, Px, Theme, color};
 pub use grid::*;
 pub use popup::popup_menu;
 pub use text::Style;
+pub use text::wordbreak;
 pub use widgets::*;
 
 // ---- global state (applications are single-threaded on the UI side) -------------

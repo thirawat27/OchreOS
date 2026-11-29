@@ -221,7 +221,51 @@ fn main() -> i32 {
                 let z = if (e.code as i32) < 0 { v.scale(area) * 1.15 } else { v.scale(area) / 1.15 };
                 v.set_zoom(z, area);
             }
-            ev::MOUSE_DOWN if !on_bar => {
+            ev::MOUSE_DOWN if !on_bar && e.code == abi::button::RIGHT => {
+                let items = [
+                    format!("{}\t+", tr("Zoom in")),
+                    format!("{}\t−", tr("Zoom out")),
+                    format!("{}\tCtrl+0", tr("Fit")),
+                    format!("{}\t0", tr("Actual size")),
+                    String::from("-"),
+                    format!("{}\tR", tr("Rotate")),
+                    String::from("-"),
+                    format!("{}\t←", tr("Previous")),
+                    format!("{}\t→", tr("Next")),
+                    String::from("-"),
+                    tr("Open"),
+                ];
+                let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+                match ui::popup_menu(e, &refs) {
+                    Some(0) => {
+                        let z = v.scale(area) * 1.25;
+                        v.set_zoom(z, area)
+                    }
+                    Some(1) => {
+                        let z = v.scale(area) / 1.25;
+                        v.set_zoom(z, area)
+                    }
+                    Some(2) => {
+                        v.zoom = 0.0;
+                        v.pan = (0, 0);
+                    }
+                    Some(3) => v.set_zoom(1.0, area),
+                    Some(5) => {
+                        if let Some(p) = &v.pic {
+                            v.pic = Some(rotate(p));
+                        }
+                    }
+                    Some(7) => v.step(-1),
+                    Some(8) => v.step(1),
+                    Some(10) => {
+                        if let Some(p) = dialog::open_file(&tr("Open"), &v.path, &["png", "bmp"]) {
+                            v.open(&p);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ev::MOUSE_DOWN if !on_bar && e.code == abi::button::LEFT => {
                 if win.is_double_click(e) {
                     if v.zoom == 0.0 {
                         v.set_zoom(1.0, area)

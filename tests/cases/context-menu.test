@@ -1,8 +1,8 @@
-about: Right-click menus: in Notepad a right click on the text opens Cut / Copy / Paste / Select all; Select all, Copy and Paste through it double the text (checked in the saved file); a menu opened in the bottom-right corner of the screen opens above and to the left of the pointer
+about: Right-click menus: in Notepad a right click on the text opens Undo / Redo / Cut / Copy / Paste / Delete / Select all; Select all, Copy and Paste through it double the text (checked in the saved file); a menu opened in the bottom-right corner of the screen opens above and to the left of the pointer; the Browser's address field has Cut / Copy / Paste / Select all, and pasting there then Enter opens what was pasted
 arch: all
 machine: usb-hid
 markers: selftest: PASS
-after: (5 items) | expect: ok /home/Documents/ctx.txt | ui: popup menu at 139
+after: (9 items) | expect: ok /home/Documents/ctx.txt | (5 items) | search?q=hello
 forbidden: panic | expect: FAIL
 script:
 key meta_l
@@ -24,17 +24,17 @@ rclick 380 139
 sleep 1000
 shot menu-open
 changed before-menu menu-open 385 145 150 130
-click 430 264
+click 430 368
 sleep 800
 rclick 380 139
 sleep 1000
-click 430 191
+click 430 263
 sleep 800
 key ctrl+end
 sleep 300
 rclick 600 139
 sleep 1000
-click 650 223
+click 650 295
 sleep 800
 key ctrl+s
 sleep 1500
@@ -58,3 +58,17 @@ shot corner-menu
 changed corner-before corner-menu 1420 630 150 120
 key esc
 sleep 800
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+rclick 600 68
+sleep 1000
+shot addr-menu
+click 640 159
+sleep 600
+key ret
+sleep 3000

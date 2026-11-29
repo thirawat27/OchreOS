@@ -752,6 +752,17 @@ impl TextArea {
         }
     }
 
+    /// Before a right-click menu at (x, y): focus, and move the caret there
+    /// unless the click is inside the selection (which the menu acts on).
+    pub fn caret_for_menu(&mut self, x: i32, y: i32) {
+        self.focused = true;
+        let p = self.pos_at(x, y);
+        if !self.buf.selection().is_some_and(|(a, b)| (a..b).contains(&p)) {
+            self.buf.cursor = p;
+            self.buf.anchor = None;
+        }
+        self.goal_x = None;
+    }
     pub fn content_height(&mut self) -> i32 {
         self.relayout();
         self.lines.len() as i32 * self.lh()
@@ -783,13 +794,7 @@ impl TextArea {
         }
         match e.kind {
             ev::MOUSE_DOWN if e.code == abi::button::RIGHT && self.rect.contains(e.x, e.y) => {
-                self.focused = true;
-                let p = self.pos_at(e.x, e.y);
-                if !self.buf.selection().is_some_and(|(a, b)| (a..b).contains(&p)) {
-                    self.buf.cursor = p;
-                    self.buf.anchor = None;
-                }
-                self.goal_x = None;
+                self.caret_for_menu(e.x, e.y);
                 let changed = self.buf.context_menu(e, true, self.read_only, false);
                 if changed {
                     self.modified = true;

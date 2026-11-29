@@ -211,6 +211,26 @@ fn build_menu(wrap: bool, status: bool) -> MenuBar {
     MenuBar::new(&[(tf.as_str(), &f), (te.as_str(), &e), (tv.as_str(), &v)])
 }
 
+/// Right click on the text: Undo, Redo, Cut, Copy, Paste, Delete, Select
+/// all, as (menu, item) of the Edit menu.
+fn text_menu(e: &abi::Event) -> Option<(usize, usize)> {
+    let items = [
+        format!("{}\tCtrl+Z", tr("Undo")),
+        format!("{}\tCtrl+Y", tr("Redo")),
+        "-".to_string(),
+        format!("{}\tCtrl+X", tr("Cut")),
+        format!("{}\tCtrl+C", tr("Copy")),
+        format!("{}\tCtrl+V", tr("Paste")),
+        format!("{}\tDel", tr("Delete")),
+        "-".to_string(),
+        format!("{}\tCtrl+A", tr("Select all")),
+    ];
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    // Edit menu indices: Undo 0, Redo 1, Cut 3, Copy 4, Paste 5, Delete 6, Select all 11.
+    const EDIT: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 11];
+    ui::popup_menu(e, &refs).map(|i| (1, EDIT[i]))
+}
+
 fn time_date() -> String {
     let (y, mo, d, h, mi, _) = rt::time::civil(rt::time::local_secs());
     if ui::lang() == 1 { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, ui::year(y)) } else { format!("{:02}:{:02} {}/{}/{}", h, mi, d, mo, y) }
@@ -248,7 +268,15 @@ fn main() -> i32 {
         }
         let (consumed, chosen) = menu.event(e, win.width, win.height);
         let mut action: Option<(usize, usize)> = chosen;
-        if !consumed {
+        if !consumed && e.kind == ev::MOUSE_DOWN && e.code == abi::button::RIGHT && ed.area.rect.contains(e.x, e.y) {
+            // The text's own menu, through the Edit actions so undo keeps track.
+            ed.area.caret_for_menu(e.x, e.y);
+            action = text_menu(e);
+            if action.is_none() {
+                return true;
+            }
+        }
+        if !consumed && action.is_none() {
             let ctrl = e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0;
             let shift = e.mods & mods::SHIFT != 0;
             if ctrl {

@@ -10,7 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use abi::{Event, Rect, ev, key, mods};
-use ui::{Button, Icon, ListEvent, ListItem, ListView, Menu, NavList, Style, TextBox, Window, color, dialog, tr};
+use ui::{Button, Icon, ListEvent, ListItem, ListView, NavList, Style, TextBox, Window, color, dialog, tr};
 
 rt::entry!(main);
 
@@ -321,6 +321,68 @@ fn crumbs(dir: &str, x0: i32, y: i32) -> Vec<(String, String, Rect)> {
     out
 }
 
+/// Right click on a file or folder: Open, Open with Notepad, Cut, Copy,
+/// Paste, Rename, Delete, Properties.
+fn item_menu(b: &mut Browser, e: &Event) {
+    let items = [
+        format!("{}\tEnter", tr("Open")),
+        tr("Open with Notepad"),
+        String::from("-"),
+        format!("{}\tCtrl+X", tr("Cut")),
+        format!("{}\tCtrl+C", tr("Copy")),
+        format!("{}\tCtrl+V", tr("Paste")),
+        format!("{}\tF2", tr("Rename")),
+        format!("{}\tDelete", tr("Delete")),
+        String::from("-"),
+        tr("Properties"),
+    ];
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    match ui::popup_menu(e, &refs) {
+        Some(0) => {
+            if let Some(s) = b.list.selected {
+                b.open(s)
+            }
+        }
+        Some(1) => {
+            if let Some(p) = b.selected_path() {
+                let _ = rt::proc::spawn("notepad", &[&p]);
+            }
+        }
+        Some(3) => b.set_clip(ClipMode::Cut),
+        Some(4) => b.set_clip(ClipMode::Copy),
+        Some(5) => b.paste(),
+        Some(6) => b.rename(),
+        Some(7) => b.delete(),
+        Some(9) => b.properties(),
+        _ => {}
+    }
+}
+
+/// Right click on the empty part of a folder: New folder, New text
+/// document, Paste, Refresh, Open in Terminal.
+fn folder_menu(b: &mut Browser, e: &Event) {
+    let items = [
+        tr("New folder"),
+        tr("New text document"),
+        String::from("-"),
+        format!("{}\tCtrl+V", tr("Paste")),
+        String::from("-"),
+        format!("{}\tF5", tr("Refresh")),
+        tr("Open in Terminal"),
+    ];
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    match ui::popup_menu(e, &refs) {
+        Some(0) => b.new_folder(),
+        Some(1) => b.new_file(),
+        Some(3) => b.paste(),
+        Some(5) => b.load(),
+        Some(6) => {
+            let _ = rt::proc::spawn("terminal", &[&b.dir]);
+        }
+        _ => {}
+    }
+}
+
 fn main() -> i32 {
     let mut win = Window::resizable(&tr("Files"), 960, 600);
     let start = rt::args().first().cloned().unwrap_or_else(|| "/home".to_string());
@@ -342,8 +404,6 @@ fn main() -> i32 {
     let mut btn_up = Button::new(86, 10, 34, 32, "").subtle().with_icon(Icon::Up).with_tooltip(&tr("Up"));
     let mut btn_new = Button::new(0, 10, 120, 32, &tr("New folder")).with_icon(Icon::Folder);
     let mut search = TextBox::new(0, 10, 200, 32).with_placeholder(&tr("Search"));
-    let mut ctx = Menu::new(&[]);
-    let mut ctx_kind = 0; // 0 = item, 1 = background
     let mut hover_crumb: Option<usize> = None;
 
     ui::App::run(&mut win, |win, e: &Event| {
@@ -378,43 +438,7 @@ fn main() -> i32 {
             b.load();
         }
 
-        // context menu has priority
-        let (consumed, chosen) = ctx.event(e);
-        if let Some(i) = chosen {
-            if ctx_kind == 0 {
-                match i {
-                    0 => {
-                        if let Some(s) = b.list.selected {
-                            b.open(s)
-                        }
-                    }
-                    1 => {
-                        if let Some(p) = b.selected_path() {
-                            let _ = rt::proc::spawn("notepad", &[&p]);
-                        }
-                    }
-                    3 => b.set_clip(ClipMode::Cut),
-                    4 => b.set_clip(ClipMode::Copy),
-                    5 => b.paste(),
-                    6 => b.rename(),
-                    7 => b.delete(),
-                    9 => b.properties(),
-                    _ => {}
-                }
-            } else {
-                match i {
-                    0 => b.new_folder(),
-                    1 => b.new_file(),
-                    3 => b.paste(),
-                    5 => b.load(),
-                    6 => {
-                        let _ = rt::proc::spawn("terminal", &[&b.dir]);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if !consumed {
+        {
             if nav.event(e)
                 && let Some(p) = places.items.get(nav.selected)
             {
@@ -462,27 +486,10 @@ fn main() -> i32 {
             let dbl = win.is_double_click(e);
             match b.list.event(e, dbl) {
                 ListEvent::Activated(i) => b.open(i),
-                ListEvent::Context(_, x, y) => {
-                    ctx = Menu::new(&[
-                        &tr("Open"),
-                        &tr("Open with Notepad"),
-                        "-",
-                        &tr("Cut"),
-                        &tr("Copy"),
-                        &tr("Paste"),
-                        &tr("Rename"),
-                        &tr("Delete"),
-                        "-",
-                        &tr("Properties"),
-                    ]);
-                    ctx_kind = 0;
-                    ctx.open_at(x, y, w, h);
-                }
+                ListEvent::Context(..) => item_menu(&mut b, e),
                 _ => {
                     if e.kind == ev::MOUSE_DOWN && e.code == abi::button::RIGHT && b.list.rect.contains(e.x, e.y) {
-                        ctx = Menu::new(&[&tr("New folder"), &tr("New text document"), "-", &tr("Paste"), "-", &tr("Refresh"), &tr("Open in Terminal")]);
-                        ctx_kind = 1;
-                        ctx.open_at(e.x, e.y, w, h);
+                        folder_menu(&mut b, e);
                     }
                 }
             }
@@ -573,7 +580,6 @@ fn main() -> i32 {
             status.push_str(&format!("   ·   {} {}", p.len(), if *m == ClipMode::Cut { tr("to move") } else { tr("on clipboard") }));
         }
         ui::text(&mut c, SIDEBAR_W + 16, sy + (STATUS_H - ui::line_height()) / 2, &status, t.text2);
-        ctx.draw(&mut c, &t);
         win.invalidate_all();
         true
     })

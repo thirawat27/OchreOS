@@ -286,6 +286,35 @@ fn fetch(url: &str) -> Page {
 
 // ---- app ------------------------------------------------------------------------------
 
+/// What a right click on the page asked for.
+enum PageAction {
+    Back,
+    Forward,
+    Reload,
+    Open(String),
+}
+
+/// Right click on the page: Open link and Copy link address over a link,
+/// else Back, Forward and Reload.
+fn page_menu(e: &Event, link: Option<String>) -> Option<PageAction> {
+    if let Some(l) = link {
+        return match ui::popup_menu(e, &[&tr("Open link"), &tr("Copy link address")])? {
+            0 => Some(PageAction::Open(l)),
+            _ => {
+                rt::win::clip_set(&l);
+                None
+            }
+        };
+    }
+    let items = [format!("{}\tAlt+Left", tr("Back")), format!("{}\tAlt+Right", tr("Forward")), format!("{}\tF5", tr("Reload"))];
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    match ui::popup_menu(e, &refs)? {
+        0 => Some(PageAction::Back),
+        1 => Some(PageAction::Forward),
+        _ => Some(PageAction::Reload),
+    }
+}
+
 struct Browser {
     url: String,
     sec: Security,
@@ -305,6 +334,20 @@ struct Browser {
 const JS_TIMER: u32 = 7;
 
 impl Browser {
+    /// The previous page, moving the current one to the forward list.
+    fn back_target(&mut self) -> Option<(String, bool)> {
+        let u = self.back.pop()?;
+        let cur = core::mem::take(&mut self.url);
+        self.fwd.push(cur);
+        Some((u, false))
+    }
+    /// The next page, moving the current one to the back list.
+    fn forward_target(&mut self) -> Option<(String, bool)> {
+        let u = self.fwd.pop()?;
+        let cur = core::mem::take(&mut self.url);
+        self.back.push(cur);
+        Some((u, false))
+    }
     /// After scripts ran: show alerts, start or stop the timer tick, and
     /// report a navigation the page asked for.
     fn after_scripts(&mut self) -> Option<String> {
@@ -398,18 +441,14 @@ fn main() -> i32 {
             }
         }
         if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
-            && let Some(u) = br.back.pop()
+            && let Some(t) = br.back_target()
         {
-            let cur = core::mem::take(&mut br.url);
-            br.fwd.push(cur);
-            go = Some((u, false));
+            go = Some(t);
         }
         if (b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT))
-            && let Some(u) = br.fwd.pop()
+            && let Some(t) = br.forward_target()
         {
-            let cur = core::mem::take(&mut br.url);
-            br.back.push(cur);
-            go = Some((u, false));
+            go = Some(t);
         }
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
             // Re-read /home/certs, so a certificate copied there just now takes effect.
@@ -437,7 +476,8 @@ fn main() -> i32 {
         // A click goes to the page's scripts first; a link is followed unless
         // a handler called preventDefault().
         let mut prevented = false;
-        if e.kind == ev::MOUSE_DOWN
+        let left_down = e.kind == ev::MOUSE_DOWN && e.code == abi::button::LEFT;
+        if left_down
             && view.contains(e.x, e.y)
             && let Some(lay) = br.lay.as_ref()
         {
@@ -473,13 +513,23 @@ fn main() -> i32 {
             }
             Some(search::unwrap_redirect(href).unwrap_or_else(|| resolve(&base, href)))
         };
+        // A right click's choice, carried out once the layout is no longer borrowed.
+        let mut menu_choice: Option<PageAction> = None;
         match e.kind {
             ev::WHEEL if view.contains(e.x, e.y) => br.scroll = (br.scroll + e.code as i32 * 60).clamp(0, max_scroll),
-            ev::MOUSE_MOVE => br.hover_link = link_at(e.x, e.y, br.scroll),
-            ev::MOUSE_DOWN if !prevented && go.is_none() => {
+            ev::MOUSE_MOVE => {
+                br.hover_link = link_at(e.x, e.y, br.scroll);
+                if br.hover_link.is_some() {
+                    ui::want_cursor(abi::cursor::HAND);
+                }
+            }
+            ev::MOUSE_DOWN if left_down && !prevented && go.is_none() => {
                 if let Some(l) = link_at(e.x, e.y, br.scroll) {
                     go = Some((l, true));
                 }
+            }
+            ev::MOUSE_DOWN if e.code == abi::button::RIGHT && view.contains(e.x, e.y) => {
+                menu_choice = page_menu(e, link_at(e.x, e.y, br.scroll));
             }
             ev::KEY_DOWN if !addr.focused => match e.code {
                 key::DOWN => br.scroll = (br.scroll + 40).min(max_scroll),
@@ -498,6 +548,16 @@ fn main() -> i32 {
                 _ => {}
             },
             _ => {}
+        }
+        match menu_choice {
+            Some(PageAction::Back) => go = br.back_target().or(go),
+            Some(PageAction::Forward) => go = br.forward_target().or(go),
+            Some(PageAction::Reload) => {
+                rt::net::tls_reload_trust();
+                go = Some((br.url.clone(), false));
+            }
+            Some(PageAction::Open(l)) => go = Some((l, true)),
+            None => {}
         }
         if let Some((u, push)) = go {
             // show a "loading" state first
