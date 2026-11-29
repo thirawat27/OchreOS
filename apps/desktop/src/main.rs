@@ -131,7 +131,7 @@ fn main() -> i32 {
     rt::println!("desktop: ready");
 
     loop {
-        let Some(e) = rt::win::event_wait(None) else { continue };
+        let Some(mut e) = rt::win::event_wait(None) else { continue };
         let lid = launcher.win.as_ref().map(|w| w.id());
         if e.kind == ev::QUICK_PANEL {
             let same = matches!((&panel, e.code), (Some(panels::Panel::Quick(_)), 0) | (Some(panels::Panel::Calendar(_)), 1));
@@ -194,14 +194,21 @@ fn main() -> i32 {
         if e.kind == ev::APP_CRASH {
             continue;
         }
-        if Some(e.window) == lid && lid.is_some() {
+        if let Some(id) = lid
+            && e.window == id
+        {
+            if e.kind == ev::MOUSE_MOVE {
+                ui::want_cursor(abi::cursor::ARROW);
+            }
             if !launcher_event(&mut launcher, &apps, &e) {
                 launcher.win = None;
+            } else {
+                ui::show_cursor(id);
             }
             continue;
         }
         if e.window == desk.id() {
-            desk.track(&e);
+            desk.stamp(&mut e);
             match e.kind {
                 ev::MOUSE_DOWN => {
                     let hit = icons_on_desk.iter().position(|i| i.rect.contains(e.x, e.y));

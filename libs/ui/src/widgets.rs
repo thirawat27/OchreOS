@@ -434,6 +434,9 @@ impl TextBox {
     /// Returns true when the text changed. Enter is reported via `submitted`.
     pub fn event(&mut self, e: &Event) -> bool {
         self.hover = hovered(self.rect, e, self.hover);
+        if e.kind == ev::MOUSE_MOVE && (self.hover || self.dragging) {
+            crate::want_cursor(abi::cursor::TEXT);
+        }
         match e.kind {
             ev::MOUSE_DOWN => {
                 let inside = self.rect.contains(e.x, e.y);
@@ -670,6 +673,9 @@ impl TextArea {
 
     /// Returns true when the text changed.
     pub fn event(&mut self, e: &Event) -> bool {
+        if e.kind == ev::MOUSE_MOVE && (self.dragging || self.text_rect().contains(e.x, e.y)) {
+            crate::want_cursor(abi::cursor::TEXT);
+        }
         match e.kind {
             ev::MOUSE_DOWN if self.rect.contains(e.x, e.y) => {
                 self.focused = true;

@@ -105,6 +105,32 @@ pub fn resize_rect(start: Rect, e: Edge, dx: i32, dy: i32, min_w: i32, min_h: i3
     Rect::new(l, t, r - l, b - t)
 }
 
+/// Longest pause between the clicks of a double or triple click.
+pub const MULTI_CLICK_MS: u64 = 400;
+/// Farthest the pointer may move between them.
+pub const MULTI_CLICK_SLOP: i32 = 4;
+
+/// Counts double and triple clicks: presses of the same button close in
+/// time and place; the count goes 1, 2, 3 and starts again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ClickCounter {
+    /// (time in ms, x, y, button) of the last press.
+    last: Option<(u64, i32, i32, u32)>,
+    count: u32,
+}
+
+impl ClickCounter {
+    /// Record a press at `now_ms`; returns its click count (1, 2 or 3).
+    pub fn press(&mut self, now_ms: u64, x: i32, y: i32, button: u32) -> u32 {
+        let near = self.last.is_some_and(|(t, lx, ly, b)| {
+            b == button && now_ms >= t && now_ms - t < MULTI_CLICK_MS && (x - lx).abs() <= MULTI_CLICK_SLOP && (y - ly).abs() <= MULTI_CLICK_SLOP
+        });
+        self.count = if near && self.count < 3 { self.count + 1 } else { 1 };
+        self.last = Some((now_ms, x, y, button));
+        self.count
+    }
+}
+
 // ---- artwork: '1' outline, '2' fill, ' ' transparent -------------------------------
 
 #[rustfmt::skip]
@@ -133,8 +159,8 @@ const ARROW_ART: [&str; 20] = [
 
 #[rustfmt::skip]
 const TEXT_ART: [&str; 18] = [
-    "111 111",
-    "1221221",
+    "1111111",
+    "1222221",
     "1112111",
     "  121",
     "  121",
@@ -149,8 +175,8 @@ const TEXT_ART: [&str; 18] = [
     "  121",
     "  121",
     "1112111",
-    "1221221",
-    "111 111",
+    "1222221",
+    "1111111",
 ];
 
 #[rustfmt::skip]
@@ -397,6 +423,23 @@ mod tests {
         let wins = [(Rect::new(300, 100, 400, 300), false), (Rect::new(0, 100, 296, 300), true)];
         assert_eq!(band_owner(&wins, 298, 250), Some((1, Edge(Edge::RIGHT))));
         assert_eq!(band_owner(&wins, 302, 250), None);
+    }
+
+    #[test]
+    fn click_counts() {
+        let mut c = ClickCounter::default();
+        assert_eq!(c.press(1000, 10, 10, 1), 1);
+        assert_eq!(c.press(1200, 12, 11, 1), 2);
+        assert_eq!(c.press(1400, 12, 11, 1), 3);
+        // A fourth click starts again.
+        assert_eq!(c.press(1600, 12, 11, 1), 1);
+        // Too late, too far, or another button: a new first click.
+        assert_eq!(c.press(2100, 12, 11, 1), 1);
+        assert_eq!(c.press(2200, 30, 11, 1), 1);
+        assert_eq!(c.press(2300, 30, 11, 2), 1);
+        assert_eq!(c.press(2400, 30, 11, 2), 2);
+        // Time going backwards (a new clock) never counts as a quick click.
+        assert_eq!(c.press(10, 30, 11, 2), 1);
     }
 
     #[test]

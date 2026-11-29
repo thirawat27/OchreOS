@@ -172,7 +172,7 @@ pub struct Window {
     pub theme: Theme,
     dirty: Rect,
     pub focused: bool,
-    last_click: (u64, i32, i32),
+    clicks: gfx::pointer::ClickCounter,
     pub click_count: u32,
     glass: bool,
     /// Set by an event handler on `CLOSE` to keep the window open (e.g. the
@@ -218,7 +218,7 @@ impl Window {
             theme: theme(),
             dirty: Rect::default(),
             focused: true,
-            last_click: (0, 0, 0),
+            clicks: gfx::pointer::ClickCounter::default(),
             click_count: 1,
             glass: flags & abi::win::GLASS != 0,
             cancel_close: false,
@@ -331,18 +331,19 @@ impl Window {
                 reload_strings();
                 self.invalidate_all();
             }
-            ev::MOUSE_DOWN => {
-                let now = rt::time::uptime_ms();
-                if now - self.last_click.0 < 400 && (e.x - self.last_click.1).abs() < 5 && (e.y - self.last_click.2).abs() < 5 {
-                    self.click_count += 1;
-                } else {
-                    self.click_count = 1;
-                }
-                self.last_click = (now, e.x, e.y);
-            }
+            ev::MOUSE_DOWN => self.click_count = self.clicks.press(rt::time::uptime_ms(), e.x, e.y, e.code),
             _ => {}
         }
         true
+    }
+
+    /// [`track`](Self::track) the event and write the click count (1, 2, 3)
+    /// into `ch` of a `MOUSE_DOWN`, where widgets read it with [`click_count`].
+    pub fn stamp(&mut self, e: &mut Event) {
+        self.track(e);
+        if e.kind == ev::MOUSE_DOWN {
+            e.ch = self.click_count;
+        }
     }
 
     pub fn is_double_click(&self, e: &Event) -> bool {
@@ -371,18 +372,65 @@ impl App {
         win.invalidate_all();
         win.present();
         loop {
-            let Some(e) = rt::win::event_wait(None) else { continue };
+            let Some(mut e) = rt::win::event_wait(None) else { continue };
             if e.window != 0 && e.window != win.id() && e.kind != ev::TIMER && e.kind != ev::SETTINGS_CHANGED && e.kind != ev::CHILD_EXIT {
                 continue;
             }
-            win.track(&e);
+            win.stamp(&mut e);
+            if e.kind == ev::MOUSE_MOVE {
+                want_cursor(abi::cursor::ARROW);
+            }
             let keep = handler(win, &e);
+            show_cursor(win.id());
             win.present();
             if !keep || (e.kind == ev::CLOSE && e.window == win.id() && !core::mem::take(&mut win.cancel_close)) {
                 return 0;
             }
         }
     }
+}
+
+/// Click count (1, 2, 3) of a `MOUSE_DOWN` stamped by [`Window::stamp`]
+/// (as `App::run` does); 0 for other events.
+pub fn click_count(e: &Event) -> u32 {
+    if e.kind == ev::MOUSE_DOWN { e.ch.max(1) } else { 0 }
+}
+
+/// (window, pointer shape) last sent to the window server, and the shape
+/// asked for while handling the current event.
+static CURSOR: Global<(Vec<(u32, u32)>, u32)> = Global(UnsafeCell::new(None));
+
+fn cursor_state() -> &'static mut (Vec<(u32, u32)>, u32) {
+    unsafe { (*CURSOR.0.get()).get_or_insert_with(|| (Vec::new(), abi::cursor::ARROW)) }
+}
+
+/// Ask for a pointer shape ([`abi::cursor`]) for the rest of this event:
+/// widgets call it on `MOUSE_MOVE` while the pointer is over them. Each
+/// pointer move starts again from the arrow.
+pub fn want_cursor(shape: u32) {
+    cursor_state().1 = shape;
+}
+
+/// Send the wanted shape for window `id` if it is not the one it shows.
+pub fn show_cursor(id: u32) {
+    let st = cursor_state();
+    let want = st.1;
+    match st.0.iter_mut().find(|(w, _)| *w == id) {
+        Some((_, shown)) if *shown == want => return,
+        Some((_, shown)) => *shown = want,
+        None => {
+            if want == abi::cursor::ARROW {
+                // A new window starts with the arrow.
+                st.0.push((id, want));
+                return;
+            }
+            if st.0.len() >= 32 {
+                st.0.remove(0);
+            }
+            st.0.push((id, want));
+        }
+    }
+    rt::win::set_cursor(id, want);
 }
 
 /// Is this key event Ctrl+<letter>?
