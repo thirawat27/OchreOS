@@ -803,6 +803,29 @@ pub mod mods {
     pub const THAI: u16 = 32;
 }
 
+/// Pointer shapes for `WIN_SET_CURSOR` (the window server also uses the
+/// resize shapes over window edges).
+pub mod cursor {
+    pub const ARROW: u32 = 0;
+    /// Text I-beam.
+    pub const TEXT: u32 = 1;
+    /// Pointing hand (links).
+    pub const HAND: u32 = 2;
+    pub const MOVE: u32 = 3;
+    /// Left-right resize.
+    pub const RESIZE_EW: u32 = 4;
+    /// Up-down resize.
+    pub const RESIZE_NS: u32 = 5;
+    /// Top-left to bottom-right resize.
+    pub const RESIZE_NWSE: u32 = 6;
+    /// Top-right to bottom-left resize.
+    pub const RESIZE_NESW: u32 = 7;
+    pub const BUSY: u32 = 8;
+    pub const NOT_ALLOWED: u32 = 9;
+    /// Number of shapes; ids from here on are refused.
+    pub const COUNT: u32 = 10;
+}
+
 /// Mouse buttons.
 pub mod button {
     pub const LEFT: u32 = 1;
