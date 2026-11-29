@@ -41,6 +41,7 @@ fn main() -> i32 {
         }
         Some("float") => return float_work(),
         Some("threads") => return threads(),
+        Some("notify") => return notify(),
         Some("jit") => return jit(),
         Some("jitwrite") => {
             // Writing to code after it was made executable must fault (W^X).
@@ -235,6 +236,43 @@ fn threads() -> i32 {
     }
     println!("selftest: threads finished in {} ms (done={})", rt::time::uptime_ms() - start, DONE.load(Ordering::SeqCst));
     if *COUNTER.lock() == 4000 { 0 } else { 3 }
+}
+
+static NOTIFY: rt::sync::Notify = rt::sync::Notify::new();
+static FLAG: AtomicU32 = AtomicU32::new(0);
+static WOKEN: AtomicU32 = AtomicU32::new(0);
+static DEEP: AtomicU32 = AtomicU32::new(0);
+
+/// A thread sleeping on a `Notify` wakes when notified (and sees what was
+/// published before); a thread with a 1 MiB stack can use most of it.
+fn notify() -> i32 {
+    let seen = NOTIFY.seq();
+    rt::thread::spawn(move || {
+        let mut s = seen;
+        while FLAG.load(Ordering::Acquire) == 0 {
+            NOTIFY.wait(s);
+            s = NOTIFY.seq();
+        }
+        WOKEN.store(1, Ordering::Release);
+    })
+    .ok();
+    rt::thread::spawn_with_stack(1 << 20, || {
+        let mut buf = [0u8; 900 * 1024];
+        for (i, b) in buf.iter_mut().enumerate().step_by(4096) {
+            *b = i as u8;
+        }
+        DEEP.store(core::hint::black_box(&buf)[4096] as u32 + 1, Ordering::Release);
+    })
+    .ok();
+    rt::time::sleep_ms(50);
+    FLAG.store(1, Ordering::Release);
+    NOTIFY.notify_all();
+    let start = rt::time::uptime_ms();
+    while (WOKEN.load(Ordering::Acquire) == 0 || DEEP.load(Ordering::Acquire) == 0) && rt::time::uptime_ms() < start + 2000 {
+        rt::time::sleep_ms(5);
+    }
+    let ok = WOKEN.load(Ordering::Acquire) == 1 && DEEP.load(Ordering::Acquire) == 1;
+    if ok { 0 } else { 5 }
 }
 
 // ---- stress test (`selftest stress [seconds]`) --------------------------------------------
@@ -447,6 +485,7 @@ fn orchestrate() -> i32 {
     let f2 = proc::spawn("/sys/apps/selftest", &["float"]).unwrap();
     check("FPU state isolated", proc::wait(f1) == Ok(0) && proc::wait(f2) == Ok(0));
     check("threads + futex mutex", run(&["threads"]) == 0);
+    check("notify wakes a sleeping thread; 1 MiB thread stack", run(&["notify"]) == 0);
     check("mprotect RW -> RX runs code", run(&["jit"]) == 0);
     let jw = run(&["jitwrite"]);
     check("write to RX page killed", jw == -(100 + fault::PAGE_FAULT) || jw == -(100 + fault::PROTECTION));

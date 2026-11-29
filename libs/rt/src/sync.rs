@@ -51,3 +51,39 @@ impl<T> DerefMut for MutexGuard<'_, T> {
         unsafe { &mut *self.m.data.get() }
     }
 }
+
+/// Wakes threads sleeping until something changed (a work queue got work,
+/// a result is ready). Waiters read [`seq`](Notify::seq), check their
+/// condition, and [`wait`](Notify::wait) with the value they read; any
+/// [`notify_all`](Notify::notify_all) after that read wakes them.
+pub struct Notify {
+    seq: AtomicU32,
+}
+
+impl Notify {
+    pub const fn new() -> Notify {
+        Notify { seq: AtomicU32::new(0) }
+    }
+    /// The current sequence number.
+    pub fn seq(&self) -> u32 {
+        self.seq.load(Ordering::Acquire)
+    }
+    /// Sleep until the sequence is no longer `seen` (returns at once if it
+    /// already changed).
+    pub fn wait(&self, seen: u32) {
+        while self.seq.load(Ordering::Acquire) == seen {
+            sys::call3(sys::FUTEX_WAIT, &self.seq as *const _ as usize, seen as usize, usize::MAX);
+        }
+    }
+    /// Wake every waiter.
+    pub fn notify_all(&self) {
+        self.seq.fetch_add(1, Ordering::Release);
+        sys::call2(sys::FUTEX_WAKE, &self.seq as *const _ as usize, usize::MAX);
+    }
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self::new()
+    }
+}
