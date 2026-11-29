@@ -72,6 +72,8 @@ pub struct Window {
     msgbox: Option<String>,
     /// The app has presented at least one frame.
     presented: bool,
+    /// Pointer shape over the client area (`WIN_SET_CURSOR`).
+    cursor: u32,
 }
 
 impl Window {
@@ -240,6 +242,8 @@ pub struct Wm {
     glide: Option<Glide>,
     damage: Vec<Rect>,
     hw_cursor: bool,
+    /// Pointer shape shown now ([`abi::cursor`]).
+    shape: u32,
     theme: gfx::Theme,
     pub fonts: text::FontSet,
     lang: u32,
@@ -493,6 +497,7 @@ fn wm_main(display: Box<dyn Display>) {
         glide: None,
         damage: Vec::new(),
         hw_cursor: false,
+        shape: abi::cursor::ARROW,
         theme: gfx::theme(false, 0),
         fonts,
         lang: 0,
@@ -658,6 +663,15 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let id = a[0] as u32;
             wm.get_owned(id, p.pid)?;
             wm.resize_client(id, a[1] as i32, a[2] as i32).map(|_| 0)
+        }
+        sys::WIN_SET_CURSOR => {
+            let shape = a[1] as u32;
+            if shape >= abi::cursor::COUNT {
+                return Err(-err::EINVAL);
+            }
+            wm.get_owned_mut(a[0] as u32, p.pid)?.cursor = shape;
+            wm.update_shape();
+            Ok(0)
         }
         sys::CLIP_SET => {
             let b = user::read_bytes(a[0], a[1].min(256 * 1024))?;
@@ -862,8 +876,9 @@ impl Wm {
             self.hw_cursor = false;
             return;
         }
-        let img = draw::cursor_image();
-        self.hw_cursor = self.display.set_cursor(&img, (draw::CURSOR_HOT.0 as u32, draw::CURSOR_HOT.1 as u32));
+        let img = draw::cursor_image(self.shape);
+        let hot = draw::cursor_hot(self.shape);
+        self.hw_cursor = self.display.set_cursor(&img, (hot.0 as u32, hot.1 as u32));
         if self.hw_cursor {
             self.display.move_cursor(self.cx, self.cy);
         }
@@ -947,6 +962,7 @@ impl Wm {
             user_va,
             msgbox: None,
             presented: false,
+            cursor: abi::cursor::ARROW,
         };
         let cap = w.frames.len() * PAGE_SIZE;
         let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
@@ -1013,6 +1029,7 @@ impl Wm {
             self.set_focus(next);
         }
         self.damage_dock();
+        self.update_shape();
     }
 
     fn send(&self, id: u32, mut e: Event) {
@@ -1389,10 +1406,51 @@ impl Wm {
             }
             InputEvent::Key { code, pressed, mods: m, ch } => self.key(code, pressed, m, ch),
         }
+        self.update_shape();
     }
 
     fn cursor_rect(&self) -> Rect {
-        Rect::new(self.cx - draw::CURSOR_HOT.0 - 1, self.cy - draw::CURSOR_HOT.1 - 1, 34, 34)
+        let hot = draw::cursor_hot(self.shape);
+        Rect::new(self.cx - hot.0 - 1, self.cy - hot.1 - 1, 34, 34)
+    }
+
+    /// The pointer shape for where the pointer is: the grabbed edge while
+    /// resizing, the arrow while moving a window, else the shape the window
+    /// under the pointer asked for over its client area.
+    fn pointer_shape(&self) -> u32 {
+        if let Some(d) = self.drag {
+            return match d.kind {
+                DragKind::Resize => abi::cursor::RESIZE_NWSE,
+                DragKind::Move => abi::cursor::ARROW,
+            };
+        }
+        let (x, y) = (self.cx, self.cy);
+        let Some(id) = self.capture.or_else(|| self.window_at(x, y)) else { return abi::cursor::ARROW };
+        let Some(w) = self.get(id) else { return abi::cursor::ARROW };
+        if w.minimized || !w.client().contains(x, y) || self.hover != Hover::None || self.switcher.is_some() {
+            return abi::cursor::ARROW;
+        }
+        w.cursor
+    }
+
+    /// Show the shape `pointer_shape` picks, if it changed.
+    fn update_shape(&mut self) {
+        let shape = self.pointer_shape();
+        if shape == self.shape {
+            return;
+        }
+        if self.hw_cursor {
+            self.shape = shape;
+            let hot = draw::cursor_hot(shape);
+            self.display.set_cursor(&draw::cursor_image(shape), (hot.0 as u32, hot.1 as u32));
+            self.display.move_cursor(self.cx, self.cy);
+        } else {
+            let old = self.cursor_rect();
+            self.add_damage(old);
+            self.shape = shape;
+            let new = self.cursor_rect();
+            self.add_damage(new);
+        }
     }
 
     fn hover_at(&self, x: i32, y: i32) -> Hover {
@@ -2253,7 +2311,7 @@ impl Wm {
                     covered = b.alpha(now) >= 1.0;
                 }
                 if !covered && !self.hw_cursor && !self.cursor_rect().intersect(r).is_empty() {
-                    draw::cursor(&mut c, self.cx, self.cy);
+                    draw::cursor(&mut c, self.cx, self.cy, self.shape);
                 }
             }
             self.back = back;

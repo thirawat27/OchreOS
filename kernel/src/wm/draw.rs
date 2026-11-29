@@ -311,31 +311,7 @@ pub fn tray(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, w: i32, h: i32, back
 
 // ---- cursor ------------------------------------------------------------------------------
 
-/// Arrow cursor, 13x20: 1 = outline, 2 = fill.
-const ARROW: [&str; 20] = [
-    "1            ",
-    "11           ",
-    "121          ",
-    "1221         ",
-    "12221        ",
-    "122221       ",
-    "1222221      ",
-    "12222221     ",
-    "122222221    ",
-    "1222222221   ",
-    "12222222221  ",
-    "122222222221 ",
-    "1222222111111",
-    "1222122221   ",
-    "122112221    ",
-    "1211 12221   ",
-    "11   12221   ",
-    "1     12221  ",
-    "       1221  ",
-    "        11   ",
-];
-
-/// Hot spot of the cursor image (the arrow tip).
+/// Hot spot of the arrow image `/sys/icons/cursor-32.png` (its tip).
 pub const CURSOR_HOT: (i32, i32) = (5, 3);
 
 fn cursor_bitmap() -> Option<&'static icons::Bitmap> {
@@ -353,45 +329,62 @@ fn cursor_bitmap() -> Option<&'static icons::Bitmap> {
     b
 }
 
-pub fn cursor(c: &mut Canvas, x: i32, y: i32) {
-    if let Some(b) = cursor_bitmap() {
+/// Hot spot of a pointer shape as drawn by [`cursor`].
+pub fn cursor_hot(shape: u32) -> (i32, i32) {
+    if shape == abi::cursor::ARROW && cursor_bitmap().is_some() { CURSOR_HOT } else { gfx::pointer::shape_art(shape).1 }
+}
+
+/// Draw the pointer `shape` with its hot spot at (x, y).
+pub fn cursor(c: &mut Canvas, x: i32, y: i32, shape: u32) {
+    if shape == abi::cursor::ARROW
+        && let Some(b) = cursor_bitmap()
+    {
         icons::blit(c, b, x - CURSOR_HOT.0, y - CURSOR_HOT.1, b.w, None);
         return;
     }
-    for (dy, row) in ARROW.iter().enumerate() {
+    let (art, hot) = gfx::pointer::shape_art(shape);
+    for (dy, row) in art.iter().enumerate() {
         for (dx, ch) in row.bytes().enumerate() {
+            let (px, py) = (x - hot.0 + dx as i32, y - hot.1 + dy as i32);
             match ch {
-                b'1' => c.set(x + dx as i32, y + dy as i32, color::hex(0x1a1a1a)),
-                b'2' => c.set(x + dx as i32, y + dy as i32, color::WHITE),
+                b'1' => c.set(px, py, color::hex(0x1a1a1a)),
+                b'2' => c.set(px, py, color::WHITE),
                 _ => {}
             }
         }
     }
 }
 
-/// 32x32 ARGB8 cursor for hardware cursors.
-pub fn cursor_image() -> Vec<u32> {
-    if let Some(b) = cursor_bitmap() {
+/// 32x32 ARGB8 image of the pointer `shape` for hardware cursors, hot spot
+/// at [`cursor_hot`].
+pub fn cursor_image(shape: u32) -> Vec<u32> {
+    if shape == abi::cursor::ARROW
+        && let Some(b) = cursor_bitmap()
+    {
         return b.px.iter().map(|&p| color::to_argb8(p)).collect();
     }
+    let (art, _) = gfx::pointer::shape_art(shape);
     let mut v = alloc::vec![0u32; 32 * 32];
-    for (dy, row) in ARROW.iter().enumerate() {
+    let at = |dx: usize, dy: usize| (dx < 32 && dy < 32).then_some(dy * 32 + dx);
+    // A soft shadow one pixel right and two down, under the shape.
+    for (dy, row) in art.iter().enumerate() {
         for (dx, ch) in row.bytes().enumerate() {
-            if ch != b' ' {
-                let i = (dy + 2) * 32 + dx + 1;
-                if v[i] == 0 {
-                    v[i] = 0x3c000000;
-                }
+            if ch != b' '
+                && let Some(i) = at(dx + 1, dy + 2)
+                && v[i] == 0
+            {
+                v[i] = 0x3c000000;
             }
         }
     }
-    for (dy, row) in ARROW.iter().enumerate() {
+    for (dy, row) in art.iter().enumerate() {
         for (dx, ch) in row.bytes().enumerate() {
-            let i = dy * 32 + dx;
-            match ch {
-                b'1' => v[i] = 0xff1a1a1a,
-                b'2' => v[i] = 0xffffffff,
-                _ => {}
+            if let Some(i) = at(dx, dy) {
+                match ch {
+                    b'1' => v[i] = 0xff1a1a1a,
+                    b'2' => v[i] = 0xffffffff,
+                    _ => {}
+                }
             }
         }
     }

@@ -93,6 +93,9 @@ pub mod sys {
     pub const TIMER_SET: usize = 63;
     /// Compositor statistics: `(*mut WmStats)` -> 0.
     pub const WM_STATS: usize = 64;
+    /// `win_set_cursor(id, shape)`: the pointer shape ([`crate::cursor`]) over
+    /// the window's client area. Unknown shapes: `EINVAL`.
+    pub const WIN_SET_CURSOR: usize = 65;
     // network
     pub const SOCKET: usize = 70;
     pub const CONNECT: usize = 71;

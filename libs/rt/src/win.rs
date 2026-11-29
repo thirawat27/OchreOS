@@ -31,6 +31,11 @@ pub fn set_title(id: u32, title: &str) {
     call3(sys::WIN_SET_TITLE, id as usize, title.as_ptr() as usize, title.len());
 }
 
+/// Pointer shape ([`abi::cursor`]) over the window's client area.
+pub fn set_cursor(id: u32, shape: u32) {
+    call2(sys::WIN_SET_CURSOR, id as usize, shape as usize);
+}
+
 pub fn move_to(id: u32, x: i32, y: i32) {
     call3(sys::WIN_MOVE, id as usize, x as usize, y as usize);
 }
