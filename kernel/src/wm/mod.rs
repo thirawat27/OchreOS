@@ -1395,7 +1395,7 @@ impl Wm {
         let Some(t) = self.get(target) else { return };
         let n = sysmenu::items(t.flags, t.maximized.is_some()).len();
         let mh = sysmenu::height(n);
-        let (mx, my) = sysmenu::place(x, y, mh, self.w, self.h);
+        let (mx, my) = gfx::pointer::menu_place(x, y, sysmenu::WIDTH, mh, self.w, self.h);
         let flags = win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR;
         let wc = WinCreate { x: mx, y: my, w: sysmenu::WIDTH as u32, h: mh as u32, flags, ..Default::default() };
         if let Ok((id, _, _, _)) = self.create(0, "system", "menu", &wc, None) {

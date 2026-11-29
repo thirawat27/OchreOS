@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod dialog;
 pub mod grid;
+pub mod popup;
 pub mod widgets;
 
 use alloc::string::String;
@@ -20,6 +21,7 @@ pub use abi::{Event, Rect, ev, key, mods};
 pub use gfx::icons::{self, Icon};
 pub use gfx::{Canvas, Px, Theme, color};
 pub use grid::*;
+pub use popup::popup_menu;
 pub use text::Style;
 pub use widgets::*;
 

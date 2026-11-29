@@ -1,0 +1,60 @@
+about: Right-click menus: in Notepad a right click on the text opens Cut / Copy / Paste / Select all; Select all, Copy and Paste through it double the text (checked in the saved file); a menu opened in the bottom-right corner of the screen opens above and to the left of the pointer
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: (5 items) | expect: ok /home/Documents/ctx.txt | ui: popup menu at 139
+forbidden: panic | expect: FAIL
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type write /home/Documents/ctx.txt hello
+key ret
+sleep 1000
+type notepad /home/Documents/ctx.txt
+key ret
+wait apps/notepad
+sleep 3000
+shot before-menu
+rclick 380 139
+sleep 1000
+shot menu-open
+changed before-menu menu-open 385 145 150 130
+click 430 264
+sleep 800
+rclick 380 139
+sleep 1000
+click 430 191
+sleep 800
+key ctrl+end
+sleep 300
+rclick 600 139
+sleep 1000
+click 650 223
+sleep 800
+key ctrl+s
+sleep 1500
+click 1087 71
+sleep 1500
+click 700 300
+sleep 1000
+type run selftest expect /home/Documents/ctx.txt hellohello
+key ret
+sleep 1500
+type notepad
+key ret
+wait apps/notepad
+sleep 3000
+dclick 700 71
+sleep 2000
+shot corner-before
+rclick 1580 760
+sleep 1000
+shot corner-menu
+changed corner-before corner-menu 1420 630 150 120
+key esc
+sleep 800

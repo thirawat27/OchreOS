@@ -65,14 +65,6 @@ pub fn row_at(n: usize, y: i32) -> Option<usize> {
     (y >= PAD && (r as usize) < n).then_some(r as usize)
 }
 
-/// Where a menu opened at the pointer (x, y) goes on a w x h screen: below
-/// and right of the pointer, flipped when it would not fit.
-pub fn place(x: i32, y: i32, mh: i32, sw: i32, sh: i32) -> (i32, i32) {
-    let mx = if x + WIDTH > sw { (x - WIDTH).max(0) } else { x };
-    let my = if y + mh > sh { (y - mh).max(0) } else { y };
-    (mx, my)
-}
-
 pub fn draw(c: &mut Canvas, fonts: &mut FontSet, t: &Theme, items: &[Item], hover: Option<usize>, thai: bool) {
     let (w, h) = (c.width, c.height);
     c.clear(t.surface);

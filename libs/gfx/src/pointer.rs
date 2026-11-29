@@ -105,6 +105,15 @@ pub fn resize_rect(start: Rect, e: Edge, dx: i32, dy: i32, min_w: i32, min_h: i3
     Rect::new(l, t, r - l, b - t)
 }
 
+/// Where a `w` x `h` menu opened at the pointer (px, py) goes on a
+/// `sw` x `sh` screen: right of and below the pointer, flipped to the left
+/// or above when it would not fit, and never off the screen.
+pub fn menu_place(px: i32, py: i32, w: i32, h: i32, sw: i32, sh: i32) -> (i32, i32) {
+    let x = if px + w > sw { px - w } else { px };
+    let y = if py + h > sh { py - h } else { py };
+    (x.clamp(0, (sw - w).max(0)), y.clamp(0, (sh - h).max(0)))
+}
+
 /// Longest pause between the clicks of a double or triple click.
 pub const MULTI_CLICK_MS: u64 = 400;
 /// Farthest the pointer may move between them.
@@ -440,6 +449,18 @@ mod tests {
         assert_eq!(c.press(2400, 30, 11, 2), 2);
         // Time going backwards (a new clock) never counts as a quick click.
         assert_eq!(c.press(10, 30, 11, 2), 1);
+    }
+
+    #[test]
+    fn menus_stay_on_screen() {
+        // Room below and right: at the pointer.
+        assert_eq!(menu_place(100, 100, 200, 150, 1600, 900), (100, 100));
+        // Bottom-right corner: flipped above and to the left.
+        assert_eq!(menu_place(1590, 880, 200, 150, 1600, 900), (1390, 730));
+        // Too tall either way: kept on screen, from the top.
+        assert_eq!(menu_place(10, 50, 200, 1000, 1600, 900), (10, 0));
+        // Larger than the screen: at the origin.
+        assert_eq!(menu_place(5, 5, 2000, 100, 1600, 900), (0, 5));
     }
 
     #[test]

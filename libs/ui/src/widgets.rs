@@ -308,6 +308,76 @@ impl EditBuf {
         self.cursor = self.text.len();
         self.anchor = None;
     }
+    /// Copy the selection to the clipboard (nothing selected: nothing happens).
+    pub fn copy(&self) {
+        let s = self.selected_text();
+        if !s.is_empty() {
+            rt::win::clip_set(&s);
+        }
+    }
+    /// Copy the selection and delete it; returns whether the text changed.
+    pub fn cut(&mut self) -> bool {
+        if self.selection().is_none() {
+            return false;
+        }
+        self.copy();
+        self.delete_selection()
+    }
+    /// Insert the clipboard (line breaks become spaces unless `multiline`).
+    pub fn paste(&mut self, multiline: bool) {
+        let mut s = rt::win::clip_get();
+        if !multiline {
+            s = s.replace(['\r', '\n'], " ");
+        }
+        self.insert(&s.replace('\r', ""));
+    }
+
+    /// The right-click menu of a text field: Cut, Copy, Paste, Select all
+    /// (only Copy and Select all when `read_only`; only Paste and Select all
+    /// for a password). Returns whether the text changed.
+    pub fn context_menu(&mut self, e: &Event, multiline: bool, read_only: bool, password: bool) -> bool {
+        #[derive(Clone, Copy)]
+        enum A {
+            Cut,
+            Copy,
+            Paste,
+            All,
+        }
+        let mut acts: Vec<Option<A>> = Vec::new();
+        let mut labels: Vec<String> = Vec::new();
+        let mut add = |a: Option<A>, s: String| {
+            acts.push(a);
+            labels.push(s);
+        };
+        if !read_only && !password {
+            add(Some(A::Cut), alloc::format!("{}\tCtrl+X", crate::tr("Cut")));
+        }
+        if !password {
+            add(Some(A::Copy), alloc::format!("{}\tCtrl+C", crate::tr("Copy")));
+        }
+        if !read_only {
+            add(Some(A::Paste), alloc::format!("{}\tCtrl+V", crate::tr("Paste")));
+        }
+        add(None, String::from("-"));
+        add(Some(A::All), alloc::format!("{}\tCtrl+A", crate::tr("Select all")));
+        let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        match crate::popup_menu(e, &refs).and_then(|i| acts[i]) {
+            Some(A::Cut) => self.cut(),
+            Some(A::Copy) => {
+                self.copy();
+                false
+            }
+            Some(A::Paste) => {
+                self.paste(multiline);
+                true
+            }
+            Some(A::All) => {
+                self.select_all();
+                false
+            }
+            None => false,
+        }
+    }
 
     /// Clipboard + common editing keys. Returns Some(changed) if handled.
     pub fn common_key(&mut self, e: &Event, multiline: bool) -> Option<bool> {
@@ -323,27 +393,12 @@ impl EditBuf {
                     return Some(false);
                 }
                 c if c == key::letter(b'c') => {
-                    let s = self.selected_text();
-                    if !s.is_empty() {
-                        rt::win::clip_set(&s);
-                    }
+                    self.copy();
                     return Some(false);
                 }
-                c if c == key::letter(b'x') => {
-                    let s = self.selected_text();
-                    if !s.is_empty() {
-                        rt::win::clip_set(&s);
-                        self.delete_selection();
-                        return Some(true);
-                    }
-                    return Some(false);
-                }
+                c if c == key::letter(b'x') => return Some(self.cut()),
                 c if c == key::letter(b'v') => {
-                    let mut s = rt::win::clip_get();
-                    if !multiline {
-                        s = s.replace(['\r', '\n'], " ");
-                    }
-                    self.insert(&s.replace('\r', ""));
+                    self.paste(multiline);
                     return Some(true);
                 }
                 key::LEFT => {
@@ -454,6 +509,15 @@ impl TextBox {
             crate::want_cursor(abi::cursor::TEXT);
         }
         match e.kind {
+            ev::MOUSE_DOWN if e.code == abi::button::RIGHT && self.rect.contains(e.x, e.y) => {
+                self.focused = true;
+                let p = self.pos_at(e.x);
+                if !self.buf.selection().is_some_and(|(a, b)| (a..b).contains(&p)) {
+                    self.buf.cursor = p;
+                    self.buf.anchor = None;
+                }
+                self.buf.context_menu(e, false, false, self.password)
+            }
             ev::MOUSE_DOWN => {
                 let inside = self.rect.contains(e.x, e.y);
                 self.focused = inside;
@@ -699,6 +763,22 @@ impl TextArea {
             crate::want_cursor(abi::cursor::TEXT);
         }
         match e.kind {
+            ev::MOUSE_DOWN if e.code == abi::button::RIGHT && self.rect.contains(e.x, e.y) => {
+                self.focused = true;
+                let p = self.pos_at(e.x, e.y);
+                if !self.buf.selection().is_some_and(|(a, b)| (a..b).contains(&p)) {
+                    self.buf.cursor = p;
+                    self.buf.anchor = None;
+                }
+                self.goal_x = None;
+                let changed = self.buf.context_menu(e, true, self.read_only, false);
+                if changed {
+                    self.modified = true;
+                    self.relayout();
+                }
+                self.ensure_visible();
+                changed
+            }
             ev::MOUSE_DOWN if self.rect.contains(e.x, e.y) => {
                 self.focused = true;
                 let p = self.pos_at(e.x, e.y);
@@ -1262,11 +1342,28 @@ impl Menu {
         Menu { items: items.iter().map(|s| s.to_string()).collect(), pos: (0, 0), open: false, hover: None, width: 180 }
     }
     pub fn open_at(&mut self, x: i32, y: i32, win_w: i32, win_h: i32) {
-        self.width = self.items.iter().map(|s| measure(s)).max().unwrap_or(100) + 48;
+        self.width = self.content_width();
         let h = self.height();
         self.pos = ((x).min(win_w - self.width - 4).max(2), (y).min(win_h - h - 4).max(2));
         self.open = true;
         self.hover = None;
+    }
+    /// Width that fits every item; an item "Label\tHint" shows the hint
+    /// (a keyboard shortcut) right-aligned.
+    fn content_width(&self) -> i32 {
+        let w = |s: &str| match s.split_once('\t') {
+            Some((l, h)) => measure(l) + 40 + measure(h),
+            None => measure(s),
+        };
+        self.items.iter().map(|s| w(s)).max().unwrap_or(100) + 48
+    }
+    /// Open at (0, 0) of its own window (a popup) and return its size.
+    pub fn open_alone(&mut self) -> (i32, i32) {
+        self.width = self.content_width();
+        self.pos = (0, 0);
+        self.open = true;
+        self.hover = None;
+        (self.width, self.height())
     }
     fn height(&self) -> i32 {
         self.items.iter().map(|s| if s == "-" { 9 } else { MENU_ROW }).sum::<i32>() + 8
@@ -1356,7 +1453,16 @@ impl Menu {
             if self.hover == Some(i) {
                 c.round_rect(row, 5, t.surface_hover);
             }
-            text(c, row.x + 14, row.y + (MENU_ROW - line_height()) / 2, s, t.text);
+            let ty = row.y + (MENU_ROW - line_height()) / 2;
+            match s.split_once('\t') {
+                Some((label, hint)) => {
+                    text(c, row.x + 14, ty, label, t.text);
+                    text(c, row.right() - 14 - measure(hint), ty, hint, t.text_disabled);
+                }
+                None => {
+                    text(c, row.x + 14, ty, s, t.text);
+                }
+            }
             y += MENU_ROW;
         }
     }
