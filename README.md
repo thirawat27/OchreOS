@@ -69,6 +69,14 @@ Keys: <kbd>Win</kbd> Start (type to search, <kbd>Enter</kbd> opens) · <kbd>Alt<
 switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
 maximise · <kbd>~</kbd> Thai / English.
 
+Mouse: windows resize from every edge and corner, and the pointer changes to show what
+a press will do (resize, text, link). A right click opens a menu almost everywhere: the
+desktop, text fields (cut, copy, paste, select all), Notepad, the Terminal, Files, the
+Browser, Photos, and a window's title bar (minimise, maximise, always on top, close). A
+double click selects a word (Thai words by the dictionary), a triple click a line. A
+middle click on a title bar sends the window to the back; on a dock icon it opens another
+window of the app. Icon buttons show a tooltip when the pointer rests on them.
+
 ## Build and run
 
 Rust is installed by `rustup` from `rust-toolchain.toml` (stable 1.100.0 with the
