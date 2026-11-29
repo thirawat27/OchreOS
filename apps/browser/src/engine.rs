@@ -11,8 +11,8 @@ use ui::{Style, fonts};
 use web::DisplayItem;
 
 /// At most this many style sheets and images are fetched for a page.
-const MAX_SHEETS: usize = 8;
-const MAX_IMAGES: usize = 24;
+pub const MAX_SHEETS: usize = 8;
+pub const MAX_IMAGES: usize = 24;
 const MAX_RESOURCE: usize = 8 << 20;
 /// Images larger than this (by the header) are not decoded at all.
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
@@ -42,10 +42,12 @@ pub struct Page {
     pub images: Vec<Image>,
     /// Links and resources resolve against this (the page URL or its `<base href>`).
     pub base: String,
+    /// Image pixels this page may still keep.
+    budget: u64,
 }
 
 /// Bytes of `url` (http, https, a file or a `data:` URL), at most MAX_RESOURCE.
-fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+pub fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
     let data = if let Some((_, d)) = web::data_url(url) {
         d
     } else if let Some(p) = url.strip_prefix("file://").or(url.starts_with('/').then_some(url)) {
@@ -80,18 +82,58 @@ pub fn drain_console(p: &mut Page) {
     }
 }
 
-pub fn prepare(html: &str, base: &str, viewport: (i32, i32)) -> Page {
+/// An image decoded on a loader thread: its own size (for layout) and the
+/// pixels kept (ARGB8), scaled down to at most KEEP_W x KEEP_H.
+pub struct Decoded {
+    pub w: u32,
+    pub h: u32,
+    pub pw: u32,
+    pub ph: u32,
+    pub px: Vec<u32>,
+}
+
+/// Decode and scale an image (on a loader thread). `Err` holds what to log
+/// after the image's name.
+pub fn decode_image(d: &[u8]) -> Result<Decoded, String> {
+    match image::dimensions(d) {
+        Some((w, h)) if u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS => {}
+        Some((w, h)) => return Err(alloc::format!(" too large ({}x{})", w, h)),
+        None => return Err(String::from(" not in a known format")),
+    }
+    let im = image::decode(d).map_err(|e| alloc::format!(": {}", e))?;
+    let (w, h) = (im.width, im.height);
+    // Keep at most what a screen shows.
+    let f = (f64::from(KEEP_W) / f64::from(w)).min(f64::from(KEEP_H) / f64::from(h)).min(1.0);
+    let (kw, kh) = (((f64::from(w) * f) as u32).max(1), ((f64::from(h) * f) as u32).max(1));
+    let mut im = if (kw, kh) == (w, h) { im } else { im.scaled(kw, kh) };
+    bleed_alpha(&mut im.pixels, kw as usize, kh as usize);
+    Ok(Decoded { w, h, pw: kw, ph: kh, px: im.pixels })
+}
+
+/// How an image is named in the log.
+pub fn shown_name(url: &str) -> &str {
+    if url.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) { "data: URL" } else { url }
+}
+
+/// Build the page from its document: scripts run first (their sources and
+/// the linked style sheets come from `texts`, fetched by the loader threads
+/// before), then the style sheets are parsed. Images are added later, as
+/// they arrive ([`Page::add_image`]).
+pub fn prepare(html: &str, base: &str, viewport: (i32, i32), texts: &dyn Fn(&str) -> Option<String>) -> Page {
     let doc = web::parse_html(html, &web::Limits::default());
     let url = base.to_string();
-    let base = doc.base_href().map(|b| super::resolve(base, b)).unwrap_or_else(|| base.to_string());
+    let base = doc.base_href().map(|b| crate::net::resolve(base, b)).unwrap_or_else(|| base.to_string());
     // Scripts run first: they may add style sheets and images.
     let mut script = web::ScriptHost::new(doc, &url, viewport, now_ms());
     let sbase = base.clone();
     script.run_scripts(&mut |src| {
-        let u = super::resolve(&sbase, src);
-        let d = fetch_bytes(&u)?;
-        rt::println!("browser: script {}", u);
-        Some(String::from_utf8_lossy(&d).into_owned())
+        let u = crate::net::resolve(&sbase, src);
+        let t = texts(&u);
+        match &t {
+            Some(_) => rt::println!("browser: script {}", u),
+            None => rt::println!("browser: script not loaded {}", u),
+        }
+        t
     });
     let doc = script.doc();
     let mut sheets = Vec::new();
@@ -99,61 +141,35 @@ pub fn prepare(html: &str, base: &str, viewport: (i32, i32)) -> Page {
         match src {
             web::StyleSource::Inline(css) => sheets.push(web::parse_stylesheet(&css)),
             web::StyleSource::Link(href) => {
-                let u = super::resolve(&base, &href);
-                if let Some(d) = fetch_bytes(&u) {
-                    sheets.push(web::parse_stylesheet(&String::from_utf8_lossy(&d)));
+                let u = crate::net::resolve(&base, &href);
+                if let Some(css) = texts(&u) {
+                    sheets.push(web::parse_stylesheet(&css));
                     rt::println!("browser: style sheet {}", u);
                 }
             }
         }
     }
-    let mut images: Vec<Image> = Vec::new();
-    let mut budget = PAGE_PIXELS;
-    for src in doc.image_sources() {
-        if images.len() >= MAX_IMAGES || images.iter().any(|i| i.src == src) {
-            continue;
-        }
-        let inline = src.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
-        let u = if inline { src.clone() } else { super::resolve(&base, &src) };
-        let shown = if inline { "data: URL" } else { u.as_str() };
-        let Some(d) = fetch_bytes(&u) else { continue };
-        match image::dimensions(&d) {
-            Some((w, h)) if u64::from(w) * u64::from(h) <= MAX_IMAGE_PIXELS => {}
-            Some((w, h)) => {
-                rt::println!("browser: image {} too large ({}x{})", shown, w, h);
-                continue;
-            }
-            None => {
-                rt::println!("browser: image {} not in a known format", shown);
-                continue;
-            }
-        }
-        let im = match image::decode(&d) {
-            Ok(im) => im,
-            Err(e) => {
-                rt::println!("browser: image {}: {}", shown, e);
-                continue;
-            }
-        };
-        let (w, h) = (im.width, im.height);
-        // Keep at most what a screen shows, and only while the page's budget lasts.
-        let f = (f64::from(KEEP_W) / f64::from(w)).min(f64::from(KEEP_H) / f64::from(h)).min(1.0);
-        let (kw, kh) = (((f64::from(w) * f) as u32).max(1), ((f64::from(h) * f) as u32).max(1));
-        let need = u64::from(kw) * u64::from(kh);
-        if need > budget {
-            rt::println!("browser: image {} skipped: page image memory used up", shown);
-            continue;
-        }
-        budget -= need;
-        let mut im = if (kw, kh) == (w, h) { im } else { im.scaled(kw, kh) };
-        bleed_alpha(&mut im.pixels, kw as usize, kh as usize);
-        let px = im.pixels.iter().map(|&p| color::argb8(p)).collect();
-        images.push(Image { src: src.clone(), w: w as i32, h: h as i32, pw: kw as i32, ph: kh as i32, px });
-        rt::println!("browser: image {} ({}x{})", shown, w, h);
-    }
-    let mut p = Page { script, sheets, images, base };
+    let mut p = Page { script, sheets, images: Vec::new(), base, budget: PAGE_PIXELS };
     drain_console(&mut p);
     p
+}
+
+impl Page {
+    /// Keep an image that arrived (`key` as the document names it), while the
+    /// page's image memory lasts. Returns whether it was kept.
+    pub fn add_image(&mut self, key: &str, url: &str, d: Decoded) -> bool {
+        let shown = shown_name(url);
+        let need = u64::from(d.pw) * u64::from(d.ph);
+        if need > self.budget || self.images.len() >= MAX_IMAGES || self.images.iter().any(|i| i.src == key) {
+            rt::println!("browser: image {} skipped: page image memory used up", shown);
+            return false;
+        }
+        self.budget -= need;
+        let px = d.px.iter().map(|&p| color::argb8(p)).collect();
+        self.images.push(Image { src: key.to_string(), w: d.w as i32, h: d.h as i32, pw: d.pw as i32, ph: d.ph as i32, px });
+        rt::println!("browser: image {} ({}x{})", shown, d.w, d.h);
+        true
+    }
 }
 
 /// Fully transparent pixels take the colour (not the alpha) of an opaque

@@ -388,13 +388,12 @@ impl ScriptHost {
             d.doc.descendants(0).filter(|&n| d.doc.is_element(n, "script")).collect()
         };
         for s in scripts {
-            let (kind, src, text) = {
+            let (classic, src, text) = {
                 let d = self.dom();
-                let kind = d.doc.attr(s, "type").unwrap_or("").trim().to_ascii_lowercase();
-                (kind, d.doc.attr(s, "src").map(String::from), d.doc.text_content(s))
+                (d.doc.is_classic_script(s), d.doc.attr(s, "src").map(|u| String::from(u.trim())), d.doc.text_content(s))
             };
             // Classic scripts only (modules need imports; JSON and templates are data).
-            if !(kind.is_empty() || kind == "text/javascript" || kind == "application/javascript" || kind == "text/ecmascript") {
+            if !classic {
                 continue;
             }
             let code = match src {

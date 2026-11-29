@@ -266,6 +266,23 @@ impl Document {
             .collect()
     }
 
+    /// Is `<script>` element `id` a classic script (run by the page; modules,
+    /// JSON and templates are not)?
+    pub fn is_classic_script(&self, id: NodeId) -> bool {
+        let kind = self.attr(id, "type").unwrap_or("").trim().to_ascii_lowercase();
+        kind.is_empty() || kind == "text/javascript" || kind == "application/javascript" || kind == "text/ecmascript"
+    }
+
+    /// `src` of every classic `<script>` in document order (for fetching
+    /// them before the scripts run).
+    pub fn script_sources(&self) -> Vec<String> {
+        self.descendants(0)
+            .filter(|&d| self.is_element(d, "script") && self.is_classic_script(d))
+            .filter_map(|d| self.attr(d, "src"))
+            .map(|s| String::from(s.trim()))
+            .collect()
+    }
+
     /// `src` of every `<img>` in document order (duplicates kept).
     pub fn image_sources(&self) -> Vec<String> {
         self.descendants(0).filter(|&d| self.is_element(d, "img")).filter_map(|d| self.attr(d, "src")).map(|s| String::from(s.trim())).collect()

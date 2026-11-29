@@ -22,13 +22,19 @@ use gfx::Px;
 use ui::{Button, Icon, Style, TextBox, Window, color, fonts, tr};
 
 mod engine;
+mod loader;
+mod net;
+mod pages;
 mod search;
+
+use loader::{Done, Job, Kind, Pool};
+use net::{Security, resolve};
+use pages::HOME;
 
 rt::entry!(main);
 
 const TOOLBAR_H: i32 = 56;
 const STATUS_H: i32 = 28;
-const HOME: &str = "about:home";
 /// Left edge of the security badge; the address field follows it.
 const ADDR_X: i32 = 170;
 /// Verified-HTTPS green.
@@ -73,217 +79,6 @@ fn draw_security_badge(c: &mut gfx::Canvas, t: &gfx::Theme, x: i32, y: i32, sec:
     ui::text(c, x + 22, y + 9, &label, col);
 }
 
-/// Resolve a link against the page URL.
-fn resolve(base: &str, href: &str) -> String {
-    let href = href.trim();
-    if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("about:") || href.starts_with("file:") {
-        return href.to_string();
-    }
-    if href.starts_with("//") {
-        let scheme = if base.starts_with("https://") { "https" } else { "http" };
-        return format!("{}:{}", scheme, href);
-    }
-    if base.starts_with('/') || base.starts_with("file:") {
-        let b = base.trim_start_matches("file://");
-        let dir = &b[..b.rfind('/').unwrap_or(0)];
-        return if href.starts_with('/') { href.to_string() } else { format!("{}/{}", dir, href) };
-    }
-    let (scheme_host, path) = match base.find("://") {
-        Some(i) => match base[i + 3..].find('/') {
-            Some(j) => (&base[..i + 3 + j], &base[i + 3 + j..]),
-            None => (base, "/"),
-        },
-        None => (base, "/"),
-    };
-    if href.starts_with('/') {
-        return format!("{}{}", scheme_host, href);
-    }
-    if href.starts_with('#') {
-        return base.to_string();
-    }
-    let dir = &path[..path.rfind('/').map(|i| i + 1).unwrap_or(1)];
-    format!("{}{}{}", scheme_host, dir, href)
-}
-
-fn home_page() -> String {
-    format!(
-        "<title>{}</title><h1>Ochre Browser</h1><p>{}</p><h2>{}</h2><ul>\
-<li><a href=\"https://example.com/\">example.com</a></li>\
-<li><a href=\"http://info.cern.ch/\">info.cern.ch — {}</a></li>\
-<li><a href=\"http://neverssl.com/\">neverssl.com</a></li>\
-<li><a href=\"http://10.0.2.2:8000/\">10.0.2.2:8000 ({})</a></li>\
-<li><a href=\"https://10.0.2.2:8443/\">https://10.0.2.2:8443 ({})</a></li></ul>\
-<h2>{}</h2><p>{}</p><blockquote>{}</blockquote><hr><p><b>Ochre OS</b> · {}</p>",
-        tr("New tab"),
-        tr("A fast, text-first web browser. Type an address above and press Enter."),
-        tr("Try these"),
-        tr("the first website"),
-        tr("QEMU host"),
-        tr("QEMU host, secure"),
-        tr("Tips"),
-        tr(
-            "Secure (HTTPS) sites show a lock in the address bar. To trust a private certificate authority, copy its .pem file to /home/certs. Alt+Left goes back, F5 reloads, Ctrl+L focuses the address bar."
-        ),
-        "สวัสดีครับ ยินดีต้อนรับสู่เบราว์เซอร์ของ Ochre ข้อความภาษาไทยจะตัดคำตามพจนานุกรมโดยอัตโนมัติ",
-        abi::VERSION
-    )
-}
-
-fn error_page(url: &str, msg: &str) -> String {
-    format!(
-        "<title>{}</title><h1>{}</h1><p>{}</p><pre>{}</pre><p><a href=\"about:home\">{}</a></p>",
-        tr("Cannot open page"),
-        tr("This page can't be reached"),
-        msg,
-        esc(url),
-        tr("Go to the start page")
-    )
-}
-
-/// How the current page was loaded (shown next to the address bar).
-#[derive(Clone, Copy)]
-enum Security {
-    /// The start page or a local file.
-    Local,
-    /// Plain HTTP.
-    Plain,
-    /// HTTPS with a verified certificate (all the way to the final URL).
-    Secure(rt::net::SessionInfo),
-    /// HTTPS that failed (certificate or handshake problem): the error page is shown.
-    Broken,
-}
-
-/// A loaded page: the final URL (after redirects), its HTML and how it was loaded.
-struct Page {
-    url: String,
-    html: String,
-    sec: Security,
-}
-
-fn page(url: &str, html: String, sec: Security) -> Page {
-    Page { url: url.to_string(), html, sec }
-}
-
-/// Escape text for inclusion in generated HTML.
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-/// The warning shown instead of a site whose certificate failed verification.
-fn cert_error_page(url: &str, kind: rt::net::TlsErrorKind, detail: &str) -> String {
-    use rt::net::TlsErrorKind as K;
-    let why = match kind {
-        K::CertUntrusted => tr("The certificate is not trusted: it was not issued by a certificate authority this computer trusts (it may be self-signed)."),
-        K::CertExpired => tr("The certificate has expired."),
-        K::CertNotYetValid => tr("The certificate is not valid yet. Check that the date and time are correct."),
-        K::CertNameMismatch => tr("The certificate was issued for a different site (name mismatch)."),
-        K::NoClock => tr("The system clock is not set, so the certificate cannot be checked."),
-        _ => tr("The certificate is invalid."),
-    };
-    // Only an unknown issuer can be fixed by trusting another authority.
-    let hint = if kind == K::CertUntrusted {
-        format!(
-            "<p>{}</p>",
-            tr("If this is your own server with a private certificate authority, copy the authority's certificate (.pem) to /home/certs and reload.")
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "<title>{}</title><h1>{}</h1><p><b>{}</b></p><p>{}</p><pre>{}\n{}</pre>{}<p><a href=\"about:home\">{}</a></p>",
-        tr("Not secure"),
-        tr("Your connection is not secure"),
-        why,
-        tr("Someone may be trying to impersonate the site, so Ochre did not load it."),
-        esc(url),
-        esc(detail),
-        hint,
-        tr("Go to the start page")
-    )
-}
-
-fn fetch(url: &str) -> Page {
-    if url == HOME || url.is_empty() {
-        return page(HOME, home_page(), Security::Local);
-    }
-    if url.starts_with('/') || url.starts_with("file://") {
-        let p = url.trim_start_matches("file://");
-        return match rt::fs::read(p) {
-            Ok(d) => {
-                let s = String::from_utf8_lossy(&d).into_owned();
-                let html = if p.ends_with(".html") || p.ends_with(".htm") { s } else { format!("<pre>{}</pre>", esc(&s)) };
-                page(url, html, Security::Local)
-            }
-            Err(e) => page(url, error_page(url, abi::err::name(e)), Security::Local),
-        };
-    }
-    let u = search::to_url(url);
-    let typed_scheme = url.trim().contains("://");
-    let mut got = rt::http::get(&u);
-    // A bare name was tried over HTTPS first: fall back to plain HTTP when the
-    // site does not speak HTTPS at all (not on certificate errors).
-    if !typed_scheme && let (Some(rest), Err(e)) = (u.strip_prefix("https://"), &got) {
-        let no_https = matches!(e, rt::http::Error::Net(x) if *x == -abi::err::ECONNREFUSED)
-            || matches!(e, rt::http::Error::Tls(t) if t.kind() == rt::net::TlsErrorKind::Incompatible);
-        if no_https {
-            got = rt::http::get(&format!("http://{}", rest));
-        }
-    }
-    match got {
-        Ok(r) => {
-            let text = String::from_utf8_lossy(&r.body).into_owned();
-            // Google sends clients without JavaScript a page with no results:
-            // show the same search from DuckDuckGo's script-free HTML version.
-            if let Some(q) = search::google_query(&r.url).or_else(|| search::google_query(&u))
-                && search::needs_javascript(&text)
-            {
-                rt::println!("browser: google needs javascript, searching duckduckgo for {:?}", q);
-                let mut p = fetch(&search::fallback_url(&q));
-                let note = format!(
-                    "<p><i>{}</i></p>",
-                    esc(&tr("Google search needs JavaScript, which this browser does not run. These results are from DuckDuckGo."))
-                );
-                p.html.insert_str(0, &note);
-                return p;
-            }
-            let is_html = r.header("content-type").is_some_and(|c| c.to_ascii_lowercase().contains("text/html")) || text.trim_start().starts_with('<');
-            let html = if is_html { text } else { format!("<pre>{}</pre>", esc(&text)) };
-            let html = if r.status >= 400 && html.trim().is_empty() { error_page(&r.url, &format!("HTTP {}", r.status)) } else { html };
-            let sec = match r.secure {
-                Some(info) => Security::Secure(info),
-                None => Security::Plain,
-            };
-            match sec {
-                Security::Secure(i) => rt::println!("browser: loaded {} (secure, {}, {})", r.url, i.version, i.suite),
-                _ => rt::println!("browser: loaded {} (not secure)", r.url),
-            }
-            page(&r.url, html, sec)
-        }
-        Err(e) => {
-            rt::println!("browser: {}: {}", u, e);
-            use rt::http::Error as E;
-            let msg = match &e {
-                E::Tls(t) if t.kind().is_certificate() => {
-                    return page(&u, cert_error_page(&u, t.kind(), &format!("{}", t)), Security::Broken);
-                }
-                E::Tls(t) if t.kind() == rt::net::TlsErrorKind::Incompatible => {
-                    format!("{} ({})", tr("A secure connection could not be set up: the server does not support a compatible protocol version or cipher."), t)
-                }
-                E::Tls(t) => format!("{} ({})", tr("The secure connection failed."), t),
-                E::BadUrl => tr("The address is not valid."),
-                E::TooManyRedirects => tr("Too many redirects."),
-                E::Net(x) if *x == -abi::err::ENOSYS || *x == -abi::err::ENODEV || *x == -abi::err::ENETDOWN => tr("No network connection."),
-                E::Net(x) if *x == -abi::err::ETIMEDOUT => tr("The connection timed out."),
-                E::Net(x) if *x == -abi::err::ECONNREFUSED => tr("The server refused the connection."),
-                E::Net(x) => format!("{} ({})", tr("Network error"), abi::err::name(*x)),
-                other => format!("{}", other),
-            };
-            let sec = if u.starts_with("https://") { Security::Broken } else { Security::Plain };
-            page(&u, error_page(&u, &esc(&msg)), sec)
-        }
-    }
-}
-
 // ---- app ------------------------------------------------------------------------------
 
 /// What a right click on the page asked for.
@@ -315,6 +110,38 @@ fn page_menu(e: &Event, link: Option<String>) -> Option<PageAction> {
     }
 }
 
+/// How a navigation moves through the history once its page shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nav {
+    /// A new page: the current one goes on the back list.
+    Push,
+    /// Instead of the current page (a reload, a script's redirect, the first page).
+    Replace,
+    /// The last page of the back list.
+    Back,
+    /// The first page of the forward list.
+    Forward,
+}
+
+/// A page being loaded.
+struct Load {
+    generation: u64,
+    /// What was asked for.
+    url: String,
+    nav: Nav,
+    /// The document, once it came, while its scripts and style sheets come.
+    doc: Option<pages::Doc>,
+    texts_due: usize,
+    texts: Vec<(String, String)>,
+    images_due: usize,
+    /// Images that came before the page was shown.
+    early_images: Vec<(loader::Resource, engine::Decoded)>,
+    /// Resources asked for and finished (for the status bar).
+    total: usize,
+    finished: usize,
+    shown: bool,
+}
+
 struct Browser {
     url: String,
     sec: Security,
@@ -328,26 +155,19 @@ struct Browser {
     /// The last `alert()` of the page, shown in the status bar.
     alert: Option<String>,
     viewport: (i32, i32),
+    load: Option<Load>,
+    /// Generation of the newest load; results of older ones are dropped.
+    generation: u64,
+    /// Shown in the status bar ("Stopped").
+    status: Option<String>,
 }
 
-/// Window timer that runs the page's JavaScript timers.
+/// Window timers: the page's JavaScript timers, and collecting what the
+/// loader threads finished (only while a page loads).
 const JS_TIMER: u32 = 7;
+const LOAD_TIMER: u32 = 8;
 
 impl Browser {
-    /// The previous page, moving the current one to the forward list.
-    fn back_target(&mut self) -> Option<(String, bool)> {
-        let u = self.back.pop()?;
-        let cur = core::mem::take(&mut self.url);
-        self.fwd.push(cur);
-        Some((u, false))
-    }
-    /// The next page, moving the current one to the back list.
-    fn forward_target(&mut self) -> Option<(String, bool)> {
-        let u = self.fwd.pop()?;
-        let cur = core::mem::take(&mut self.url);
-        self.back.push(cur);
-        Some((u, false))
-    }
     /// After scripts ran: show alerts, start or stop the timer tick, and
     /// report a navigation the page asked for.
     fn after_scripts(&mut self) -> Option<String> {
@@ -365,34 +185,153 @@ impl Browser {
         nav.map(|u| resolve(&self.page.base, &u))
     }
 
-    fn load(&mut self, url: &str, push: bool) {
-        let p = fetch(url);
-        if push && !self.url.is_empty() {
-            let old = core::mem::replace(&mut self.url, p.url.clone());
-            self.back.push(old);
-            self.fwd.clear();
-        } else {
-            self.url = p.url.clone();
+    /// Start loading `url`; the current page stays until the new one is ready.
+    fn navigate(&mut self, pool: &Pool, url: &str, nav: Nav) {
+        self.generation += 1;
+        pool.cancel_below(self.generation);
+        self.status = None;
+        if url == HOME || url.is_empty() {
+            self.load = None;
+            rt::win::timer_set(LOAD_TIMER, 0);
+            self.show(pool, pages::home(), nav, &[]);
+            return;
         }
-        self.sec = p.sec;
-        self.page = engine::prepare(&p.html, &p.url, self.viewport);
-        self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.url.clone());
+        self.load = Some(Load {
+            generation: self.generation,
+            url: url.to_string(),
+            nav,
+            doc: None,
+            texts_due: 0,
+            texts: Vec::new(),
+            images_due: 0,
+            early_images: Vec::new(),
+            total: 1,
+            finished: 0,
+            shown: false,
+        });
+        pool.submit(self.generation, Job::Document(url.to_string()));
+        rt::win::timer_set(LOAD_TIMER, 30);
+    }
+
+    /// Stop the page being loaded (the current page stays).
+    fn stop(&mut self, pool: &Pool) {
+        if let Some(l) = self.load.take() {
+            rt::println!("browser: stopped {}", l.url);
+            self.generation += 1;
+            pool.cancel_below(self.generation);
+            rt::win::timer_set(LOAD_TIMER, 0);
+            self.status = Some(tr("Stopped"));
+        }
+    }
+
+    /// Show a document: move through the history, run its scripts with the
+    /// texts fetched for it, and follow a script's redirect.
+    fn show(&mut self, pool: &Pool, doc: pages::Doc, nav: Nav, texts: &[(String, String)]) {
+        let old = core::mem::replace(&mut self.url, doc.url.clone());
+        match nav {
+            Nav::Push if !old.is_empty() => {
+                self.back.push(old);
+                self.fwd.clear();
+            }
+            Nav::Back => {
+                self.back.pop();
+                self.fwd.push(old);
+            }
+            Nav::Forward => {
+                self.fwd.pop();
+                self.back.push(old);
+            }
+            _ => {}
+        }
+        self.sec = doc.sec;
+        self.page = engine::prepare(&doc.html, &doc.url, self.viewport, &|u| texts.iter().find(|(k, _)| k == u).map(|(_, t)| t.clone()));
+        self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| doc.url.clone());
         self.lay = None;
         self.scroll = 0;
         self.hover_link = None;
         self.alert = None;
-        // A page that navigates while loading (a redirect by script) goes on once.
+        // A page that navigates while loading (a redirect by script) goes on.
         if let Some(next) = self.after_scripts()
             && next != self.url
         {
             rt::println!("browser: script navigates to {}", next);
-            let p = fetch(&next);
-            self.url = p.url.clone();
-            self.sec = p.sec;
-            self.page = engine::prepare(&p.html, &p.url, self.viewport);
-            self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.url.clone());
-            let _ = self.after_scripts();
+            self.navigate(pool, &next, Nav::Replace);
         }
+    }
+
+    /// Take what the loader threads finished for the current load. Returns
+    /// whether anything changed.
+    fn poll(&mut self, pool: &Pool) -> bool {
+        let done = pool.take_done();
+        let Some(mut l) = self.load.take() else { return false };
+        let mut changed = false;
+        for (generation, d) in done {
+            if generation != l.generation {
+                continue;
+            }
+            changed = true;
+            match d {
+                Done::Document(outcome, resources) => {
+                    l.finished += 1;
+                    for r in resources {
+                        match r.kind {
+                            Kind::Image => l.images_due += 1,
+                            _ => l.texts_due += 1,
+                        }
+                        l.total += 1;
+                        pool.submit(generation, Job::Resource(r));
+                    }
+                    l.doc = Some(pages::from_outcome(outcome));
+                }
+                Done::Text(r, got) => {
+                    l.texts_due -= 1;
+                    l.finished += 1;
+                    if let Ok(t) = got {
+                        l.texts.push((r.url, t));
+                    }
+                }
+                Done::Image(r, got) => {
+                    l.images_due -= 1;
+                    l.finished += 1;
+                    match got {
+                        Ok(d) if l.shown => {
+                            if self.page.add_image(&r.key, &r.url, d) {
+                                self.lay = None;
+                            }
+                        }
+                        Ok(d) => l.early_images.push((r, d)),
+                        Err(m) if !m.is_empty() => rt::println!("browser: image {}{}", engine::shown_name(&r.url), m),
+                        Err(_) => {}
+                    }
+                }
+            }
+            if !l.shown
+                && l.texts_due == 0
+                && let Some(doc) = l.doc.take()
+            {
+                l.shown = true;
+                let texts = core::mem::take(&mut l.texts);
+                self.show(pool, doc, l.nav, &texts);
+                if self.load.is_some() {
+                    // The page's script went somewhere else: that load goes on.
+                    return true;
+                }
+                for (r, d) in core::mem::take(&mut l.early_images) {
+                    self.page.add_image(&r.key, &r.url, d);
+                }
+            }
+        }
+        if l.shown && l.texts_due == 0 && l.images_due == 0 {
+            rt::win::timer_set(LOAD_TIMER, 0);
+        } else {
+            self.load = Some(l);
+        }
+        changed
+    }
+
+    /// "Loading… 3 of 7" while a page loads.
+    fn progress(&self) -> Option<String> {
+        self.load.as_ref().map(|l| format!("{} {} / {}", tr("Loading…"), l.finished, l.total))
     }
 }
 
@@ -402,7 +341,7 @@ fn main() -> i32 {
         url: String::new(),
         sec: Security::Local,
         title: String::new(),
-        page: engine::prepare("", HOME, (1000, 600)),
+        page: engine::prepare("", HOME, (1000, 600), &|_| None),
         lay: None,
         back: Vec::new(),
         fwd: Vec::new(),
@@ -410,15 +349,20 @@ fn main() -> i32 {
         hover_link: None,
         alert: None,
         viewport: (1000, 600),
+        load: None,
+        generation: 0,
+        status: None,
     };
+    let pool = Pool::new();
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
-    br.load(&start, false);
+    br.navigate(&pool, &start, Nav::Replace);
     let mut b_back = Button::new(10, 12, 36, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
     let mut b_fwd = Button::new(48, 12, 36, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
     let mut b_reload = Button::new(86, 12, 36, 32, "").subtle().with_icon(Icon::Refresh).with_tooltip(&tr("Reload"));
     let mut b_home = Button::new(124, 12, 36, 32, "").subtle().with_icon(Icon::Logo).with_tooltip(&tr("Home"));
     let mut addr = TextBox::new(ADDR_X, 11, 600, 34).with_placeholder(&tr("Search or enter address"));
-    addr.set_text(if br.url == HOME { "" } else { &br.url });
+    addr.set_text(if start == HOME { "" } else { &start });
+    let mut shown_url = br.url.clone();
     let mut lay_w = 0;
     let mut last_title = String::new();
 
@@ -429,7 +373,13 @@ fn main() -> i32 {
         addr.rect.w = w - addr.rect.x - 14;
         let view = Rect::new(0, TOOLBAR_H, w, h - TOOLBAR_H - STATUS_H);
         br.viewport = (view.w, view.h);
-        let mut go: Option<(String, bool)> = None;
+        let mut go: Option<(String, Nav)> = None;
+        // What the loader threads finished (timed while loading, and on any event).
+        br.poll(&pool);
+        if br.url != shown_url && !addr.focused {
+            addr.set_text(if br.url == HOME { "" } else { &br.url });
+            shown_url = br.url.clone();
+        }
         // The page's timers.
         if e.kind == ev::TIMER && e.code == JS_TIMER {
             br.page.script.tick(engine::now_ms());
@@ -437,26 +387,31 @@ fn main() -> i32 {
                 br.lay = None;
             }
             if let Some(u) = br.after_scripts() {
-                go = Some((u, true));
+                go = Some((u, Nav::Push));
             }
         }
         if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
-            && let Some(t) = br.back_target()
+            && let Some(u) = br.back.last()
         {
-            go = Some(t);
+            go = Some((u.clone(), Nav::Back));
         }
         if (b_fwd.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::RIGHT))
-            && let Some(t) = br.forward_target()
+            && let Some(u) = br.fwd.last()
         {
-            go = Some(t);
+            go = Some((u.clone(), Nav::Forward));
         }
+        let loading = br.load.is_some();
         if b_reload.event(e) || (e.kind == ev::KEY_DOWN && e.code == key::f(5)) {
-            // Re-read /home/certs, so a certificate copied there just now takes effect.
-            rt::net::tls_reload_trust();
-            go = Some((br.url.clone(), false));
+            if loading {
+                br.stop(&pool);
+            } else {
+                // Re-read /home/certs, so a certificate copied there just now takes effect.
+                rt::net::tls_reload_trust();
+                go = Some((br.url.clone(), Nav::Replace));
+            }
         }
         if b_home.event(e) {
-            go = Some((HOME.to_string(), true));
+            go = Some((HOME.to_string(), Nav::Push));
         }
         if e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0 && e.code == key::letter(b'l') {
             addr.focused = true;
@@ -469,7 +424,7 @@ fn main() -> i32 {
         if addr.submitted(e) {
             let t = addr.text().trim().to_string();
             if !t.is_empty() {
-                go = Some((t, true));
+                go = Some((t, Nav::Push));
             }
             addr.focused = false;
         }
@@ -490,7 +445,7 @@ fn main() -> i32 {
                     br.lay = None;
                 }
                 if let Some(u) = br.after_scripts() {
-                    go = Some((u, true));
+                    go = Some((u, Nav::Push));
                 }
             }
         }
@@ -525,7 +480,7 @@ fn main() -> i32 {
             }
             ev::MOUSE_DOWN if left_down && !prevented && go.is_none() => {
                 if let Some(l) = link_at(e.x, e.y, br.scroll) {
-                    go = Some((l, true));
+                    go = Some((l, Nav::Push));
                 }
             }
             ev::MOUSE_DOWN if e.code == abi::button::RIGHT && view.contains(e.x, e.y) => {
@@ -539,34 +494,39 @@ fn main() -> i32 {
                 key::HOME => br.scroll = 0,
                 key::END => br.scroll = max_scroll,
                 key::BACKSPACE => {
-                    if let Some(u) = br.back.pop() {
-                        let cur = core::mem::take(&mut br.url);
-                        br.fwd.push(cur);
-                        go = Some((u, false));
+                    if let Some(u) = br.back.last() {
+                        go = Some((u.clone(), Nav::Back));
                     }
                 }
+                key::ESCAPE => br.stop(&pool),
                 _ => {}
             },
             _ => {}
         }
         match menu_choice {
-            Some(PageAction::Back) => go = br.back_target().or(go),
-            Some(PageAction::Forward) => go = br.forward_target().or(go),
+            Some(PageAction::Back) => go = br.back.last().map(|u| (u.clone(), Nav::Back)).or(go),
+            Some(PageAction::Forward) => go = br.fwd.last().map(|u| (u.clone(), Nav::Forward)).or(go),
             Some(PageAction::Reload) => {
                 rt::net::tls_reload_trust();
-                go = Some((br.url.clone(), false));
+                go = Some((br.url.clone(), Nav::Replace));
             }
-            Some(PageAction::Open(l)) => go = Some((l, true)),
+            Some(PageAction::Open(l)) => go = Some((l, Nav::Push)),
             None => {}
         }
-        if let Some((u, push)) = go {
-            // show a "loading" state first
-            win.set_title(&format!("{} — {}", tr("Loading…"), tr("Browser")));
-            br.load(&u, push);
-            addr.set_text(if br.url == HOME { "" } else { &br.url });
-            br.lay = Some(engine::lay_out(&mut br.page, w));
+        if let Some((u, nav)) = go {
+            addr.set_text(if u == HOME { "" } else { &u });
+            addr.focused = false;
+            br.navigate(&pool, &u, nav);
+            shown_url = br.url.clone();
         }
-        let title = format!("{} — {}", br.title, tr("Browser"));
+        if br.lay.is_none() || lay_w != w {
+            br.lay = Some(engine::lay_out(&mut br.page, w));
+            lay_w = w;
+        }
+        let title = match br.load {
+            Some(_) => format!("{} — {}", tr("Loading…"), tr("Browser")),
+            None => format!("{} — {}", br.title, tr("Browser")),
+        };
         if title != last_title {
             win.set_title(&title);
             last_title = title;
@@ -592,6 +552,10 @@ fn main() -> i32 {
         c.hline(0, TOOLBAR_H - 1, w, t.border);
         b_back.enabled = !br.back.is_empty();
         b_fwd.enabled = !br.fwd.is_empty();
+        // While a page loads, Reload is Stop.
+        let (icon, tip) = if br.load.is_some() { (Icon::Stop, "Stop") } else { (Icon::Refresh, "Reload") };
+        b_reload.icon = Some(icon);
+        b_reload.tooltip = Some(tr(tip));
         for b in [&b_back, &b_fwd, &b_reload, &b_home] {
             b.draw(&mut c, &t);
         }
@@ -603,7 +567,9 @@ fn main() -> i32 {
         c.hline(0, sy, w, t.border);
         let status = match (&br.hover_link, &br.alert) {
             (Some(l), _) => l.clone(),
+            _ if br.load.is_some() => br.progress().unwrap_or_default(),
             (None, Some(a)) => format!("{}: {}", tr("Page says"), a),
+            (None, None) if br.status.is_some() => br.status.clone().unwrap_or_default(),
             (None, None) => match lay.layout.links.len() {
                 0 => tr("No links"),
                 1 => tr("1 link"),

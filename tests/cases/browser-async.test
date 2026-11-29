@@ -1,0 +1,41 @@
+about: Pages load without freezing the Browser: while a page's image takes 6 s, the page's text is shown and the address bar takes typing; Esc stops a page that takes 8 s, and it never shows up later when another page was opened instead
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: loaded http://${HOST_IP}:${HTTP_PORT}/slow.html (not secure) | browser: image http://${HOST_IP}:${HTTP_PORT}/slow.png (16x16) | browser: stopped http://${HOST_IP}:${HTTP_PORT}/slow | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure)
+forbidden: /slow (not secure) | (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/slow.html
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/slow.html
+sleep 800
+shot typing-before
+key ctrl+l
+sleep 100
+type xyz
+sleep 700
+shot typing-after
+changed typing-before typing-after 420 55 400 30
+wait browser: image http://${HOST_IP}:${HTTP_PORT}/slow.png
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/slow
+key ret
+sleep 1500
+key esc
+sleep 500
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/next.html
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+sleep 9000

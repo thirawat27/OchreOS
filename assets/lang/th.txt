@@ -689,3 +689,4 @@ Open Terminal = เปิดเทอร์มินัล
 Open Files = เปิดไฟล์
 Personalize = ปรับแต่ง
 Display settings = ตั้งค่าการแสดงผล
+Stopped = หยุดแล้ว

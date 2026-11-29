@@ -27,6 +27,9 @@ prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
   /js-hostile.html     an endless loop, a script that throws, a script after them
   /deep.html           hostile: 20000 nested elements, unclosed tags, a huge
                        selector list and an unterminated CSS string
+  /slow.html           a page whose image (/slow.png) answers after 6 s
+  /slow.png            /logo.png after 6 s
+  /slow                a page that answers after 8 s
 """
 import base64
 import gzip
@@ -34,6 +37,7 @@ import http.server
 import socketserver
 import struct
 import sys
+import time
 import threading
 import zlib
 
@@ -117,6 +121,12 @@ DEEP = (b"<!DOCTYPE html><title>Deep page</title><style>"
         + b"<li><ul><li>" * 500)
 
 
+SLOW_PAGE = b"""<!DOCTYPE html><title>Slow image</title><h1>ochre-slow-text</h1>
+<p>The text shows before the picture arrives.</p><img src="/slow.png" alt="slow"></body></html>
+"""
+LATE_PAGE = b"<!DOCTYPE html><title>Late</title><p>ochre-late-page</p>"
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -188,6 +198,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.page(PHOTO, ctype="image/jpeg")
         elif self.path == "/anim.gif":
             self.page(ANIM, ctype="image/gif")
+        elif self.path == "/slow.html":
+            self.page(SLOW_PAGE)
+        elif self.path == "/slow.png":
+            time.sleep(6)
+            self.page(LOGO, ctype="image/png")
+        elif self.path == "/slow":
+            time.sleep(8)
+            self.page(LATE_PAGE)
         elif self.path == "/broken.png":
             self.page(b"this is not a png", ctype="image/png")
         else:

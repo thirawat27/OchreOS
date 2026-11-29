@@ -137,3 +137,12 @@ fn comments_kept_in_place() {
 fn character_references_in_text() {
     assert_eq!(doc("<p>Tom &amp; Jerry&nbsp;&copy;").text_content(0), "Tom & Jerry\u{a0}©");
 }
+
+#[test]
+fn script_sources_lists_classic_external_scripts() {
+    let d = common::doc(
+        r#"<script src=" a.js "></script><script>inline()</script><script type="module" src="m.js"></script>
+           <script type="text/javascript" src="b.js"></script><script type="application/json" src="data.json"></script>"#,
+    );
+    assert_eq!(d.script_sources(), vec!["a.js".to_string(), "b.js".to_string()]);
+}
