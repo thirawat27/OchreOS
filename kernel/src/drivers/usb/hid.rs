@@ -23,6 +23,8 @@ const PROTOCOL_BOOT: u16 = 0;
 const USAGE_X: u32 = 0x0001_0030;
 const USAGE_Y: u32 = 0x0001_0031;
 const USAGE_WHEEL: u32 = 0x0001_0038;
+/// Consumer page AC Pan: the horizontal wheel or tilt.
+const USAGE_AC_PAN: u32 = 0x000C_0238;
 const PAGE_BUTTON: u32 = 0x0009;
 
 pub fn matches(i: &InterfaceDesc) -> bool {
@@ -166,6 +168,7 @@ struct PointerLayout {
     x: Field,
     y: Field,
     wheel: Option<Field>,
+    pan: Option<Field>,
     /// Button fields (usage 1 = left, 2 = right, 3 = middle).
     buttons: Vec<Field>,
 }
@@ -175,8 +178,9 @@ impl PointerLayout {
         let x = *fields.iter().find(|f| f.usage == USAGE_X)?;
         let y = *fields.iter().find(|f| f.usage == USAGE_Y && f.report_id == x.report_id)?;
         let wheel = fields.iter().find(|f| f.usage == USAGE_WHEEL && f.report_id == x.report_id).copied();
+        let pan = fields.iter().find(|f| f.usage == USAGE_AC_PAN && f.report_id == x.report_id).copied();
         let buttons = fields.iter().filter(|f| f.usage >> 16 == PAGE_BUTTON && f.report_id == x.report_id).copied().collect();
-        Some(PointerLayout { report_id: x.report_id, uses_ids, x, y, wheel, buttons })
+        Some(PointerLayout { report_id: x.report_id, uses_ids, x, y, wheel, pan, buttons })
     }
 
     /// QEMU usb-tablet: buttons(8), x(16), y(16), wheel(8), no report id.
@@ -188,6 +192,7 @@ impl PointerLayout {
             x: f(8, 16, USAGE_X, false, 0, 0x7fff),
             y: f(24, 16, USAGE_Y, false, 0, 0x7fff),
             wheel: Some(f(40, 8, USAGE_WHEEL, true, -127, 127)),
+            pan: None,
             buttons: (0..3).map(|i| f(i, 1, PAGE_BUTTON << 16 | (i + 1), false, 0, 1)).collect(),
         }
     }
@@ -304,6 +309,7 @@ impl Hid {
             };
             crate::input::mouse_abs(scale(x, &l.x), scale(y, &l.y), wheel);
         }
+        crate::input::hwheel(l.pan.and_then(|p| p.extract(data)).unwrap_or(0));
         // Move first so a click lands where the pointer went.
         self.set_buttons(b);
     }

@@ -32,6 +32,10 @@ pub enum InputEvent {
     Buttons {
         buttons: u32,
     },
+    /// Horizontal wheel steps, positive to the right.
+    HWheel {
+        d: i32,
+    },
 }
 
 static QUEUE: SpinLock<VecDeque<InputEvent>> = SpinLock::named("input", VecDeque::new());
@@ -117,6 +121,13 @@ pub fn mouse_rel(dx: i32, dy: i32, wheel: i32) {
 pub fn mouse_abs(x: u32, y: u32, wheel: i32) {
     HAVE_INPUT.store(true, Ordering::Relaxed);
     push(InputEvent::MouseAbs { x, y, wheel });
+}
+
+pub fn hwheel(d: i32) {
+    if d != 0 {
+        HAVE_INPUT.store(true, Ordering::Relaxed);
+        push(InputEvent::HWheel { d });
+    }
 }
 
 pub fn buttons(b: u32) {

@@ -142,7 +142,20 @@ impl Qmp {
     }
 
     pub fn mouse_button(&mut self, down: bool) {
-        self.send_events(&format!(r#"{{"type":"btn","data":{{"down":{down},"button":"left"}}}}"#));
+        self.button("left", down);
+    }
+
+    /// Press or release a QEMU pointer button (`left`, `right`, `middle`,
+    /// `wheel-up`, ...).
+    pub fn button(&mut self, name: &str, down: bool) {
+        self.send_events(&btn_event(name, down));
+    }
+
+    /// A press and release of `name`.
+    pub fn button_click(&mut self, name: &str) {
+        self.button(name, true);
+        std::thread::sleep(Duration::from_millis(60));
+        self.button(name, false);
     }
 
     /// Save the screen as a PPM file.
@@ -231,6 +244,8 @@ pub struct ScriptEnv<'a> {
 /// | `press key`, `release key` | hold a key down / let it go (QEMU qcode) |
 /// | `move x y`, `rel dx dy`, `screen w h` | move the pointer (absolute positions are relative to `screen`, default 1600x900) |
 /// | `click`, `dclick` (optionally `X Y`: move there first), `down`, `up` | left button |
+/// | `rclick`, `mclick` (optionally `X Y`) | right / middle button click |
+/// | `wheel n`, `hwheel n` | n wheel steps: positive down (right), negative up (left) |
 /// | `device id` | send input to that QEMU device (`device` alone: the default) |
 /// | `sleep ms` | pause |
 /// | `wait text` | wait up to 30 s for `text` on the serial log; failing the run if it never comes |
@@ -241,6 +256,29 @@ pub struct ScriptEnv<'a> {
 /// | `host command` | shell command on the host (in WSL on Windows) with `$OCHRE_HOME_IMG` = the data disk's ext4 partition; a non-zero exit fails the run |
 ///
 /// Returns the list of failed steps (empty: all passed).
+/// QMP input event for pressing or releasing a pointer button.
+fn btn_event(name: &str, down: bool) -> String {
+    format!(r#"{{"type":"btn","data":{{"down":{down},"button":{}}}}}"#, json_str(name))
+}
+
+/// Steps of a `wheel` / `hwheel` step: one non-zero whole number.
+fn wheel_steps(rest: &str) -> Option<i32> {
+    match rest.split_whitespace().collect::<Vec<_>>()[..] {
+        [n] => n.parse().ok().filter(|&n: &i32| n != 0),
+        _ => None,
+    }
+}
+
+/// The QEMU button for one wheel step: positive is down (or right).
+fn wheel_button(steps: i32, horizontal: bool) -> &'static str {
+    match (horizontal, steps > 0) {
+        (false, true) => "wheel-down",
+        (false, false) => "wheel-up",
+        (true, true) => "wheel-right",
+        (true, false) => "wheel-left",
+    }
+}
+
 /// Exactly two whole numbers (a step with anything else is a mistake in the case).
 fn pair(rest: &str) -> Option<(i32, i32)> {
     let w: Vec<&str> = rest.split_whitespace().collect();
@@ -281,7 +319,23 @@ pub fn run_script(q: &mut Qmp, text: &str, env: &ScriptEnv) -> Vec<String> {
             "device" => q.device = Some(rest.trim().to_string()).filter(|d| !d.is_empty()),
             "down" => q.mouse_button(true),
             "up" => q.mouse_button(false),
-            "click" | "dclick" if !rest.trim().is_empty() && pair(rest).is_none() => failed.push(bad("expected no arguments or X Y")),
+            "click" | "dclick" | "rclick" | "mclick" if !rest.trim().is_empty() && pair(rest).is_none() => failed.push(bad("expected no arguments or X Y")),
+            "rclick" | "mclick" => {
+                if let Some((x, y)) = pair(rest) {
+                    q.mouse_move_abs(x, y, sw, sh);
+                    std::thread::sleep(Duration::from_millis(120));
+                }
+                q.button_click(if cmd == "rclick" { "right" } else { "middle" });
+            }
+            "wheel" | "hwheel" => match wheel_steps(rest) {
+                Some(n) => {
+                    for _ in 0..n.unsigned_abs() {
+                        q.button_click(wheel_button(n, cmd == "hwheel"));
+                        std::thread::sleep(Duration::from_millis(40));
+                    }
+                }
+                None => failed.push(bad("expected `wheel N` / `hwheel N` with N a non-zero whole number")),
+            },
             "click" => {
                 if let Some((x, y)) = pair(rest) {
                     q.mouse_move_abs(x, y, sw, sh);
@@ -468,6 +522,26 @@ mod tests {
         assert_eq!(pair("1 2 3"), None);
         assert_eq!(pair("x 2"), None);
         assert_eq!(pair("1.5 2"), None);
+    }
+
+    #[test]
+    fn button_events() {
+        assert_eq!(btn_event("right", true), r#"{"type":"btn","data":{"down":true,"button":"right"}}"#);
+        assert_eq!(btn_event("middle", false), r#"{"type":"btn","data":{"down":false,"button":"middle"}}"#);
+    }
+
+    #[test]
+    fn wheel_steps_and_buttons() {
+        assert_eq!(wheel_steps("3"), Some(3));
+        assert_eq!(wheel_steps(" -2 "), Some(-2));
+        assert_eq!(wheel_steps("0"), None);
+        assert_eq!(wheel_steps(""), None);
+        assert_eq!(wheel_steps("x"), None);
+        assert_eq!(wheel_steps("1 2"), None);
+        assert_eq!(wheel_button(2, false), "wheel-down");
+        assert_eq!(wheel_button(-1, false), "wheel-up");
+        assert_eq!(wheel_button(1, true), "wheel-right");
+        assert_eq!(wheel_button(-4, true), "wheel-left");
     }
 
     #[test]

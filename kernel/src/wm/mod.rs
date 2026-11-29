@@ -12,6 +12,7 @@ mod bootscreen;
 pub mod display;
 mod draw;
 mod switcher;
+mod sysmenu;
 mod wallpaper;
 
 use alloc::boxed::Box;
@@ -75,6 +76,8 @@ pub struct Window {
     presented: bool,
     /// Pointer shape over the client area (`WIN_SET_CURSOR`).
     cursor: u32,
+    /// This is the window menu of that window (title-bar right click).
+    sysmenu: Option<u32>,
 }
 
 impl Window {
@@ -207,6 +210,8 @@ pub enum Hover {
     Dock(usize),
     Tray(u8),
     MsgButton(u32),
+    /// A row (or none, `u8::MAX`) of a window menu.
+    Menu(u32, u8),
 }
 
 /// A window drawn as a 3D card during an animation.
@@ -968,6 +973,7 @@ impl Wm {
             msgbox: None,
             presented: false,
             cursor: abi::cursor::ARROW,
+            sysmenu: None,
         };
         let cap = w.frames.len() * PAGE_SIZE;
         let fill = if flags & (win::DESKTOP | win::GLASS) != 0 { 0 } else { self.theme.bg };
@@ -1348,16 +1354,7 @@ impl Wm {
         let app = it.app.clone();
         let mut wins: Vec<u32> = self.windows.iter().filter(|w| w.on_dock() && w.app == app).map(|w| w.id).collect();
         if wins.is_empty() {
-            let path = alloc::format!("/sys/apps/{}", app);
-            match proc::spawn(&path, &[], 0) {
-                Ok(_) => {
-                    if self.effects {
-                        self.launching.retain(|(a, _)| *a != app);
-                        self.launching.push((app, crate::hal::now_ns()));
-                    }
-                }
-                Err(e) => klog!("dock: cannot start {}: {}", app, abi::err::name(e)),
-            }
+            self.launch(app);
             return;
         }
         wins.sort();
@@ -1374,6 +1371,100 @@ impl Wm {
             let top = self.windows.iter().rev().find(|w| wins.contains(&w.id)).map(|w| w.id).unwrap();
             self.activate(top);
         }
+    }
+
+    /// Start a new process of a dock app (the dock icon bounces until its window shows).
+    fn launch(&mut self, app: String) {
+        let path = alloc::format!("/sys/apps/{}", app);
+        match proc::spawn(&path, &[], 0) {
+            Ok(_) => {
+                klog!("dock: started {}", app);
+                if self.effects {
+                    self.launching.retain(|(a, _)| *a != app);
+                    self.launching.push((app, crate::hal::now_ns()));
+                }
+            }
+            Err(e) => klog!("dock: cannot start {}: {}", app, abi::err::name(e)),
+        }
+    }
+
+    // ---- window menu ------------------------------------------------------------------
+
+    fn open_sysmenu(&mut self, target: u32, x: i32, y: i32) {
+        self.close_popups_except(None);
+        let Some(t) = self.get(target) else { return };
+        let n = sysmenu::items(t.flags, t.maximized.is_some()).len();
+        let mh = sysmenu::height(n);
+        let (mx, my) = sysmenu::place(x, y, mh, self.w, self.h);
+        let flags = win::BORDERLESS | win::POPUP | win::TOPMOST | win::NO_TASKBAR;
+        let wc = WinCreate { x: mx, y: my, w: sysmenu::WIDTH as u32, h: mh as u32, flags, ..Default::default() };
+        if let Ok((id, _, _, _)) = self.create(0, "system", "menu", &wc, None) {
+            if let Some(w) = self.get_mut(id) {
+                w.sysmenu = Some(target);
+                w.presented = true;
+            }
+            klog!("wm: window menu for {} ({} items)", target, n);
+            self.render_sysmenu(id);
+        }
+    }
+
+    fn render_sysmenu(&mut self, id: u32) {
+        let theme = self.theme;
+        let thai = self.lang == 1;
+        let Some(w) = self.get(id) else { return };
+        let Some(target) = w.sysmenu else { return };
+        let Some(t) = self.get(target) else { return };
+        let items = sysmenu::items(t.flags, t.maximized.is_some());
+        let hover = match self.hover {
+            Hover::Menu(m, r) if m == id && r != u8::MAX => Some(r as usize),
+            _ => None,
+        };
+        let (cw, ch, stride, kva, len) = (w.cw, w.ch, w.stride, w.kva, w.frames.len() * PAGE_SIZE / 8);
+        let buf = unsafe { core::slice::from_raw_parts_mut(kva as *mut Px, len) };
+        let mut c = gfx::Canvas::new(buf, cw, ch, stride);
+        sysmenu::draw(&mut c, &mut self.fonts, &theme, &items, hover, thai);
+        let r = self.get(id).unwrap().client();
+        self.add_damage(r);
+    }
+
+    /// Run row `row` of window menu `id` and close the menu.
+    fn sysmenu_choose(&mut self, id: u32, row: usize) {
+        let Some(target) = self.get(id).and_then(|w| w.sysmenu) else { return };
+        self.destroy(id);
+        let Some(t) = self.get(target) else { return };
+        let Some(&item) = sysmenu::items(t.flags, t.maximized.is_some()).get(row) else { return };
+        klog!("wm: window menu: {:?}", item);
+        match item {
+            sysmenu::Item::Minimize => self.minimize(target),
+            sysmenu::Item::Maximize | sysmenu::Item::Restore => self.toggle_maximize(target),
+            sysmenu::Item::OnTop(_) => {
+                if let Some(w) = self.get_mut(target) {
+                    w.flags ^= win::TOPMOST;
+                }
+                self.raise(target);
+                self.set_focus(Some(target));
+            }
+            sysmenu::Item::Close => {
+                if self.get(target).is_some_and(|w| w.msgbox.is_some()) {
+                    self.destroy(target);
+                } else {
+                    self.send(target, Event { kind: ev::CLOSE, ..Default::default() });
+                }
+            }
+        }
+    }
+
+    /// Send a window to the bottom of its layer (middle click on its title bar).
+    fn lower(&mut self, id: u32) {
+        let Some(i) = self.windows.iter().position(|w| w.id == id) else { return };
+        let w = self.windows.remove(i);
+        let layer = w.layer();
+        let at = self.windows.iter().position(|o| o.layer() >= layer).unwrap_or(self.windows.len());
+        self.windows.insert(at, w);
+        self.damage_window(id);
+        klog!("wm: lower {}", id);
+        let next = self.windows.iter().rev().find(|w| !w.minimized && w.flags & (win::DESKTOP | win::NO_FOCUS) == 0).map(|w| w.id);
+        self.set_focus(next);
     }
 
     // ---- input ----------------------------------------------------------------------
@@ -1410,6 +1501,7 @@ impl Wm {
                 }
             }
             InputEvent::Key { code, pressed, mods: m, ch } => self.key(code, pressed, m, ch),
+            InputEvent::HWheel { d } => self.wheel_event(ev::HWHEEL, d),
         }
         self.update_shape();
     }
@@ -1511,6 +1603,11 @@ impl Wm {
             if w.msgbox.is_some() && Self::msgbox_button(w).offset(w.client().x, w.client().y).contains(x, y) {
                 return Hover::MsgButton(id);
             }
+            if let Some(target) = w.sysmenu {
+                let n = self.get(target).map_or(0, |t| sysmenu::items(t.flags, t.maximized.is_some()).len());
+                let row = sysmenu::row_at(n, y - w.rect.y).map_or(u8::MAX, |r| r as u8);
+                return Hover::Menu(id, row);
+            }
             if w.framed() {
                 for (k, b) in draw::caption_buttons(w.rect, w.flags).iter().enumerate() {
                     if let Some(b) = b
@@ -1534,6 +1631,7 @@ impl Wm {
             }
             Hover::Dock(_) | Hover::Tray(_) => self.damage_dock(),
             Hover::MsgButton(id) => self.render_msgbox(id),
+            Hover::Menu(id, _) => self.render_sysmenu(id),
             Hover::None => {}
         }
     }
@@ -1637,15 +1735,24 @@ impl Wm {
     }
 
     fn wheel(&mut self, d: i32) {
+        self.wheel_event(ev::WHEEL, d);
+    }
+
+    /// A wheel event of `kind` (`WHEEL` or `HWHEEL`) to the window under the pointer.
+    fn wheel_event(&mut self, kind: u16, d: i32) {
         if let Some(id) = self.window_at(self.cx, self.cy) {
             let c = self.get(id).unwrap().client();
-            self.send(id, Event { kind: ev::WHEEL, x: self.cx - c.x, y: self.cy - c.y, code: d as u32, ..Default::default() });
+            self.send(id, Event { kind, x: self.cx - c.x, y: self.cy - c.y, code: d as u32, mods: input::modifiers(), ..Default::default() });
         }
     }
 
     fn close_popups_except(&mut self, keep: Option<u32>) {
         let popups: Vec<u32> = self.windows.iter().filter(|w| w.flags & win::POPUP != 0 && Some(w.id) != keep && !w.minimized).map(|w| w.id).collect();
         for p in popups {
+            if self.get(p).is_some_and(|w| w.pid == 0) {
+                self.destroy(p);
+                continue;
+            }
             self.send(p, Event { kind: ev::CLOSE, ..Default::default() });
             self.minimize(p);
         }
@@ -1672,6 +1779,12 @@ impl Wm {
                 self.close_popups_except(None);
                 if bit == abi::button::LEFT && !(i == 0 && launcher_open) {
                     self.dock_click(i);
+                } else if bit == abi::button::MIDDLE && i > 0 {
+                    // A new window of the app, as other docks and taskbars do.
+                    if let Some(it) = self.dock_items().get(i - 1) {
+                        let app = it.app.clone();
+                        self.launch(app);
+                    }
                 }
                 self.damage_dock();
                 return;
@@ -1693,6 +1806,12 @@ impl Wm {
             Hover::MsgButton(id) => {
                 self.render_msgbox(id);
                 self.capture = Some(id);
+                return;
+            }
+            Hover::Menu(id, row) => {
+                if row != u8::MAX {
+                    self.sysmenu_choose(id, row as usize);
+                }
                 return;
             }
             Hover::Caption(id, _) => {
@@ -1734,6 +1853,14 @@ impl Wm {
             self.set_focus(Some(id));
         }
         if framed && !client.contains(x, y) {
+            if bit == abi::button::RIGHT && y < client.y && !is_msgbox {
+                self.open_sysmenu(id, x, y);
+                return;
+            }
+            if bit == abi::button::MIDDLE && y < client.y {
+                self.lower(id);
+                return;
+            }
             if bit != abi::button::LEFT {
                 return;
             }
@@ -1829,6 +1956,14 @@ impl Wm {
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
+        if pressed
+            && code == key::ESCAPE
+            && let Some(f) = self.focus
+            && self.get(f).is_some_and(|w| w.sysmenu.is_some())
+        {
+            self.destroy(f);
+            return;
+        }
         if self.switcher.is_some() {
             match (code, pressed) {
                 (key::TAB, true) => {

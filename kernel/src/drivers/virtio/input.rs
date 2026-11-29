@@ -23,6 +23,7 @@ struct Dev {
     abs: (u32, u32, bool),
     abs_max: (u32, u32),
     wheel: i32,
+    hwheel: i32,
     rel: (i32, i32),
 }
 
@@ -70,6 +71,7 @@ fn handle(d: &mut Dev, kind: u16, code: u16, value: u32) {
         EV_REL => match code {
             0 => d.rel.0 += value as i32,
             1 => d.rel.1 += value as i32,
+            6 => d.hwheel += value as i32,
             8 => d.wheel += value as i32,
             _ => {}
         },
@@ -94,6 +96,7 @@ fn handle(d: &mut Dev, kind: u16, code: u16, value: u32) {
                 crate::input::mouse_rel(d.rel.0, d.rel.1, core::mem::take(&mut d.wheel));
                 d.rel = (0, 0);
             }
+            crate::input::hwheel(core::mem::take(&mut d.hwheel));
         }
         _ => {}
     }
@@ -134,7 +137,7 @@ pub fn probe(pci: PciDevice) {
     }
     t.finish_init();
     q.kick();
-    *slot.lock() = Some(Dev { t, q, bufs, abs: (0, 0, false), abs_max: (mx, my), wheel: 0, rel: (0, 0) });
+    *slot.lock() = Some(Dev { t, q, bufs, abs: (0, 0, false), abs_max: (mx, my), wheel: 0, hwheel: 0, rel: (0, 0) });
     klog!("virtio-input: '{}' ({})", nm, if has_irq { "irq" } else { "polled" });
     if !has_irq {
         POLLED.lock().push(slot);
