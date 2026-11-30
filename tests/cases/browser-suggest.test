@@ -1,0 +1,33 @@
+about: Address suggestions: after visiting a page, typing part of its address shows it under the address bar; Down and Enter open it
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/next.html
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+key ctrl+l
+sleep 300
+type ${HTTP_PORT}/next
+sleep 1000
+shot suggest
+key down
+sleep 300
+key ret
+waitn 2 browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html

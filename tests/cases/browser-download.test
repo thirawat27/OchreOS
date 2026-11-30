@@ -1,0 +1,28 @@
+about: Downloads: a response that is not a page (a zip sent as an attachment) is saved in /home/Downloads under the server's name while the page stays; a name that tries to leave the folder ("../../etc/passwd") is cut to its last part
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: downloaded /home/Downloads/report | browser: downloaded /home/Downloads/passwd
+forbidden: (browser) killed | recovery: crash report | download of
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/file.zip
+key ret
+wait browser: downloaded
+sleep 500
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/evil
+key ret
+sleep 3000
+post:
+home-file /Downloads/report.zip PK
+home-file /Downloads/passwd ochre-evil-download

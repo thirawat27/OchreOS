@@ -12,7 +12,7 @@ use ui::{Style, fonts, tr};
 
 use crate::engine;
 use crate::loader::{Done, Job, Kind, Pool, Resource};
-use crate::net::{Security, resolve};
+use crate::net::{FetchOutcome, Security, resolve};
 use crate::pages::{self, HOME};
 use crate::search;
 use web::select::{self, TextPos};
@@ -125,6 +125,8 @@ pub struct Tab {
     bar_drag: Option<BarDrag>,
     /// Script redirects followed in a row (a loop stops at `MAX_REDIRECTS`).
     redirects: u8,
+    /// A page that loaded, to go into the history (url, title).
+    pub visited: Option<(String, String)>,
 }
 
 /// Script redirects followed one after another at most.
@@ -156,6 +158,7 @@ impl Tab {
             find_needle: String::new(),
             bar_drag: None,
             redirects: 0,
+            visited: None,
         }
     }
 
@@ -241,6 +244,16 @@ impl Tab {
         pool.submit(generation, Job::Document(url.to_string()));
     }
 
+    /// Show a page the Browser wrote (history, bookmarks), at once.
+    pub fn show_generated(&mut self, pool: &Pool, doc: pages::Doc, nav: Nav) {
+        if let Some(l) = self.load.take() {
+            pool.cancel(l.generation);
+        }
+        self.redirects = 0;
+        self.status = None;
+        self.show(pool, doc, nav, &[]);
+    }
+
     /// Stop the page being loaded (the current page stays).
     pub fn stop(&mut self, pool: &Pool) {
         if let Some(l) = self.load.take() {
@@ -272,6 +285,9 @@ impl Tab {
         self.sec = doc.sec;
         self.page = engine::prepare(&doc.html, &doc.url, self.viewport, &|u| texts.iter().find(|(k, _)| k == u).map(|(_, t)| t.clone()));
         self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| doc.url.clone());
+        if doc.ok && (doc.url.starts_with("http://") || doc.url.starts_with("https://")) {
+            self.visited = Some((doc.url.clone(), self.title.clone()));
+        }
         self.lay = None;
         self.scroll = 0;
         self.scroll_x = 0;
@@ -298,6 +314,20 @@ impl Tab {
     pub fn accept(&mut self, pool: &Pool, d: Done) {
         let Some(mut l) = self.load.take() else { return };
         match d {
+            Done::Document(FetchOutcome::Download { url, saved }, _) => {
+                // Not a page: the current one stays.
+                self.status = Some(match saved {
+                    Ok((path, n)) => {
+                        rt::println!("browser: downloaded {} ({} bytes)", path, n);
+                        format!("{} {}", tr("Downloaded"), path)
+                    }
+                    Err(e) => {
+                        rt::println!("browser: download of {} failed: {}", url, abi::err::name(e));
+                        format!("{}: {}", tr("Download failed"), abi::err::name(e))
+                    }
+                });
+                return;
+            }
             Done::Document(outcome, resources) => {
                 l.finished += 1;
                 for r in resources {

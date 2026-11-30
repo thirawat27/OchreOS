@@ -27,6 +27,8 @@ mod loader;
 mod net;
 mod pages;
 mod search;
+mod store;
+mod suggest;
 mod tab;
 
 use loader::Pool;
@@ -93,22 +95,121 @@ fn draw_security_badge(c: &mut gfx::Canvas, t: &gfx::Theme, x: i32, y: i32, sec:
 const JS_TIMER: u32 = 7;
 const LOAD_TIMER: u32 = 8;
 
-/// A new tab loading `url` (the start page for `HOME`).
-fn new_tab(pool: &Pool, url: &str, viewport: (i32, i32), count_after: usize) -> Tab {
+/// Height of the bookmarks bar (shown on the new-tab page).
+const BMBAR_H: i32 = 34;
+
+/// Open `url` in `tab`: the history and bookmarks pages (and their remove
+/// and clear links) are written here; anything else is loaded.
+fn open(tab: &mut Tab, pool: &Pool, store: &mut store::Store, url: &str, nav: Nav) {
+    let (page, query) = url.split_once('?').unwrap_or((url, ""));
+    if page != pages::HISTORY_URL && page != pages::BOOKMARKS_URL {
+        tab.navigate(pool, url, nav);
+        return;
+    }
+    let removed = query.strip_prefix("remove=").map(search::decode);
+    if page == pages::HISTORY_URL {
+        if query == "clear" {
+            store.history.clear();
+            store.save_history();
+        } else if let Some(u) = &removed {
+            store.history.remove(u);
+            store.save_history();
+        }
+    } else if let Some(u) = &removed {
+        store.bookmarks.remove(u);
+        store.save_bookmarks();
+    }
+    // An action reloads the list in place.
+    let nav = if query.is_empty() { nav } else { Nav::Replace };
+    let doc = if page == pages::HISTORY_URL { pages::history(&store.history) } else { pages::bookmarks(&store.bookmarks) };
+    tab.show_generated(pool, doc, nav);
+}
+
+/// A new tab opening `url` (the start page for `HOME`).
+fn new_tab(pool: &Pool, store: &mut store::Store, url: &str, viewport: (i32, i32), count_after: usize) -> Tab {
     let mut t = Tab::new();
     t.viewport = viewport;
-    t.navigate(pool, url, Nav::Replace);
+    open(&mut t, pool, store, url, Nav::Replace);
     rt::println!("browser: tab opened {}", count_after);
     t
+}
+
+/// The chips of the bookmarks bar: (rect, index), as many as fit.
+fn bookmark_chips(w: i32, y: i32, b: &browserdata::Bookmarks) -> Vec<(Rect, usize)> {
+    let mut x = 10;
+    let mut out = Vec::new();
+    for (i, m) in b.items.iter().enumerate() {
+        let label = if m.title.trim().is_empty() { m.url.as_str() } else { m.title.as_str() };
+        let cw = (fonts().measure(label, ui::FONT_SIZE, Style::Regular) + 20).min(180);
+        if x + cw > w - 10 {
+            break;
+        }
+        out.push((Rect::new(x, y + 4, cw, BMBAR_H - 8), i));
+        x += cw + 4;
+    }
+    out
+}
+
+/// A five-pointed star centred at (cx, cy), filled or as an outline.
+fn draw_star(c: &mut gfx::Canvas, cx: i32, cy: i32, r: i32, filled: bool, col: gfx::Px) {
+    let pts: Vec<(f32, f32)> = (0..10)
+        .map(|i| {
+            let rad = if i % 2 == 0 { r as f32 } else { r as f32 * 0.45 };
+            let a = -core::f32::consts::FRAC_PI_2 + i as f32 * core::f32::consts::PI / 5.0;
+            (cx as f32 + rad * libm_cos(a), cy as f32 + rad * libm_sin(a))
+        })
+        .collect();
+    if filled {
+        for y in cy - r..=cy + r {
+            for x in cx - r..=cx + r {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let mut inside = false;
+                let mut j = pts.len() - 1;
+                for i in 0..pts.len() {
+                    let (a, b) = (pts[i], pts[j]);
+                    if (a.1 > py) != (b.1 > py) && px < (b.0 - a.0) * (py - a.1) / (b.1 - a.1) + a.0 {
+                        inside = !inside;
+                    }
+                    j = i;
+                }
+                if inside {
+                    c.set(x, y, col);
+                }
+            }
+        }
+    }
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        c.line(a.0 as i32, a.1 as i32, b.0 as i32, b.1 as i32, col, 1);
+    }
+}
+
+// Sine and cosine for the star (no floating-point library in no_std).
+fn libm_sin(x: f32) -> f32 {
+    // Range-reduce to [-pi, pi], then a 7th-order Taylor series.
+    let pi = core::f32::consts::PI;
+    let mut x = x % (2.0 * pi);
+    if x > pi {
+        x -= 2.0 * pi;
+    } else if x < -pi {
+        x += 2.0 * pi;
+    }
+    let x2 = x * x;
+    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * (1.0 - x2 / 72.0))))
+}
+
+fn libm_cos(x: f32) -> f32 {
+    libm_sin(x + core::f32::consts::FRAC_PI_2)
 }
 
 fn main() -> i32 {
     let mut win = Window::resizable(&tr("Browser"), 1000, 680);
     let pool = Pool::new();
+    let mut store = store::Store::load();
     let start = rt::args().first().cloned().unwrap_or_else(|| HOME.to_string());
     let mut tabs: Vec<Tab> = alloc::vec![Tab::new()];
     let mut active = 0usize;
-    tabs[0].navigate(&pool, &start, Nav::Replace);
+    open(&mut tabs[0], &pool, &mut store, &start, Nav::Replace);
     let y = TOOLBAR_Y + 12;
     let mut b_back = Button::new(10, y, 36, 32, "").subtle().with_icon(Icon::Back).with_tooltip(&tr("Back"));
     let mut b_fwd = Button::new(48, y, 36, 32, "").subtle().with_icon(Icon::Forward).with_tooltip(&tr("Forward"));
@@ -119,12 +220,16 @@ fn main() -> i32 {
     let mut shown_addr = (usize::MAX, String::new());
     let mut strip_hover: Option<StripHit> = None;
     let mut find = findbar::FindBar::new();
+    let mut suggestions = suggest::Suggest::new();
     let (mut load_timer_on, mut js_timer_on) = (false, false);
     let mut last_title = String::new();
 
     ui::App::run(&mut win, |win, e: &Event| {
         let (w, h) = (win.width, win.height);
-        let view = Rect::new(0, CHROME_H, w, h - CHROME_H - STATUS_H);
+        // The bookmarks bar shows on the new-tab page (when there are bookmarks).
+        let bm_bar = tabs[active].url == HOME && !store.bookmarks.items.is_empty();
+        let top = CHROME_H + if bm_bar { BMBAR_H } else { 0 };
+        let view = Rect::new(0, top, w, h - top - STATUS_H);
         for t in tabs.iter_mut() {
             t.viewport = (view.w, view.h);
         }
@@ -139,6 +244,7 @@ fn main() -> i32 {
         let mut open_blank = false;
         let mut close: Option<usize> = None;
         let mut switch_to: Option<usize> = None;
+        let mut toggle_bm = false;
         // Every tab's JavaScript timers.
         if e.kind == ev::TIMER && e.code == JS_TIMER {
             for (i, t) in tabs.iter_mut().enumerate() {
@@ -146,7 +252,7 @@ fn main() -> i32 {
                     if i == active {
                         go = Some((u, Nav::Push));
                     } else {
-                        t.navigate(&pool, &u, Nav::Push);
+                        open(t, &pool, &mut store, &u, Nav::Push);
                     }
                 }
             }
@@ -170,6 +276,9 @@ fn main() -> i32 {
         if e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0 {
             let n = tabs.len();
             match e.code {
+                c if c == key::letter(b'h') => go = Some((pages::HISTORY_URL.to_string(), Nav::Push)),
+                c if c == key::letter(b'o') && e.mods & mods::SHIFT != 0 => go = Some((pages::BOOKMARKS_URL.to_string(), Nav::Push)),
+                c if c == key::letter(b'd') => toggle_bm = true,
                 c if c == key::letter(b'f') => {
                     addr.focused = false;
                     find.show(&mut tabs[active], view);
@@ -190,7 +299,23 @@ fn main() -> i32 {
         let tab = &mut tabs[active];
         let badge_w = security_badge_width(tab.sec);
         addr.rect.x = ADDR_X + badge_w;
-        addr.rect.w = w - addr.rect.x - 14;
+        addr.rect.w = w - addr.rect.x - 14 - 38;
+        let star = Rect::new(addr.rect.right() + 4, addr.rect.y + 1, 32, 32);
+        if e.kind == ev::MOUSE_DOWN && e.code == abi::button::LEFT && star.contains(e.x, e.y) {
+            toggle_bm = true;
+        }
+        // The bookmarks bar: a click opens the page (a middle click, in a new tab).
+        if bm_bar
+            && e.kind == ev::MOUSE_DOWN
+            && let Some(&(_, i)) = bookmark_chips(w, CHROME_H, &store.bookmarks).iter().find(|(r, _)| r.contains(e.x, e.y))
+        {
+            let u = store.bookmarks.items[i].url.clone();
+            if e.code == abi::button::MIDDLE {
+                opened.push(u);
+            } else {
+                go = Some((u, Nav::Push));
+            }
+        }
         if (b_back.event(e) || (e.kind == ev::KEY_DOWN && e.mods & mods::ALT != 0 && e.code == key::LEFT))
             && let Some(u) = tab.back.last()
         {
@@ -217,10 +342,18 @@ fn main() -> i32 {
             addr.focused = true;
             addr.buf.select_all();
         }
-        if e.kind == ev::MOUSE_DOWN {
+        // Suggestions under the address bar take their keys and clicks first.
+        let (sug_took, sug_go) = if addr.focused { suggestions.event(e, addr.rect) } else { (false, None) };
+        if let Some(u) = sug_go {
+            go = Some((u, Nav::Push));
+            addr.focused = false;
+        }
+        if e.kind == ev::MOUSE_DOWN && !sug_took {
             addr.focused = addr.rect.contains(e.x, e.y);
         }
-        addr.event(e);
+        if !sug_took {
+            addr.event(e);
+        }
         if addr.submitted(e) {
             let t = addr.text().trim().to_string();
             if !t.is_empty() {
@@ -228,8 +361,13 @@ fn main() -> i32 {
             }
             addr.focused = false;
         }
+        if addr.focused {
+            suggestions.update(addr.text(), &store);
+        } else {
+            suggestions.clear();
+        }
         // The page.
-        let out = if find_took { crate::tab::Outcome::default() } else { tab.page_event(e, view, !addr.focused && !find.typing(), &pool) };
+        let out = if find_took || sug_took { crate::tab::Outcome::default() } else { tab.page_event(e, view, !addr.focused && !find.typing(), &pool) };
         if go.is_none() {
             go = out.go;
         }
@@ -237,17 +375,26 @@ fn main() -> i32 {
         if out.open_find {
             find.show(tab, view);
         }
+        if toggle_bm && (tab.url.starts_with("http://") || tab.url.starts_with("https://")) {
+            let now = rt::time::now_ms() / 1000;
+            if store.bookmarks.toggle(&tab.url, &tab.title, now) {
+                rt::println!("browser: bookmarked {}", tab.url);
+            } else {
+                rt::println!("browser: bookmark removed {}", tab.url);
+            }
+            store.save_bookmarks();
+        }
         if let Some((u, nav)) = go {
             addr.focused = false;
-            tab.navigate(&pool, &u, nav);
+            open(tab, &pool, &mut store, &u, nav);
         }
         // Tabs opened, closed or switched to.
         for u in opened {
-            let t = new_tab(&pool, &u, (view.w, view.h), tabs.len() + 1);
+            let t = new_tab(&pool, &mut store, &u, (view.w, view.h), tabs.len() + 1);
             tabs.insert(active + 1, t);
         }
         if open_blank {
-            tabs.push(new_tab(&pool, HOME, (view.w, view.h), tabs.len() + 1));
+            tabs.push(new_tab(&pool, &mut store, HOME, (view.w, view.h), tabs.len() + 1));
             active = tabs.len() - 1;
             addr.set_text("");
             addr.focused = true;
@@ -260,7 +407,7 @@ fn main() -> i32 {
             }
             rt::println!("browser: tab closed {}", tabs.len());
             if tabs.is_empty() {
-                tabs.push(new_tab(&pool, HOME, (view.w, view.h), 1));
+                tabs.push(new_tab(&pool, &mut store, HOME, (view.w, view.h), 1));
             }
             if i < active || active >= tabs.len() {
                 active = active.saturating_sub(1).min(tabs.len() - 1);
@@ -280,6 +427,17 @@ fn main() -> i32 {
         if !addr.focused && (shown_addr.0 != active || shown_addr.1 != tab.address()) {
             addr.set_text(tab.address());
             shown_addr = (active, tab.address().to_string());
+        }
+        // Pages that loaded go into the history.
+        let mut visited = false;
+        for t in tabs.iter_mut() {
+            if let Some((u, title)) = t.visited.take() {
+                store.history.record(&u, &title, rt::time::now_ms() / 1000);
+                visited = true;
+            }
+        }
+        if visited {
+            store.save_history();
         }
         // Timers run only while needed.
         let loading = tabs.iter().any(|t| t.loading());
@@ -320,6 +478,21 @@ fn main() -> i32 {
         }
         addr.draw(&mut c, &t);
         draw_security_badge(&mut c, &t, ADDR_X, addr.rect.y, tab.sec);
+        let star = Rect::new(addr.rect.right() + 4, addr.rect.y + 1, 32, 32);
+        let marked = store.bookmarks.contains(&tab.url);
+        draw_star(&mut c, star.x + 16, star.y + 16, 9, marked, if marked { t.accent } else { t.text2 });
+        if bm_bar {
+            c.fill_rect(Rect::new(0, CHROME_H, w, BMBAR_H), t.bg);
+            c.hline(0, CHROME_H + BMBAR_H - 1, w, t.border);
+            for (r, i) in bookmark_chips(w, CHROME_H, &store.bookmarks) {
+                let m = &store.bookmarks.items[i];
+                let mut label: String = if m.title.trim().is_empty() { m.url.clone() } else { m.title.clone() };
+                while fonts().measure(&label, ui::FONT_SIZE, Style::Regular) > r.w - 20 && label.pop().is_some() {}
+                c.round_rect(r, 6, t.surface_hover);
+                ui::text(&mut c, r.x + 10, r.y + (r.h - ui::line_height()) / 2, &label, t.text);
+            }
+        }
+        suggestions.draw(&mut c, &t, addr.rect);
         // status
         let sy = h - STATUS_H;
         c.fill_rect(Rect::new(0, sy, w, STATUS_H), t.bg);

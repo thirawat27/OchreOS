@@ -16,7 +16,14 @@ pub struct Doc {
     pub url: String,
     pub html: String,
     pub sec: Security,
+    /// A page the server (or a file) gave, not one the Browser wrote: it
+    /// goes into the history.
+    pub ok: bool,
 }
+
+/// The history and bookmarks pages, and their actions.
+pub const HISTORY_URL: &str = "about:history";
+pub const BOOKMARKS_URL: &str = "about:bookmarks";
 
 pub fn home_page() -> String {
     format!(
@@ -88,7 +95,7 @@ pub fn cert_error_page(url: &str, kind: rt::net::TlsErrorKind, detail: &str) -> 
 
 /// The start page as a document.
 pub fn home() -> Doc {
-    Doc { url: HOME.to_string(), html: home_page(), sec: Security::Local }
+    Doc { url: HOME.to_string(), html: home_page(), sec: Security::Local, ok: false }
 }
 
 fn log_loaded(url: &str, sec: Security) {
@@ -111,11 +118,14 @@ pub fn from_outcome(o: FetchOutcome) -> Doc {
                 html.insert_str(0, &note);
             }
             log_loaded(&url, sec);
-            Doc { url, html, sec }
+            Doc { url, html, sec, ok: true }
+        }
+        FetchOutcome::Download { url, .. } => {
+            Doc { url: url.clone(), html: error_page(&url, &esc(&tr("This file was downloaded."))), sec: Security::Local, ok: false }
         }
         FetchOutcome::CertError { url, kind, detail } => {
             let html = cert_error_page(&url, kind, &detail);
-            Doc { url, html, sec: Security::Broken }
+            Doc { url, html, sec: Security::Broken, ok: false }
         }
         FetchOutcome::Failed { url, error, sec } => {
             // An error status still came from the server: it loaded.
@@ -138,7 +148,43 @@ pub fn from_outcome(o: FetchOutcome) -> Doc {
                 FetchError::Other(d) => d,
             };
             let html = error_page(&url, &esc(&msg));
-            Doc { url, html, sec }
+            Doc { url, html, sec, ok: false }
         }
     }
+}
+
+/// A page listing visits or bookmarks: each a link, with a link that removes it.
+fn list_page(title: &str, url: &str, intro: &str, rows: &[(&str, &str)]) -> String {
+    let mut h = format!("<title>{t}</title><h1>{t}</h1><p>{intro}</p><ul>", t = esc(title));
+    for (u, t) in rows {
+        let shown = if t.trim().is_empty() { *u } else { *t };
+        h.push_str(&format!(
+            "<li><a href=\"{}\">{}</a> <small>{}</small> · <a href=\"{}?remove={}\">{}</a></li>",
+            esc(u).replace('"', "&quot;"),
+            esc(shown),
+            esc(u),
+            url,
+            crate::search::encode(u),
+            tr("Remove")
+        ));
+    }
+    h.push_str("</ul>");
+    h
+}
+
+/// The history page: newest first (the 500 most recent).
+pub fn history(h: &browserdata::History) -> Doc {
+    let recent = h.recent(500);
+    rt::println!("browser: history page {} entries", recent.len());
+    let rows: alloc::vec::Vec<(&str, &str)> = recent.iter().map(|v| (v.url.as_str(), v.title.as_str())).collect();
+    let intro = if rows.is_empty() { tr("No pages visited yet.") } else { format!("<a href=\"{HISTORY_URL}?clear\">{}</a>", tr("Clear history")) };
+    Doc { url: HISTORY_URL.to_string(), html: list_page(&tr("History"), HISTORY_URL, &intro, &rows), sec: Security::Local, ok: false }
+}
+
+/// The bookmarks page, in the order they were added.
+pub fn bookmarks(b: &browserdata::Bookmarks) -> Doc {
+    rt::println!("browser: bookmarks page {} entries", b.items.len());
+    let rows: alloc::vec::Vec<(&str, &str)> = b.items.iter().map(|m| (m.url.as_str(), m.title.as_str())).collect();
+    let intro = if rows.is_empty() { tr("No bookmarks yet: press Ctrl+D or the star to keep a page.") } else { String::new() };
+    Doc { url: BOOKMARKS_URL.to_string(), html: list_page(&tr("Bookmarks"), BOOKMARKS_URL, &intro, &rows), sec: Security::Local, ok: false }
 }

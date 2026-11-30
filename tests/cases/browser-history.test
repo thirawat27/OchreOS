@@ -1,0 +1,56 @@
+about: The Browser keeps history and bookmarks across restarts: two pages visited and one bookmarked with Ctrl+D, the Browser closed and opened again; Ctrl+H lists the pages, the bookmarks bar on the new-tab page opens the bookmark; the files are in /home/.browser
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: bookmarked http://${HOST_IP}:${HTTP_PORT}/next.html | browser: history page | browser: find "${HTTP_PORT}/next.html": 1 | browser: bookmark removed http://${HOST_IP}:${HTTP_PORT}/next.html
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/next.html
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+sleep 500
+key ctrl+d
+sleep 500
+rclick 700 22
+sleep 800
+click 760 138
+sleep 2000
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+waitn 2 apps/browser
+sleep 4000
+shot bar
+click 260 151
+waitn 2 browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+sleep 500
+key ctrl+h
+sleep 1500
+key ctrl+f
+sleep 300
+type ${HTTP_PORT}/next.html
+sleep 1000
+key esc
+sleep 300
+key alt+left
+sleep 1500
+key ctrl+d
+sleep 1000
+post:
+home-file /.browser/history.tsv /next.html

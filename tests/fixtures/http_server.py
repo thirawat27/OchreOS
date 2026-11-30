@@ -32,6 +32,8 @@ prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
   /slow                a page that answers after 8 s
   /script-adds.html    a script adds an image (/logo.png) and a style sheet (/style.css)
   /loop-a.html, /loop-b.html  scripts that send the page to each other for ever
+  /file.zip            a download (Content-Disposition: attachment; filename="report.zip")
+  /evil                a download whose name tries to leave the folder ("../../etc/passwd")
 """
 import base64
 import gzip
@@ -220,6 +222,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.page(LOOP_A)
         elif self.path == "/loop-b.html":
             self.page(LOOP_B)
+        elif self.path == "/file.zip":
+            self.page(b"PK\x05\x06" + b"\0" * 18, ctype="application/zip", extra=[("Content-Disposition", 'attachment; filename="report.zip"')])
+        elif self.path == "/evil":
+            self.page(b"ochre-evil-download", ctype="application/octet-stream", extra=[("Content-Disposition", 'attachment; filename="../../etc/passwd"')])
         elif self.path == "/broken.png":
             self.page(b"this is not a png", ctype="image/png")
         else:

@@ -11,6 +11,7 @@ test = false
 bench = false
 
 [dependencies]
+browserdata = { path = "../../libs/browserdata" }
 abi = { workspace = true }
 rt = { path = "../../libs/rt" }
 ui = { path = "../../libs/ui" }

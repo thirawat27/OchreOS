@@ -59,6 +59,25 @@ pub enum FetchOutcome {
         error: FetchError,
         sec: Security,
     },
+    /// Not a page: saved to /home/Downloads (the path), or why it was not.
+    Download {
+        url: String,
+        saved: Result<(String, usize), isize>,
+    },
+}
+
+/// Where downloads go.
+pub const DOWNLOADS: &str = "/home/Downloads";
+
+/// Save a download under a name not taken yet; returns its path.
+fn save_download(name: &str, data: &[u8]) -> Result<String, isize> {
+    if !rt::fs::exists(DOWNLOADS) {
+        rt::fs::mkdir(DOWNLOADS)?;
+    }
+    let taken: alloc::vec::Vec<String> = rt::fs::read_dir(DOWNLOADS)?.iter().map(|d| d.name().to_string()).collect();
+    let path = format!("{}/{}", DOWNLOADS, browserdata::unique_name(&taken, name));
+    rt::fs::write(&path, data)?;
+    Ok(path)
 }
 
 /// Escape text for inclusion in generated HTML.
@@ -125,6 +144,11 @@ pub fn fetch_document(url: &str) -> FetchOutcome {
         }
     }
     match got {
+        Ok(r) if r.status < 400 && !browserdata::is_page(r.header("content-type"), r.header("content-disposition")) => {
+            let name = browserdata::download_name(&r.url, r.header("content-disposition"), r.header("content-type"));
+            let saved = save_download(&name, &r.body).map(|p| (p, r.body.len()));
+            FetchOutcome::Download { url: r.url, saved }
+        }
         Ok(r) => {
             let text = String::from_utf8_lossy(&r.body).into_owned();
             // Google sends clients without JavaScript a page with no results:
