@@ -192,3 +192,17 @@ fn hostile_pages_are_contained() {
     h.dispatch(b, "click", None);
     assert_eq!(eval(&mut h, "hits + (document.getElementById('b') === document.querySelector('button'))"), "2");
 }
+
+#[test]
+fn link_properties_reflect_to_attributes() {
+    let mut h = page(
+        r#"<html><head></head><body><script>
+          var l = document.createElement('link');
+          l.rel = 'stylesheet';
+          l.href = '/s.css';
+          document.head.appendChild(l);
+        </script></body></html>"#,
+    );
+    assert_eq!(eval(&mut h, "document.querySelector('link').getAttribute('rel')"), "stylesheet");
+    assert_eq!(h.doc().stylesheet_links(), vec!["/s.css".to_string()]);
+}

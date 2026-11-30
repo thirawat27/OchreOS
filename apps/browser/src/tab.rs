@@ -44,8 +44,12 @@ struct Load {
     texts_due: usize,
     texts: Vec<(String, String)>,
     images_due: usize,
-    /// Images that came before the page was shown.
+    /// Images that came before the page was shown, and their pixels.
     early_images: Vec<(Resource, engine::Decoded)>,
+    early_pixels: u64,
+    /// Every resource asked for (kind, key), so those a script adds later
+    /// are fetched too.
+    known: Vec<(Kind, String)>,
     /// Resources asked for and finished (for the status bar).
     total: usize,
     finished: usize,
@@ -116,8 +120,15 @@ pub struct Tab {
     /// Matches of the find bar's text, and the current one.
     finds: Vec<(TextPos, TextPos)>,
     find_cur: usize,
+    /// What the find bar looks for (found again after every layout).
+    find_needle: String,
     bar_drag: Option<BarDrag>,
+    /// Script redirects followed in a row (a loop stops at `MAX_REDIRECTS`).
+    redirects: u8,
 }
+
+/// Script redirects followed one after another at most.
+const MAX_REDIRECTS: u8 = 5;
 
 impl Tab {
     pub fn new() -> Tab {
@@ -142,7 +153,9 @@ impl Tab {
             selecting: false,
             finds: Vec::new(),
             find_cur: 0,
+            find_needle: String::new(),
             bar_drag: None,
+            redirects: 0,
         }
     }
 
@@ -193,8 +206,14 @@ impl Tab {
         self.after_scripts()
     }
 
-    /// Start loading `url`; the current page stays until the new one is ready.
+    /// Start loading `url` (the user asked); the current page stays until
+    /// the new one is ready.
     pub fn navigate(&mut self, pool: &Pool, url: &str, nav: Nav) {
+        self.redirects = 0;
+        self.start_load(pool, url, nav);
+    }
+
+    fn start_load(&mut self, pool: &Pool, url: &str, nav: Nav) {
         if let Some(l) = self.load.take() {
             pool.cancel(l.generation);
         }
@@ -213,6 +232,8 @@ impl Tab {
             texts: Vec::new(),
             images_due: 0,
             early_images: Vec::new(),
+            early_pixels: 0,
+            known: Vec::new(),
             total: 1,
             finished: 0,
             shown: false,
@@ -256,14 +277,20 @@ impl Tab {
         self.scroll_x = 0;
         self.sel = None;
         self.finds.clear();
+        self.find_needle.clear();
         self.hover_link = None;
         self.alert = None;
         // A page that navigates while loading (a redirect by script) goes on.
         if let Some(next) = self.after_scripts()
             && next != self.url
         {
+            if self.redirects >= MAX_REDIRECTS {
+                rt::println!("browser: too many script redirects, stopped at {}", self.url);
+                return;
+            }
+            self.redirects += 1;
             rt::println!("browser: script navigates to {}", next);
-            self.navigate(pool, &next, Nav::Replace);
+            self.start_load(pool, &next, Nav::Replace);
         }
     }
 
@@ -279,19 +306,26 @@ impl Tab {
                         _ => l.texts_due += 1,
                     }
                     l.total += 1;
+                    l.known.push((r.kind, r.key.clone()));
                     pool.submit(l.generation, Job::Resource(r));
                 }
                 l.doc = Some(pages::from_outcome(outcome));
             }
             Done::Text(r, got) => {
-                l.texts_due -= 1;
+                l.texts_due = l.texts_due.saturating_sub(1);
                 l.finished += 1;
-                if let Ok(t) = got {
-                    l.texts.push((r.url, t));
+                match got {
+                    // A style sheet a script added: the page is styled again.
+                    Ok(t) if l.shown && r.kind == Kind::Sheet => {
+                        self.page.add_sheet(&r.url, &t);
+                        self.lay = None;
+                    }
+                    Ok(t) => l.texts.push((r.url, t)),
+                    Err(_) => {}
                 }
             }
             Done::Image(r, got) => {
-                l.images_due -= 1;
+                l.images_due = l.images_due.saturating_sub(1);
                 l.finished += 1;
                 match got {
                     Ok(d) if l.shown => {
@@ -299,7 +333,16 @@ impl Tab {
                             self.lay = None;
                         }
                     }
-                    Ok(d) => l.early_images.push((r, d)),
+                    Ok(d) => {
+                        // Held until the page shows: within the page's image memory.
+                        let need = u64::from(d.pw) * u64::from(d.ph);
+                        if l.early_pixels + need > engine::PAGE_PIXELS {
+                            rt::println!("browser: image {} skipped: page image memory used up", engine::shown_name(&r.url));
+                        } else {
+                            l.early_pixels += need;
+                            l.early_images.push((r, d));
+                        }
+                    }
                     Err(m) if !m.is_empty() => rt::println!("browser: image {}{}", engine::shown_name(&r.url), m),
                     Err(_) => {}
                 }
@@ -313,11 +356,23 @@ impl Tab {
             let texts = core::mem::take(&mut l.texts);
             self.show(pool, doc, l.nav, &texts);
             if self.load.is_some() {
-                // The page's script went somewhere else: that load goes on.
+                // The page's script went somewhere else: that load goes on,
+                // this one's images are not wanted.
+                pool.cancel(l.generation);
                 return;
             }
             for (r, d) in core::mem::take(&mut l.early_images) {
                 self.page.add_image(&r.key, &r.url, d);
+            }
+            // Images and style sheets the page's scripts added.
+            for r in engine::late_resources(&self.page, &l.known) {
+                match r.kind {
+                    Kind::Image => l.images_due += 1,
+                    _ => l.texts_due += 1,
+                }
+                l.total += 1;
+                l.known.push((r.kind, r.key.clone()));
+                pool.submit(l.generation, Job::Resource(r));
             }
         }
         if !(l.shown && l.texts_due == 0 && l.images_due == 0) {
@@ -357,11 +412,25 @@ impl Tab {
     }
 
     /// Lay the page out for a view `view_w` wide, if it changed.
+    /// A new layout keeps the reading position (as a fraction of the page
+    /// when its width changed, e.g. by zooming), drops the selection (its
+    /// positions belong to the old layout) and finds the find bar's text again.
     pub fn ensure_layout(&mut self, view_w: i32) {
         let width = self.css_width(view_w);
         if self.lay.is_none() || self.lay_w != width {
-            self.lay = Some(engine::lay_out(&mut self.page, width));
+            let frac = self.lay.as_ref().filter(|_| self.lay_w != width).map(|l| self.scroll as f32 / l.layout.height().max(1) as f32);
+            let lay = engine::lay_out(&mut self.page, width);
+            if let Some(f) = frac {
+                self.scroll = (f * lay.layout.height() as f32) as i32;
+            }
+            if !self.find_needle.is_empty() {
+                self.finds = select::find_all(&lay.items, &self.find_needle);
+                self.find_cur = self.find_cur.min(self.finds.len().saturating_sub(1));
+            }
+            self.lay = Some(lay);
             self.lay_w = width;
+            self.sel = None;
+            self.selecting = false;
         }
     }
 
@@ -436,6 +505,7 @@ impl Tab {
     /// Find `needle` on the page; returns how many matches. The first is current.
     pub fn find(&mut self, needle: &str, view: Rect) -> usize {
         self.ensure_layout(view.w);
+        self.find_needle = needle.to_string();
         self.finds = self.lay.as_ref().map(|l| select::find_all(&l.items, needle)).unwrap_or_default();
         self.find_cur = 0;
         rt::println!("browser: find {:?}: {}", needle, self.finds.len());
@@ -454,6 +524,7 @@ impl Tab {
 
     pub fn clear_find(&mut self) {
         self.finds.clear();
+        self.find_needle.clear();
     }
 
     /// "2 of 5", or "No results".

@@ -21,7 +21,7 @@ const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 const KEEP_W: u32 = 1600;
 const KEEP_H: u32 = 1600;
 /// Pixels kept for all images of a page together (8 bytes each).
-const PAGE_PIXELS: u64 = 12_000_000;
+pub const PAGE_PIXELS: u64 = 12_000_000;
 
 pub struct Image {
     pub src: String,
@@ -154,7 +154,41 @@ pub fn prepare(html: &str, base: &str, viewport: (i32, i32), texts: &dyn Fn(&str
     p
 }
 
+/// Images and linked style sheets the page names now (its scripts may have
+/// added some) that are not in `known` (kind, key), within the page limits.
+pub fn late_resources(p: &Page, known: &[(crate::loader::Kind, String)]) -> Vec<crate::loader::Resource> {
+    use crate::loader::{Kind, Resource};
+    let doc = p.script.doc();
+    let mut out: Vec<Resource> = Vec::new();
+    let count = |k: Kind, out: &[Resource]| known.iter().filter(|(kk, _)| *kk == k).count() + out.iter().filter(|r| r.kind == k).count();
+    let have = |k: Kind, key: &str, out: &[Resource]| known.iter().any(|(kk, kv)| *kk == k && kv == key) || out.iter().any(|r| r.kind == k && r.key == key);
+    for src in doc.style_sources() {
+        if let web::StyleSource::Link(h) = src
+            && !have(Kind::Sheet, &h, &out)
+            && count(Kind::Sheet, &out) < MAX_SHEETS
+        {
+            out.push(Resource { url: crate::net::resolve(&p.base, &h), key: h, kind: Kind::Sheet });
+        }
+    }
+    for src in doc.image_sources() {
+        if !have(Kind::Image, &src, &out) && count(Kind::Image, &out) < MAX_IMAGES {
+            let inline = src.get(..5).is_some_and(|x| x.eq_ignore_ascii_case("data:"));
+            let url = if inline { src.clone() } else { crate::net::resolve(&p.base, &src) };
+            out.push(Resource { url, key: src, kind: Kind::Image });
+        }
+    }
+    out
+}
+
 impl Page {
+    /// A style sheet that arrived after the page was shown (a script added it).
+    pub fn add_sheet(&mut self, url: &str, css: &str) {
+        if self.sheets.len() < MAX_SHEETS {
+            self.sheets.push(web::parse_stylesheet(css));
+            rt::println!("browser: style sheet {}", url);
+        }
+    }
+
     /// Keep an image that arrived (`key` as the document names it), while the
     /// page's image memory lasts. Returns whether it was kept.
     pub fn add_image(&mut self, key: &str, url: &str, d: Decoded) -> bool {

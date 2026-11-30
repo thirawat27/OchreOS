@@ -65,6 +65,9 @@ struct Shared {
 /// Cancelled generations remembered (older ones have no jobs left).
 const CANCELLED_KEPT: usize = 64;
 
+/// Held while an image is decoded.
+static DECODE: Mutex<()> = Mutex::new(());
+
 pub struct Pool {
     shared: &'static Shared,
 }
@@ -137,7 +140,12 @@ fn run(job: Job) -> Done {
             let data = engine::fetch_bytes(&r.url);
             match r.kind {
                 Kind::Image => {
-                    let got = data.ok_or_else(String::new).and_then(|d| engine::decode_image(&d));
+                    // One full decode at a time: four large images decoded at
+                    // once would need four times the memory.
+                    let got = data.ok_or_else(String::new).and_then(|d| {
+                        let _one = DECODE.lock();
+                        engine::decode_image(&d)
+                    });
                     Done::Image(r, got)
                 }
                 _ => {

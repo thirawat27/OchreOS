@@ -1,0 +1,25 @@
+about: Resources a page's scripts add while it loads are fetched (an image and a style sheet); pages whose scripts send each other back and forth stop after a few redirects instead of loading for ever
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: browser: image http://${HOST_IP}:${HTTP_PORT}/logo.png (16x16) | browser: style sheet http://${HOST_IP}:${HTTP_PORT}/style.css | browser: too many script redirects
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/script-adds.html
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/script-adds.html
+sleep 3000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/loop-a.html
+key ret
+sleep 8000

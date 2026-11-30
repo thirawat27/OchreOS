@@ -877,6 +877,7 @@ fn install_element(it: &mut Interp, p: ObjId, cl: ObjId) {
     attr_prop!("id", "id");
     attr_prop!("className", "class");
     attr_prop!("href", "href");
+    attr_prop!("rel", "rel");
     attr_prop!("src", "src");
     attr_prop!("title", "title");
     attr_prop!("name", "name");

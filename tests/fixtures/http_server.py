@@ -30,6 +30,8 @@ prints `HTTP_PORT=<port>`; a UDP echo service (each datagram comes back with
   /slow.html           a page whose image (/slow.png) answers after 6 s
   /slow.png            /logo.png after 6 s
   /slow                a page that answers after 8 s
+  /script-adds.html    a script adds an image (/logo.png) and a style sheet (/style.css)
+  /loop-a.html, /loop-b.html  scripts that send the page to each other for ever
 """
 import base64
 import gzip
@@ -125,6 +127,12 @@ SLOW_PAGE = b"""<!DOCTYPE html><title>Slow image</title><h1>ochre-slow-text</h1>
 <p>The text shows before the picture arrives.</p><img src="/slow.png" alt="slow"></body></html>
 """
 LATE_PAGE = b"<!DOCTYPE html><title>Late</title><p>ochre-late-page</p>"
+SCRIPT_ADDS = b"""<!DOCTYPE html><title>Script adds</title><p>ochre-script-adds</p>
+<script>var i = document.createElement('img'); i.src = '/logo.png'; document.body.appendChild(i);
+var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/style.css'; document.head.appendChild(l);</script>
+"""
+LOOP_A = b"<!DOCTYPE html><title>A</title><script>location.href = '/loop-b.html'</script>"
+LOOP_B = b"<!DOCTYPE html><title>B</title><script>location.href = '/loop-a.html'</script>"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -206,6 +214,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path == "/slow":
             time.sleep(8)
             self.page(LATE_PAGE)
+        elif self.path == "/script-adds.html":
+            self.page(SCRIPT_ADDS)
+        elif self.path == "/loop-a.html":
+            self.page(LOOP_A)
+        elif self.path == "/loop-b.html":
+            self.page(LOOP_B)
         elif self.path == "/broken.png":
             self.page(b"this is not a png", ctype="image/png")
         else:
