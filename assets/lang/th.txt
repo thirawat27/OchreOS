@@ -691,3 +691,7 @@ Personalize = ปรับแต่ง
 Display settings = ตั้งค่าการแสดงผล
 Stopped = หยุดแล้ว
 Open link in new tab = เปิดลิงก์ในแท็บใหม่
+Find in page… = ค้นหาในหน้า…
+Find in page = ค้นหาในหน้า
+No results = ไม่พบ
+Close = ปิด

@@ -204,8 +204,9 @@ fn style(bold: bool, mono: bool) -> Style {
     }
 }
 
-struct Measure<'a> {
-    images: &'a [Image],
+/// Text measurement with the system's fonts (and the page's image sizes).
+pub struct Measure<'a> {
+    pub images: &'a [Image],
 }
 
 impl web::TextMeasure for Measure<'_> {
@@ -231,6 +232,8 @@ impl web::TextMeasure for Measure<'_> {
 pub struct Laid {
     pub layout: web::Layout,
     pub items: Vec<DisplayItem>,
+    /// Right edge of the widest item (wider than the view: scroll sideways).
+    pub width: i32,
     /// The page canvas colour: the root or body background, which CSS spreads over
     /// the whole viewport (white when neither has one).
     pub canvas: Px,
@@ -247,7 +250,15 @@ pub fn lay_out(p: &mut Page, width: i32) -> Laid {
     // Scripts can ask for element boxes (getBoundingClientRect).
     let d = p.script.dom();
     d.rects = boxes.iter().map(|(n, r)| (*n, (r.x, r.y, r.w, r.h))).collect();
-    Laid { layout, items, canvas, boxes }
+    let width = items
+        .iter()
+        .map(|it| match it {
+            DisplayItem::Rect { x, w, .. } | DisplayItem::Border { x, w, .. } | DisplayItem::Text { x, w, .. } | DisplayItem::Image { x, w, .. } => x + w,
+            DisplayItem::Link { rect, .. } => rect.x + rect.w,
+        })
+        .max()
+        .unwrap_or(0);
+    Laid { layout, items, width, canvas, boxes }
 }
 
 /// The background of a box spanning the page's full width from the top: the
@@ -263,52 +274,59 @@ fn px_of(c: web::Color) -> Px {
     color::alpha(color::rgb(c.r, c.g, c.b), c.a)
 }
 
-/// Paint the display list with the page's top left at (ox, oy).
-pub fn paint(c: &mut Canvas, l: &Laid, images: &[Image], ox: i32, oy: i32, hover: Option<&str>) {
+/// Paint the display list with the page's top left at (ox, oy), every
+/// length (and font size) multiplied by `zoom`.
+pub fn paint(c: &mut Canvas, l: &Laid, images: &[Image], ox: i32, oy: i32, zoom: f32, hover: Option<&str>) {
+    // Nearest pixel (rounding half away from zero).
+    let z = |v: i32| {
+        let f = v as f32 * zoom;
+        (if f < 0.0 { f - 0.5 } else { f + 0.5 }) as i32
+    };
+    let r = |x: i32, y: i32, w: i32, h: i32| abi::Rect::new(ox + z(x), oy + z(y), z(x + w) - z(x), z(y + h) - z(y));
     let clip = c.clip();
     for it in &l.items {
         match it {
-            DisplayItem::Rect { x, y, w, h, color: col } => {
-                c.fill_rect(abi::Rect::new(ox + x, oy + y, *w, *h), px_of(*col));
-            }
+            DisplayItem::Rect { x, y, w, h, color: col } => c.fill_rect(r(*x, *y, *w, *h), px_of(*col)),
             DisplayItem::Border { x, y, w, h, widths, colors } => {
-                let (x, y) = (ox + x, oy + y);
-                let [t, r, b, lw] = *widths;
-                c.fill_rect(abi::Rect::new(x, y, *w, t), px_of(colors[0]));
-                c.fill_rect(abi::Rect::new(x + w - r, y, r, *h), px_of(colors[1]));
-                c.fill_rect(abi::Rect::new(x, y + h - b, *w, b), px_of(colors[2]));
-                c.fill_rect(abi::Rect::new(x, y, lw, *h), px_of(colors[3]));
+                let b = r(*x, *y, *w, *h);
+                let [t, rw, bw, lw] = widths.map(|v| if v > 0 { z(v).max(1) } else { 0 });
+                c.fill_rect(abi::Rect::new(b.x, b.y, b.w, t), px_of(colors[0]));
+                c.fill_rect(abi::Rect::new(b.right() - rw, b.y, rw, b.h), px_of(colors[1]));
+                c.fill_rect(abi::Rect::new(b.x, b.bottom() - bw, b.w, bw), px_of(colors[2]));
+                c.fill_rect(abi::Rect::new(b.x, b.y, lw, b.h), px_of(colors[3]));
             }
             DisplayItem::Text { x, y, w, h, text, px, bold, mono, color: col, underline, strike, .. } => {
-                let (x, y) = (ox + x, oy + y);
-                if y > clip.bottom() || y + h < clip.y {
+                let b = r(*x, *y, *w, *h);
+                if b.y > clip.bottom() || b.bottom() < clip.y {
                     continue;
                 }
+                let size = px * zoom;
                 let st = style(*bold, *mono);
-                let lh = fonts().line_height(*px);
-                let ty = y + (h - lh).max(0) / 2;
+                let lh = fonts().line_height(size);
+                let ty = b.y + (b.h - lh).max(0) / 2;
                 let col = px_of(*col);
-                fonts().draw(c, x, ty, text, *px, st, col);
+                fonts().draw(c, b.x, ty, text, size, st, col);
                 if *underline {
-                    c.hline(x, ty + lh - 2, *w, col);
+                    c.hline(b.x, ty + lh - 2, b.w, col);
                 }
                 if *strike {
-                    c.hline(x, ty + lh / 2, *w, col);
+                    c.hline(b.x, ty + lh / 2, b.w, col);
                 }
             }
             DisplayItem::Image { x, y, w, h, src } => {
-                let r = abi::Rect::new(ox + x, oy + y, *w, *h);
+                let b = r(*x, *y, *w, *h);
                 match images.iter().find(|i| &i.src == src) {
-                    Some(i) => c.blit_scaled(&i.px, i.pw, i.ph, r, true),
+                    Some(i) => c.blit_scaled(&i.px, i.pw, i.ph, b, true),
                     None => {
-                        c.fill_rect(r, color::rgb(235, 235, 235));
-                        c.rect(r, color::rgb(190, 190, 190));
+                        c.fill_rect(b, color::rgb(235, 235, 235));
+                        c.rect(b, color::rgb(190, 190, 190));
                     }
                 }
             }
             DisplayItem::Link { rect, href } => {
                 if hover == Some(href.as_str()) {
-                    c.fill_rect(abi::Rect::new(ox + rect.x, oy + rect.y + rect.h - 2, rect.w, 2), color::alpha(color::rgb(30, 100, 220), 160));
+                    let b = r(rect.x, rect.y, rect.w, rect.h);
+                    c.fill_rect(abi::Rect::new(b.x, b.bottom() - 2, b.w, 2), color::alpha(color::rgb(30, 100, 220), 160));
                 }
             }
         }

@@ -15,6 +15,7 @@ use crate::loader::{Done, Job, Kind, Pool, Resource};
 use crate::net::{Security, resolve};
 use crate::pages::{self, HOME};
 use crate::search;
+use web::select::{self, TextPos};
 
 /// How a navigation moves through the history once its page shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,21 @@ pub struct Outcome {
     pub go: Option<(String, Nav)>,
     /// Open this address in a new tab behind the current one.
     pub new_tab: Option<String>,
+    /// Open the find bar.
+    pub open_find: bool,
+}
+
+/// Zoom levels in percent; 100 % is `ZOOM_DEFAULT`.
+const ZOOMS: [u32; 10] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200];
+const ZOOM_DEFAULT: usize = 4;
+/// Width of the scroll bars' grab area.
+const BAR: i32 = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BarDrag {
+    /// Vertical: pointer y and scroll when the drag began.
+    V(i32, i32),
+    H(i32, i32),
 }
 
 /// What a right click on the page asked for.
@@ -67,6 +83,11 @@ enum PageAction {
     Reload,
     Open(String),
     OpenInTab(String),
+    Copy,
+    SelectAll,
+    Find,
+    Zoom(i32),
+    ZoomReset,
 }
 
 pub struct Tab {
@@ -86,6 +107,16 @@ pub struct Tab {
     load: Option<Load>,
     /// Shown in the status bar ("Stopped").
     pub status: Option<String>,
+    /// Sideways scroll (page pixels), when the page is wider than the view.
+    pub scroll_x: i32,
+    zoom: usize,
+    /// Selected text (anchor, focus), and whether the mouse is still selecting.
+    sel: Option<(TextPos, TextPos)>,
+    selecting: bool,
+    /// Matches of the find bar's text, and the current one.
+    finds: Vec<(TextPos, TextPos)>,
+    find_cur: usize,
+    bar_drag: Option<BarDrag>,
 }
 
 impl Tab {
@@ -105,6 +136,13 @@ impl Tab {
             viewport: (1000, 600),
             load: None,
             status: None,
+            scroll_x: 0,
+            zoom: ZOOM_DEFAULT,
+            sel: None,
+            selecting: false,
+            finds: Vec::new(),
+            find_cur: 0,
+            bar_drag: None,
         }
     }
 
@@ -215,6 +253,9 @@ impl Tab {
         self.title = self.page.doc().title().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| doc.url.clone());
         self.lay = None;
         self.scroll = 0;
+        self.scroll_x = 0;
+        self.sel = None;
+        self.finds.clear();
         self.hover_link = None;
         self.alert = None;
         // A page that navigates while loading (a redirect by script) goes on.
@@ -289,18 +330,203 @@ impl Tab {
         self.load.as_ref().map(|l| format!("{} {} / {}", tr("Loading…"), l.finished, l.total))
     }
 
-    /// Lay the page out for a view `width` wide, if it changed.
-    pub fn ensure_layout(&mut self, width: i32) {
+    /// The zoom factor.
+    pub fn zoom(&self) -> f32 {
+        ZOOMS[self.zoom] as f32 / 100.0
+    }
+
+    /// The zoom in percent.
+    pub fn zoom_percent(&self) -> u32 {
+        ZOOMS[self.zoom]
+    }
+
+    /// One zoom step in (`+1`) or out (`-1`).
+    pub fn zoom_by(&mut self, step: i32) {
+        self.zoom = (self.zoom as i32 + step).clamp(0, ZOOMS.len() as i32 - 1) as usize;
+        rt::println!("browser: zoom {}%", self.zoom_percent());
+    }
+
+    pub fn zoom_reset(&mut self) {
+        self.zoom = ZOOM_DEFAULT;
+        rt::println!("browser: zoom {}%", self.zoom_percent());
+    }
+
+    /// Page width for a view `view_w` screen pixels wide.
+    fn css_width(&self, view_w: i32) -> i32 {
+        ((view_w - BAR) as f32 / self.zoom()) as i32
+    }
+
+    /// Lay the page out for a view `view_w` wide, if it changed.
+    pub fn ensure_layout(&mut self, view_w: i32) {
+        let width = self.css_width(view_w);
         if self.lay.is_none() || self.lay_w != width {
             self.lay = Some(engine::lay_out(&mut self.page, width));
             self.lay_w = width;
         }
     }
 
+    /// Page coordinates of a window point over the view.
+    fn to_page(&self, view: Rect, x: i32, y: i32) -> (i32, i32) {
+        let z = self.zoom();
+        (((x - view.x) as f32 / z) as i32 + self.scroll_x, ((y - view.y) as f32 / z) as i32 + self.scroll)
+    }
+
+    /// Largest scroll down and sideways (page pixels).
+    fn max_scroll(&self, view: Rect) -> (i32, i32) {
+        let z = self.zoom();
+        let Some(lay) = self.lay.as_ref() else { return (0, 0) };
+        let (vw, vh) = (((view.w - BAR) as f32 / z) as i32, (view.h as f32 / z) as i32);
+        ((lay.layout.height() - vh).max(0), (lay.width - vw).max(0))
+    }
+
+    fn clamp_scroll(&mut self, view: Rect) {
+        let (my, mx) = self.max_scroll(view);
+        self.scroll = self.scroll.clamp(0, my);
+        self.scroll_x = self.scroll_x.clamp(0, mx);
+    }
+
+    /// The scroll bars' thumbs (window coordinates), if the page needs them.
+    fn bars(&self, view: Rect) -> (Option<Rect>, Option<Rect>) {
+        let (my, mx) = self.max_scroll(view);
+        let z = self.zoom();
+        let Some(lay) = self.lay.as_ref() else { return (None, None) };
+        let v = (my > 0).then(|| {
+            let total = (lay.layout.height() as f32 * z) as i32;
+            let th = (view.h * view.h / total.max(1)).clamp(30, view.h);
+            let ty = view.y + (view.h - th) * self.scroll / my.max(1);
+            Rect::new(view.right() - BAR, ty, BAR, th)
+        });
+        let h = (mx > 0).then(|| {
+            let total = (lay.width as f32 * z) as i32;
+            let tw = (view.w * view.w / total.max(1)).clamp(30, view.w);
+            let tx = view.x + (view.w - BAR - tw) * self.scroll_x / mx.max(1);
+            Rect::new(tx, view.bottom() - BAR, tw, BAR)
+        });
+        (v, h)
+    }
+
+    /// Select everything on the page.
+    pub fn select_all(&mut self) {
+        let Some(lay) = self.lay.as_ref() else { return };
+        let texts: Vec<(usize, usize)> = lay
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, it)| if let web::DisplayItem::Text { text, .. } = it { Some((i, text.len())) } else { None })
+            .collect();
+        if let (Some(&(a, _)), Some(&(b, len))) = (texts.first(), texts.last()) {
+            self.sel = Some((TextPos { item: a, byte: 0 }, TextPos { item: b, byte: len }));
+        }
+    }
+
+    /// The selected text, if any.
+    pub fn selected_text(&self) -> Option<String> {
+        let (a, b) = self.sel?;
+        let s = select::selected_text(&self.lay.as_ref()?.items, a, b);
+        (!s.is_empty()).then_some(s)
+    }
+
+    /// Copy the selection to the clipboard.
+    pub fn copy(&self) {
+        if let Some(s) = self.selected_text() {
+            rt::win::clip_set(&s);
+        }
+    }
+
+    /// Find `needle` on the page; returns how many matches. The first is current.
+    pub fn find(&mut self, needle: &str, view: Rect) -> usize {
+        self.ensure_layout(view.w);
+        self.finds = self.lay.as_ref().map(|l| select::find_all(&l.items, needle)).unwrap_or_default();
+        self.find_cur = 0;
+        rt::println!("browser: find {:?}: {}", needle, self.finds.len());
+        self.show_find(view);
+        self.finds.len()
+    }
+
+    /// Move to the next (`+1`) or previous (`-1`) match.
+    pub fn find_step(&mut self, step: i32, view: Rect) {
+        let n = self.finds.len() as i32;
+        if n > 0 {
+            self.find_cur = (self.find_cur as i32 + step).rem_euclid(n) as usize;
+            self.show_find(view);
+        }
+    }
+
+    pub fn clear_find(&mut self) {
+        self.finds.clear();
+    }
+
+    /// "2 of 5", or "No results".
+    pub fn find_status(&self) -> String {
+        if self.finds.is_empty() { tr("No results") } else { format!("{} / {}", self.find_cur + 1, self.finds.len()) }
+    }
+
+    /// Scroll so the current match is in view.
+    fn show_find(&mut self, view: Rect) {
+        let Some(&(a, b)) = self.finds.get(self.find_cur) else { return };
+        let Some(lay) = self.lay.as_ref() else { return };
+        let r = select::selection_rects(&lay.items, a, b, &mut engine::Measure { images: &self.page.images });
+        if let Some(r) = r.first() {
+            let vh = (view.h as f32 / self.zoom()) as i32;
+            if r.y < self.scroll || r.y + r.h > self.scroll + vh {
+                self.scroll = r.y - vh / 3;
+            }
+            self.clamp_scroll(view);
+        }
+    }
+
+    /// Is a page point over a text run?
+    fn over_text(&self, px: i32, py: i32) -> bool {
+        self.lay.as_ref().is_some_and(|l| {
+            l.items.iter().any(|it| matches!(it, web::DisplayItem::Text { x, y, w, h, .. } if px >= *x && px < x + w && py >= *y && py < y + h))
+        })
+    }
+
     /// The pointer and keys over the page (`view` in window coordinates).
     /// `keys` is false while the address bar has the keyboard.
     pub fn page_event(&mut self, e: &Event, view: Rect, keys: bool, pool: &Pool) -> Outcome {
         let mut out = Outcome::default();
+        self.ensure_layout(view.w);
+        let (px, py) = self.to_page(view, e.x, e.y);
+        // The scroll bars take the pointer first.
+        let (vbar, hbar) = self.bars(view);
+        match e.kind {
+            ev::MOUSE_DOWN if e.code == abi::button::LEFT && e.x >= view.right() - BAR && view.contains(e.x, e.y) && vbar.is_some() => {
+                let t = vbar.unwrap();
+                if t.contains(e.x, e.y) {
+                    self.bar_drag = Some(BarDrag::V(e.y, self.scroll));
+                } else {
+                    let page = (view.h as f32 / self.zoom()) as i32 - 40;
+                    self.scroll += if e.y < t.y { -page } else { page };
+                    self.clamp_scroll(view);
+                }
+                return out;
+            }
+            ev::MOUSE_DOWN if e.code == abi::button::LEFT && hbar.is_some_and(|t| t.contains(e.x, e.y)) => {
+                self.bar_drag = Some(BarDrag::H(e.x, self.scroll_x));
+                return out;
+            }
+            ev::MOUSE_MOVE if self.bar_drag.is_some() => {
+                let (my, mx) = self.max_scroll(view);
+                match self.bar_drag.unwrap() {
+                    BarDrag::V(y0, s0) => {
+                        let room = (view.h - vbar.map_or(30, |t| t.h)).max(1);
+                        self.scroll = s0 + (e.y - y0) * my / room;
+                    }
+                    BarDrag::H(x0, s0) => {
+                        let room = (view.w - BAR - hbar.map_or(30, |t| t.w)).max(1);
+                        self.scroll_x = s0 + (e.x - x0) * mx / room;
+                    }
+                }
+                self.clamp_scroll(view);
+                return out;
+            }
+            ev::MOUSE_UP if self.bar_drag.is_some() => {
+                self.bar_drag = None;
+                return out;
+            }
+            _ => {}
+        }
         // A click goes to the page's scripts first; a link is followed unless
         // a handler called preventDefault().
         let mut prevented = false;
@@ -309,7 +535,6 @@ impl Tab {
             && view.contains(e.x, e.y)
             && let Some(lay) = self.lay.as_ref()
         {
-            let (px, py) = (e.x - view.x, e.y - view.y + self.scroll);
             if let Some(n) = web::node_at(&lay.boxes, px, py) {
                 let extra =
                     [("clientX", js::Value::Num((e.x - view.x) as f64)), ("clientY", js::Value::Num((e.y - view.y) as f64)), ("button", js::Value::Num(0.0))];
@@ -323,56 +548,106 @@ impl Tab {
             }
         }
         self.ensure_layout(view.w);
-        let lay = self.lay.as_ref().unwrap();
-        let max_scroll = (lay.layout.height() - view.h).max(0);
-        let base = self.page.base.clone();
-        let link_at = |x: i32, y: i32, scroll: i32| -> Option<String> {
-            if !view.contains(x, y) {
-                return None;
-            }
-            let href = lay.layout.link_at(x - view.x, y - view.y + scroll)?;
-            if href.trim_start().to_ascii_lowercase().starts_with("javascript:") {
-                return None;
-            }
-            Some(search::unwrap_redirect(href).unwrap_or_else(|| resolve(&base, href)))
+        // What the pointer is over, worked out before the tab changes.
+        let in_view = view.contains(e.x, e.y);
+        let (link, hit, word, over_text) = {
+            let lay = self.lay.as_ref().unwrap();
+            let link = lay
+                .layout
+                .link_at(px, py)
+                .filter(|h| in_view && !h.trim_start().to_ascii_lowercase().starts_with("javascript:"))
+                .map(|h| search::unwrap_redirect(h).unwrap_or_else(|| resolve(&self.page.base, h)));
+            let mut m = engine::Measure { images: &self.page.images };
+            let hit = select::text_at(&lay.items, px, py, &mut m);
+            let word = hit.filter(|_| ui::click_count(e) == 2).map(|p| {
+                let mut bounds = |t: &str, b: usize| text::wordbreak::word_at_caret(t, b, ui::dict());
+                select::word_at(&lay.items, p, &mut bounds)
+            });
+            (link, hit, word, in_view && self.over_text(px, py))
         };
+        let ctrl = e.mods & mods::CTRL != 0;
         // A right click's choice, carried out once the layout is no longer borrowed.
         let mut menu_choice: Option<PageAction> = None;
+        let mut new_sel = self.sel;
         match e.kind {
-            ev::WHEEL if view.contains(e.x, e.y) => self.scroll = (self.scroll + e.code as i32 * 60).clamp(0, max_scroll),
+            ev::WHEEL if view.contains(e.x, e.y) && ctrl => self.zoom_by(if (e.code as i32) < 0 { 1 } else { -1 }),
+            ev::WHEEL if view.contains(e.x, e.y) && e.mods & mods::SHIFT != 0 => self.scroll_x += e.code as i32 * 60,
+            ev::WHEEL if view.contains(e.x, e.y) => self.scroll += e.code as i32 * 60,
+            ev::HWHEEL if view.contains(e.x, e.y) => self.scroll_x += e.code as i32 * 60,
             ev::MOUSE_MOVE => {
-                self.hover_link = link_at(e.x, e.y, self.scroll);
-                if self.hover_link.is_some() {
+                if self.selecting
+                    && let (Some((a, _)), Some(p)) = (self.sel, hit)
+                {
+                    new_sel = Some((a, p));
+                }
+                self.hover_link = link.clone();
+                if self.hover_link.is_some() && !self.selecting {
                     ui::want_cursor(abi::cursor::HAND);
+                } else if self.selecting || over_text {
+                    ui::want_cursor(abi::cursor::TEXT);
                 }
             }
-            ev::MOUSE_DOWN if left_down && !prevented && out.go.is_none() => {
-                if let Some(l) = link_at(e.x, e.y, self.scroll) {
+            ev::MOUSE_UP => {
+                self.selecting = false;
+                if self.sel.is_some_and(|(a, b)| a == b) {
+                    new_sel = None;
+                }
+            }
+            ev::MOUSE_DOWN if left_down && !prevented && out.go.is_none() && in_view => {
+                if let Some(l) = link {
                     // Ctrl+click opens the link in a new tab, as a middle click does.
-                    if e.mods & mods::CTRL != 0 {
+                    if ctrl {
                         out.new_tab = Some(l);
                     } else {
                         out.go = Some((l, Nav::Push));
                     }
+                } else if let Some(p) = hit.filter(|_| over_text || ui::click_count(e) == 1) {
+                    new_sel = match ui::click_count(e) {
+                        2 => word,
+                        3 => Some((TextPos { item: p.item, byte: 0 }, TextPos { item: p.item, byte: usize::MAX })),
+                        _ => {
+                            self.selecting = true;
+                            Some((p, p))
+                        }
+                    };
+                } else {
+                    new_sel = None;
                 }
             }
-            ev::MOUSE_DOWN if e.code == abi::button::MIDDLE => out.new_tab = link_at(e.x, e.y, self.scroll),
+            ev::MOUSE_DOWN if e.code == abi::button::MIDDLE => out.new_tab = link,
             ev::MOUSE_DOWN if e.code == abi::button::RIGHT && view.contains(e.x, e.y) => {
-                menu_choice = page_menu(e, link_at(e.x, e.y, self.scroll));
+                menu_choice = page_menu(e, link, self.selected_text().is_some());
             }
-            ev::KEY_DOWN if keys => match e.code {
-                key::DOWN => self.scroll = (self.scroll + 40).min(max_scroll),
-                key::UP => self.scroll = (self.scroll - 40).max(0),
-                key::PAGEDOWN | key::SPACE => self.scroll = (self.scroll + view.h - 40).min(max_scroll),
-                key::PAGEUP => self.scroll = (self.scroll - view.h + 40).max(0),
-                key::HOME => self.scroll = 0,
-                key::END => self.scroll = max_scroll,
-                key::BACKSPACE => out.go = self.back.last().map(|u| (u.clone(), Nav::Back)),
-                key::ESCAPE => self.stop(pool),
+            ev::KEY_DOWN if keys && ctrl => match e.code {
+                c if c == key::letter(b'c') => self.copy(),
+                c if c == key::letter(b'a') => menu_choice = Some(PageAction::SelectAll),
                 _ => {}
             },
+            ev::KEY_DOWN if keys => {
+                let page = (view.h as f32 / self.zoom()) as i32 - 40;
+                match e.code {
+                    key::DOWN => self.scroll += 40,
+                    key::UP => self.scroll -= 40,
+                    key::RIGHT if e.mods & mods::ALT == 0 => self.scroll_x += 40,
+                    key::LEFT if e.mods & mods::ALT == 0 => self.scroll_x -= 40,
+                    key::PAGEDOWN | key::SPACE => self.scroll += page,
+                    key::PAGEUP => self.scroll -= page,
+                    key::HOME => self.scroll = 0,
+                    key::END => self.scroll = i32::MAX / 2,
+                    key::BACKSPACE => out.go = self.back.last().map(|u| (u.clone(), Nav::Back)),
+                    key::ESCAPE => self.stop(pool),
+                    _ => {}
+                }
+            }
             _ => {}
         }
+        // A triple click's line: up to the end of its run.
+        self.sel = new_sel.map(|(a, mut b)| {
+            if let Some(web::DisplayItem::Text { text, .. }) = self.lay.as_ref().and_then(|l| l.items.get(b.item)) {
+                b.byte = b.byte.min(text.len());
+            }
+            (a, b)
+        });
         match menu_choice {
             Some(PageAction::Back) => out.go = self.back.last().map(|u| (u.clone(), Nav::Back)).or(out.go),
             Some(PageAction::Forward) => out.go = self.fwd.last().map(|u| (u.clone(), Nav::Forward)).or(out.go),
@@ -382,25 +657,54 @@ impl Tab {
             }
             Some(PageAction::Open(l)) => out.go = Some((l, Nav::Push)),
             Some(PageAction::OpenInTab(l)) => out.new_tab = Some(l),
+            Some(PageAction::Copy) => self.copy(),
+            Some(PageAction::SelectAll) => self.select_all(),
+            Some(PageAction::Find) => out.open_find = true,
+            Some(PageAction::Zoom(step)) => self.zoom_by(step),
+            Some(PageAction::ZoomReset) => self.zoom_reset(),
             None => {}
         }
+        self.ensure_layout(view.w);
+        self.clamp_scroll(view);
         out
     }
 
-    /// Paint the page into `view` (window coordinates), with its scroll bar.
+    /// Paint the page into `view` (window coordinates), with the selection,
+    /// the find bar's matches and the scroll bars.
     pub fn paint(&mut self, c: &mut Canvas, t: &Theme, view: Rect) {
         self.ensure_layout(view.w);
+        self.clamp_scroll(view);
+        let z = self.zoom();
         let lay = self.lay.as_ref().unwrap();
         c.fill_rect(view, lay.canvas);
         let old = c.clip();
         c.set_clip(view.intersect(&old));
-        engine::paint(c, lay, &self.page.images, view.x, view.y - self.scroll, self.hover_link.as_deref());
+        let (ox, oy) = (view.x - (self.scroll_x as f32 * z) as i32, view.y - (self.scroll as f32 * z) as i32);
+        engine::paint(c, lay, &self.page.images, ox, oy, z, self.hover_link.as_deref());
+        let mut m = engine::Measure { images: &self.page.images };
+        let scaled = |r: &web::Rect| {
+            Rect::new(ox + (r.x as f32 * z) as i32, oy + (r.y as f32 * z) as i32, (r.w as f32 * z + 0.99) as i32, (r.h as f32 * z + 0.99) as i32)
+        };
+        for (i, &(a, b)) in self.finds.iter().enumerate() {
+            let col = if i == self.find_cur { color::alpha(color::rgb(255, 150, 30), 150) } else { color::alpha(color::rgb(255, 220, 40), 120) };
+            for r in select::selection_rects(&lay.items, a, b, &mut m) {
+                c.fill_rect(scaled(&r), col);
+            }
+        }
+        if let Some((a, b)) = self.sel {
+            for r in select::selection_rects(&lay.items, a, b, &mut m) {
+                c.fill_rect(scaled(&r), color::alpha(t.accent, 90));
+            }
+        }
         c.set_clip(old);
-        let page_h = lay.layout.height();
-        if page_h > view.h {
-            let th = (view.h * view.h / page_h).max(30);
-            let ty = view.y + (view.h - th) * self.scroll / (page_h - view.h).max(1);
-            c.round_rect(Rect::new(view.right() - 8, ty, 5, th), 2, color::alpha(t.text, 80));
+        let (vbar, hbar) = self.bars(view);
+        for (bar, vertical) in [(vbar, true), (hbar, false)] {
+            if let Some(r) = bar {
+                let dragging = self.bar_drag.is_some_and(|d| matches!(d, BarDrag::V(..)) == vertical);
+                let a = if dragging { 150 } else { 90 };
+                let thumb = if vertical { Rect::new(r.x + 3, r.y + 2, r.w - 6, r.h - 4) } else { Rect::new(r.x + 2, r.y + 3, r.w - 4, r.h - 6) };
+                c.round_rect(thumb, 3, color::alpha(t.text, a));
+            }
         }
     }
 
@@ -415,8 +719,9 @@ impl Tab {
 }
 
 /// Right click on the page: Open link, Open link in new tab and Copy link
-/// address over a link, else Back, Forward and Reload.
-fn page_menu(e: &Event, link: Option<String>) -> Option<PageAction> {
+/// address over a link; else Copy (with a selection), Back, Forward,
+/// Reload, Select all, Find in page and the zoom.
+fn page_menu(e: &Event, link: Option<String>, has_selection: bool) -> Option<PageAction> {
     if let Some(l) = link {
         return match ui::popup_menu(e, &[&tr("Open link"), &tr("Open link in new tab"), &tr("Copy link address")])? {
             0 => Some(PageAction::Open(l)),
@@ -427,13 +732,39 @@ fn page_menu(e: &Event, link: Option<String>) -> Option<PageAction> {
             }
         };
     }
-    let items = [format!("{}\tAlt+Left", tr("Back")), format!("{}\tAlt+Right", tr("Forward")), format!("{}\tF5", tr("Reload"))];
-    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
-    match ui::popup_menu(e, &refs)? {
-        0 => Some(PageAction::Back),
-        1 => Some(PageAction::Forward),
-        _ => Some(PageAction::Reload),
+    let mut acts: Vec<Option<PageAction>> = Vec::new();
+    let mut items: Vec<String> = Vec::new();
+    if has_selection {
+        acts.extend([Some(PageAction::Copy), None]);
+        items.extend([format!("{}\tCtrl+C", tr("Copy")), String::from("-")]);
     }
+    acts.extend([
+        Some(PageAction::Back),
+        Some(PageAction::Forward),
+        Some(PageAction::Reload),
+        None,
+        Some(PageAction::SelectAll),
+        Some(PageAction::Find),
+        None,
+        Some(PageAction::Zoom(1)),
+        Some(PageAction::Zoom(-1)),
+        Some(PageAction::ZoomReset),
+    ]);
+    items.extend([
+        format!("{}\tAlt+Left", tr("Back")),
+        format!("{}\tAlt+Right", tr("Forward")),
+        format!("{}\tF5", tr("Reload")),
+        String::from("-"),
+        format!("{}\tCtrl+A", tr("Select all")),
+        format!("{}\tCtrl+F", tr("Find in page…")),
+        String::from("-"),
+        format!("{}\tCtrl+=", tr("Zoom in")),
+        format!("{}\tCtrl+−", tr("Zoom out")),
+        format!("{}\tCtrl+0", tr("Reset zoom")),
+    ]);
+    let refs: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
+    let i = ui::popup_menu(e, &refs)?;
+    acts.into_iter().nth(i).flatten()
 }
 
 // ---- the strip of tabs ---------------------------------------------------------------

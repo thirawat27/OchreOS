@@ -1,0 +1,54 @@
+about: Text in the Browser: dragging over text selects it and Ctrl+C copies it (pasted into the address bar it is searched for); Ctrl+F finds a word on the page; after zooming in twice (125 %) a link is still where it is drawn and opens
+fixture: http
+machine: usb-hid
+markers: selftest: PASS
+after: q=ochre-http-ok | browser: find "next": 1 | browser: zoom 125% | browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html (not secure)
+forbidden: (browser) killed | recovery: crash report
+script:
+key meta_l
+sleep 1500
+type browser
+sleep 500
+key ret
+wait apps/browser
+sleep 4000
+key ctrl+l
+sleep 300
+type http://${HOST_IP}:${HTTP_PORT}/
+key ret
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/ (not secure)
+sleep 1000
+move 206 230
+down
+move 240 230
+sleep 50
+move 290 230
+sleep 50
+move 340 230
+sleep 50
+up
+sleep 500
+shot selected
+key ctrl+c
+sleep 300
+key ctrl+f
+sleep 500
+type next
+sleep 1000
+shot found
+key esc
+sleep 500
+key ctrl+equal
+sleep 500
+key ctrl+equal
+sleep 1000
+shot zoomed
+click 259 304
+wait browser: loaded http://${HOST_IP}:${HTTP_PORT}/next.html
+sleep 500
+key ctrl+l
+sleep 300
+key ctrl+v
+sleep 300
+key ret
+sleep 3000

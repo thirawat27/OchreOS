@@ -22,6 +22,7 @@ use gfx::Px;
 use ui::{Button, Icon, Style, TextBox, Window, fonts, tr};
 
 mod engine;
+mod findbar;
 mod loader;
 mod net;
 mod pages;
@@ -117,6 +118,7 @@ fn main() -> i32 {
     // The address bar follows the active tab's address unless the user is typing.
     let mut shown_addr = (usize::MAX, String::new());
     let mut strip_hover: Option<StripHit> = None;
+    let mut find = findbar::FindBar::new();
     let (mut load_timer_on, mut js_timer_on) = (false, false);
     let mut last_title = String::new();
 
@@ -162,10 +164,19 @@ fn main() -> i32 {
             },
             _ => {}
         }
-        // Tab keys.
+        // The find bar takes its events first.
+        let find_took = find.event(e, view, &mut tabs[active]);
+        // Tab, find and zoom keys.
         if e.kind == ev::KEY_DOWN && e.mods & mods::CTRL != 0 {
             let n = tabs.len();
             match e.code {
+                c if c == key::letter(b'f') => {
+                    addr.focused = false;
+                    find.show(&mut tabs[active], view);
+                }
+                key::EQUAL | key::KP_PLUS => tabs[active].zoom_by(1),
+                key::MINUS | key::KP_MINUS => tabs[active].zoom_by(-1),
+                key::N0 => tabs[active].zoom_reset(),
                 c if c == key::letter(b't') => open_blank = true,
                 c if c == key::letter(b'w') => close = Some(active),
                 key::TAB if e.mods & mods::SHIFT != 0 => switch_to = Some((active + n - 1) % n),
@@ -218,11 +229,14 @@ fn main() -> i32 {
             addr.focused = false;
         }
         // The page.
-        let out = tab.page_event(e, view, !addr.focused, &pool);
+        let out = if find_took { crate::tab::Outcome::default() } else { tab.page_event(e, view, !addr.focused && !find.typing(), &pool) };
         if go.is_none() {
             go = out.go;
         }
         opened.extend(out.new_tab);
+        if out.open_find {
+            find.show(tab, view);
+        }
         if let Some((u, nav)) = go {
             addr.focused = false;
             tab.navigate(&pool, &u, nav);
@@ -255,6 +269,9 @@ fn main() -> i32 {
             shown_addr.0 = usize::MAX;
         }
         if let Some(i) = switch_to.filter(|&i| i < tabs.len()) {
+            if find.open {
+                find.hide(&mut tabs[active]);
+            }
             active = i;
             addr.focused = false;
             shown_addr.0 = usize::MAX;
@@ -286,6 +303,7 @@ fn main() -> i32 {
         let t = win.theme;
         let mut c = win.canvas();
         tabs[active].paint(&mut c, &t, view);
+        find.draw(&mut c, &t, view, &tabs[active]);
         tab::draw_strip(&mut c, &t, w, &tabs, active, strip_hover);
         let tab = &tabs[active];
         // toolbar
@@ -313,8 +331,15 @@ fn main() -> i32 {
             (None, None) => tab.status.clone().unwrap_or_else(|| tab.links_status()),
         };
         ui::text(&mut c, 12, sy + 6, &status, t.text2);
+        let mut right = Vec::new();
+        if tab.zoom_percent() != 100 {
+            right.push(format!("{} %", tab.zoom_percent()));
+        }
         if let Security::Secure(i) = tab.sec {
-            let s = format!("{} · {}", i.version, i.suite);
+            right.push(format!("{} · {}", i.version, i.suite));
+        }
+        if !right.is_empty() {
+            let s = right.join("   ·   ");
             let sw = fonts().measure(&s, ui::FONT_SIZE, Style::Regular);
             ui::text(&mut c, w - sw - 14, sy + 6, &s, t.text2);
         }
