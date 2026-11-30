@@ -120,6 +120,10 @@ the whole suite.
 | `browser-async` | core | while an image takes 6 s the page's text shows and the address bar takes typing; Esc stops an 8 s page, which never shows up after another page was opened |
 | `browser-tabs` | core | a middle click opens a link in a new tab; Ctrl+T, Ctrl+Tab, Ctrl+W; the address bar follows the active tab; closing the last tab leaves a new-tab page |
 | `browser-text` | core | drag-select and Ctrl+C (pasted and searched), Ctrl+F finds a word, a link still opens after zooming to 125 % |
+| `browser-history` | core | history and a bookmark survive closing and reopening the Browser; Ctrl+H lists the page; the bookmarks bar opens it; `history.tsv` checked on the disk |
+| `browser-suggest` | core | typing part of a visited address shows it under the address bar; Down and Enter open it |
+| `browser-download` | core | an attachment is saved in /home/Downloads; a name with `../../` stays inside it |
+| `browser-late` | core | an image and a style sheet a script adds are loaded; pages redirecting to each other stop |
 | `switcher` | core | four windows, Alt held while Tab moves the selection six times: the switcher's picture changes and the compositor's time per frame is logged before and after |
 | `std-net` | core | `std::net::TcpStream` from a std program against the test HTTP server; UDP against the fixture's echo service (send_to / recv_from, connected sockets, datagrams cut to the buffer, read timeouts, non-blocking reads); TCP read time limits, non-blocking reads and shutdown (reading after `shutdown(Write)`); listeners on free ports; refused: a closed port, port 0, unknown and empty host names, oversized datagrams, zero timeouts, ports in use, send on an unconnected socket |
 | `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |

@@ -52,7 +52,7 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Files | folders, search, copy / cut / paste, rename, delete, USB drives |
 | Notepad | menus, undo / redo, find, zoom, Thai-aware word wrap |
 | Terminal | shell (`help` lists the commands; `sudo`, `passwd`, `chmod`, `chown`, `ls -l` for users and permissions); a program typed by name runs in the foreground with live output and input (<kbd>Ctrl</kbd>+<kbd>D</kbd> ends input, <kbd>Ctrl</kbd>+<kbd>C</kbd> stops it), `http get` speaks HTTPS |
-| Browser | HTML, CSS, images and JavaScript over HTTP and HTTPS; tabs, pages that load in the background (Stop, progress), select and copy text, find in page, zoom, back / forward |
+| Browser | HTML, CSS, images and JavaScript over HTTP and HTTPS; tabs, pages that load in the background (Stop, progress), select and copy text, find in page, zoom, back / forward, history, bookmarks, suggestions while typing an address, downloads to /home/Downloads |
 | Photos, Paint, Music | PNG/BMP viewer, paint with PNG save, WAV player |
 | Settings, Task Manager | appearance, display, sound, network, time, language; per-process CPU and memory |
 | Calculator, Mines, Snake, 3D Studio | |

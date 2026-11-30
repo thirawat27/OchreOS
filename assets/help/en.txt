@@ -20,6 +20,7 @@ Right-click almost anywhere for a menu: the desktop, text, Files, the Terminal, 
 Type an address or a search in the address bar and press Enter. Pages load in the background: the window keeps working, the Reload button becomes Stop (or press Esc).
 Tabs: Ctrl+T opens one, Ctrl+W closes it, Ctrl+Tab switches; middle-click or Ctrl+click a link to open it in a new tab.
 Drag over text to select it and Ctrl+C to copy. Ctrl+F finds text on the page (Enter for the next match). Ctrl+= and Ctrl+- zoom, Ctrl+0 resets; Ctrl+wheel zooms too. Alt+Left goes back, F5 reloads, Ctrl+L goes to the address bar.
+Ctrl+D or the star keeps a bookmark; bookmarks show on the new-tab page. Ctrl+H shows the history. While you type an address, pages you visited show under it. Files that are not pages are saved in Downloads.
 
 # Files and storage
 Your files live in /home: Documents, Pictures, Music and your own folders. The system itself is in /sys and cannot be changed. /tmp is for temporary files and is emptied at every start.
