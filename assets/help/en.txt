@@ -12,6 +12,15 @@ PrintScreen: take a screenshot (saved in Pictures).
 ~ (tilde): switch between English and Thai typing.
 In text: Ctrl+C copy, Ctrl+X cut, Ctrl+V paste, Ctrl+Z undo, Ctrl+A select all.
 
+# Mouse
+Drag any edge or corner of a window to resize it; the pointer shows a double arrow there. Right-click a title bar for Minimise, Maximise, Always on top and Close; middle-click it to send the window to the back. Middle-click an app in the dock to open another window of it.
+Right-click almost anywhere for a menu: the desktop, text, Files, the Terminal, the Browser, Photos. Double-click a word to select it (Thai words too), triple-click to select a line. Rest the pointer on an icon button to see what it does.
+
+# Browser
+Type an address or a search in the address bar and press Enter. Pages load in the background: the window keeps working, the Reload button becomes Stop (or press Esc).
+Tabs: Ctrl+T opens one, Ctrl+W closes it, Ctrl+Tab switches; middle-click or Ctrl+click a link to open it in a new tab.
+Drag over text to select it and Ctrl+C to copy. Ctrl+F finds text on the page (Enter for the next match). Ctrl+= and Ctrl+- zoom, Ctrl+0 resets; Ctrl+wheel zooms too. Alt+Left goes back, F5 reloads, Ctrl+L goes to the address bar.
+
 # Files and storage
 Your files live in /home: Documents, Pictures, Music and your own folders. The system itself is in /sys and cannot be changed. /tmp is for temporary files and is emptied at every start.
 USB sticks appear in Files under USB. Archives (zip, tar, tar.gz) open in the Archives app, which extracts them into a new folder.

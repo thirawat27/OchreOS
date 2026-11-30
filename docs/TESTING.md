@@ -117,6 +117,9 @@ the whole suite.
 | `tooltip` | core | resting on the Browser's Forward button shows "Forward"; moving straight onto Back shows "Back"; a click hides it |
 | `caption-buttons` | core | a right click on a window's Close button opens the window menu and the window stays open |
 | `menu-events` | core | the Terminal notices a program that ended while its right-click menu was open, and runs commands again |
+| `browser-async` | core | while an image takes 6 s the page's text shows and the address bar takes typing; Esc stops an 8 s page, which never shows up after another page was opened |
+| `browser-tabs` | core | a middle click opens a link in a new tab; Ctrl+T, Ctrl+Tab, Ctrl+W; the address bar follows the active tab; closing the last tab leaves a new-tab page |
+| `browser-text` | core | drag-select and Ctrl+C (pasted and searched), Ctrl+F finds a word, a link still opens after zooming to 125 % |
 | `switcher` | core | four windows, Alt held while Tab moves the selection six times: the switcher's picture changes and the compositor's time per frame is logged before and after |
 | `std-net` | core | `std::net::TcpStream` from a std program against the test HTTP server; UDP against the fixture's echo service (send_to / recv_from, connected sockets, datagrams cut to the buffer, read timeouts, non-blocking reads); TCP read time limits, non-blocking reads and shutdown (reading after `shutdown(Write)`); listeners on free ports; refused: a closed port, port 0, unknown and empty host names, oversized datagrams, zero timeouts, ports in use, send on an unconnected socket |
 | `std-server` | core | a `std::net::TcpListener` in the guest answers two connections from the host through a forwarded port (`fwd=tcp:8090`) |
