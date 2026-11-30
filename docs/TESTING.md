@@ -7,7 +7,7 @@ cargo gom suite --arch all
 ```
 
 1. **Host tests**: `cargo test` of the crates that build on the host (`abi`, `gfx`,
-   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `js`, `web`, `usbnet`, `sdcard`, `hostcmd`, `gom`).
+   `text`, `image`, `fat`, `ext4`, `sha256`, `tls`, `js`, `web`, `usbnet`, `sdcard`, `browserdata`, `hostcmd`, `gom`).
 2. **Boot cases**: every file in `tests/cases/` boots Ochre headless in QEMU, drives
    it through QMP (keyboard, mouse, raw QMP commands), and checks the serial log, a
    screenshot and, after the guest stops, the disk images.

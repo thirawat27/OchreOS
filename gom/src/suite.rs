@@ -290,6 +290,7 @@ const HOST_CRATES: [&str; 19] = [
     "tls",
     "usbnet",
     "sdcard",
+    "browserdata",
     "hostcmd",
     "gom",
 ];

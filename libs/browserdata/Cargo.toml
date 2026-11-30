@@ -1,0 +1,8 @@
+[package]
+name = "browserdata"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Browser's history, bookmarks, address suggestions and download names (no_std, host-tested)"
+
+[dependencies]
