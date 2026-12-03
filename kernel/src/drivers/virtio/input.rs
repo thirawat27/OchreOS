@@ -72,7 +72,8 @@ fn handle(d: &mut Dev, kind: u16, code: u16, value: u32) {
             0 => d.rel.0 += value as i32,
             1 => d.rel.1 += value as i32,
             6 => d.hwheel += value as i32,
-            8 => d.wheel += value as i32,
+            // REL_WHEEL is positive away from the user; ours towards.
+            8 => d.wheel -= value as i32,
             _ => {}
         },
         EV_ABS => match code {

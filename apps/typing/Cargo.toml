@@ -1,0 +1,26 @@
+[package]
+name = "typing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "typing"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Typing Practice"
+title-th = "ฝึกพิมพ์สัมผัส"
+summary = "Practise touch typing in English or Thai and see your speed in words per minute and your accuracy"
+summary-th = "ฝึกพิมพ์สัมผัสภาษาอังกฤษหรือภาษาไทย ดูความเร็วเป็นคำต่อนาทีและความแม่นยำ"
+category = "education"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

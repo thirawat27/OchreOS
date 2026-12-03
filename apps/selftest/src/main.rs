@@ -11,6 +11,7 @@ mod files;
 mod fonts;
 mod locals;
 mod netcalls;
+mod notes;
 mod perms;
 mod polls;
 mod ptys;
@@ -53,6 +54,8 @@ fn main() -> i32 {
         Some("float") => return float_work(),
         Some("threads") => return threads(),
         Some("notify") => return notify(),
+        Some("notes") => return notes::run(),
+        Some("post") => return notes::post(args.get(1).is_some_and(|a| a == "quiet")),
         Some("jit") => return jit(),
         Some("jitwrite") => {
             // Writing to code after it was made executable must fault (W^X).

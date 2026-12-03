@@ -1,0 +1,26 @@
+[package]
+name = "memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "memory"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Memory"
+title-th = "จับคู่ภาพ"
+summary = "Turn over two cards at a time and find every pair in as few turns as you can"
+summary-th = "เปิดไพ่ทีละสองใบและหาคู่ให้ครบโดยใช้จำนวนตาน้อยที่สุด"
+category = "games"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

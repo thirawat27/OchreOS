@@ -1,0 +1,53 @@
+about: Start menu and desktop icons: the app grid scrolls with the wheel (it used to cut off every app below the fourth row, so apps installed from the App Store could only be found by searching; a wheel turned down now scrolls down with the USB and virtio mice too, it used to scroll up), the arrow keys choose an app and Enter opens it, a right click on an app pins it to the desktop and the icon appears, a right click on that icon removes it again
+arch: all
+machine: usb-hid
+markers: selftest: PASS | desktop: ready
+after: desktop: start menu with | desktop: pinned calc | desktop: unpinned calc | (2 items)
+forbidden: panic | desktop: cannot save pinned apps
+script:
+sleep 2000
+key meta_l
+wait desktop: start menu with
+sleep 1500
+move 952 600
+sleep 300
+shot grid-top
+wheel 3
+wait desktop: start menu scrolled to
+sleep 300
+shot grid-scrolled
+changed grid-top grid-scrolled 480 330 640 380
+wheel -3
+wait desktop: start menu scrolled to 0
+sleep 300
+# Pin Calculator (fifth app of the first row) with a right click.
+move 952 379
+sleep 300
+rclick 952 379
+sleep 1000
+shot pin-menu
+click 1000 432
+wait desktop: pinned calc
+sleep 1500
+shot pinned
+changed grid-top pinned 14 478 84 84
+# Remove it again from the desktop icon's menu.
+key esc
+sleep 800
+rclick 56 520
+sleep 1000
+click 104 573
+wait desktop: unpinned calc
+sleep 1500
+shot unpinned
+changed pinned unpinned 14 478 84 84
+# Keyboard: Right twice from nothing chosen picks the second app (Terminal).
+key meta_l
+wait desktop: start menu with
+sleep 1000
+key right
+sleep 200
+key right
+sleep 200
+key ret
+wait apps/terminal

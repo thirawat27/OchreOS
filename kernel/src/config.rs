@@ -33,7 +33,7 @@ pub fn set(key: usize, v: i64) -> Result<(), isize> {
     }
     match key {
         // Switches: anything but 0 or 1 is a mistake.
-        config::CLOCK_12H | config::ERA_CE | config::EFFECTS if !(0..=1).contains(&v) => return Err(-err::EINVAL),
+        config::CLOCK_12H | config::ERA_CE | config::EFFECTS | config::DND if !(0..=1).contains(&v) => return Err(-err::EINVAL),
         config::KBD_LAYOUT => crate::input::set_layout((v & 1) as u32),
         config::TZ_OFFSET => crate::time::TZ_OFFSET_MIN.store(v.clamp(-12 * 60, 14 * 60), Ordering::Relaxed),
         config::RESOLUTION => {

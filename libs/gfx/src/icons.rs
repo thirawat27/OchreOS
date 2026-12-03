@@ -63,6 +63,18 @@ pub enum Icon {
     Units,
     Sudoku,
     Chess,
+    Merge,
+    Blocks,
+    Reversi,
+    Memory,
+    Todo,
+    Focus,
+    Passgen,
+    Colors,
+    HexView,
+    MdView,
+    MathQuiz,
+    Typing,
 }
 
 /// Icon for an application name (the ELF file name).
@@ -80,6 +92,18 @@ pub fn for_app(name: &str) -> Icon {
         "units" => Icon::Units,
         "sudoku" => Icon::Sudoku,
         "chess" => Icon::Chess,
+        "merge" => Icon::Merge,
+        "blocks" => Icon::Blocks,
+        "reversi" => Icon::Reversi,
+        "memory" => Icon::Memory,
+        "todo" => Icon::Todo,
+        "focus" => Icon::Focus,
+        "passgen" => Icon::Passgen,
+        "colors" => Icon::Colors,
+        "hexview" => Icon::HexView,
+        "mdview" => Icon::MdView,
+        "mathquiz" => Icon::MathQuiz,
+        "typing" => Icon::Typing,
         "terminal" => Icon::Terminal,
         "notepad" => Icon::Notepad,
         "calc" => Icon::Calculator,
@@ -153,6 +177,18 @@ pub fn file_name(icon: Icon) -> &'static str {
         Icon::Units => "units",
         Icon::Sudoku => "sudoku",
         Icon::Chess => "chess",
+        Icon::Merge => "merge",
+        Icon::Blocks => "blocks",
+        Icon::Reversi => "reversi",
+        Icon::Memory => "memory",
+        Icon::Todo => "todo",
+        Icon::Focus => "focus",
+        Icon::Passgen => "passgen",
+        Icon::Colors => "colors",
+        Icon::HexView => "hexview",
+        Icon::MdView => "mdview",
+        Icon::MathQuiz => "mathquiz",
+        Icon::Typing => "typing",
     }
 }
 
@@ -513,6 +549,84 @@ pub fn app_name(app: &str, lang: u32) -> &str {
                 "ซูโดกุ"
             } else {
                 "Sudoku"
+            }
+        }
+        "merge" => "2048",
+        "blocks" => {
+            if th {
+                "บล็อกตก"
+            } else {
+                "Falling Blocks"
+            }
+        }
+        "reversi" => {
+            if th {
+                "โอเทลโล"
+            } else {
+                "Reversi"
+            }
+        }
+        "memory" => {
+            if th {
+                "จับคู่ภาพ"
+            } else {
+                "Memory"
+            }
+        }
+        "todo" => {
+            if th {
+                "สิ่งที่ต้องทำ"
+            } else {
+                "To-do"
+            }
+        }
+        "focus" => {
+            if th {
+                "จับเวลาโฟกัส"
+            } else {
+                "Focus Timer"
+            }
+        }
+        "passgen" => {
+            if th {
+                "สร้างรหัสผ่าน"
+            } else {
+                "Password Maker"
+            }
+        }
+        "colors" => {
+            if th {
+                "เลือกสี"
+            } else {
+                "Colour Picker"
+            }
+        }
+        "hexview" => {
+            if th {
+                "ดูไฟล์ฐานสิบหก"
+            } else {
+                "Hex Viewer"
+            }
+        }
+        "mdview" => {
+            if th {
+                "อ่านมาร์กดาวน์"
+            } else {
+                "Markdown Reader"
+            }
+        }
+        "mathquiz" => {
+            if th {
+                "ฝึกคณิตคิดเร็ว"
+            } else {
+                "Maths Practice"
+            }
+        }
+        "typing" => {
+            if th {
+                "ฝึกพิมพ์สัมผัส"
+            } else {
+                "Typing Practice"
             }
         }
         "chess" => {

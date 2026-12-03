@@ -1,5 +1,5 @@
-//! Tray flyouts: Quick Settings (appearance toggles, keyboard, network,
-//! volume, power) and a calendar. Both are glass pop-up windows anchored
+//! Tray flyouts: Quick Settings (appearance toggles, keyboard, network, Do
+//! Not Disturb, lock, volume, notifications, power) and a calendar. Both are glass pop-up windows anchored
 //! above the tray island.
 
 use alloc::format;
@@ -58,7 +58,13 @@ fn panel_bg(c: &mut gfx::Canvas, t: &gfx::Theme, w: i32, h: i32) {
 // ---- Quick Settings ----------------------------------------------------------------------
 
 const QW: i32 = 360;
-const QH: i32 = 330;
+const QH: i32 = 600;
+/// Top of the volume row (below three rows of tiles).
+const VOL_Y: i32 = 254;
+/// Top of the notifications section.
+const NOTES_Y: i32 = 330;
+/// Notifications listed (the newest).
+const NOTES_SHOWN: usize = 3;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tile {
@@ -66,15 +72,27 @@ enum Tile {
     Effects,
     Thai,
     Network,
+    Quiet,
+    Lock,
 }
 
-const TILES: [Tile; 4] = [Tile::Dark, Tile::Effects, Tile::Thai, Tile::Network];
+const TILES: [Tile; 6] = [Tile::Dark, Tile::Effects, Tile::Thai, Tile::Network, Tile::Quiet, Tile::Lock];
 
 pub struct Quick {
     win: Window,
     volume: Slider,
     hover: Option<usize>,
     hover_btn: Option<usize>,
+    notes: Vec<rt::win::Notification>,
+    hover_note: Option<usize>,
+}
+
+fn note_rect(i: usize) -> Rect {
+    Rect::new(16, NOTES_Y + 32 + i as i32 * 58, QW - 32, 52)
+}
+
+fn clear_rect() -> Rect {
+    Rect::new(QW - 16 - 90, NOTES_Y - 4, 90, 26)
 }
 
 fn tile_rect(i: usize) -> Rect {
@@ -89,8 +107,8 @@ fn footer_btn(i: usize) -> Rect {
 impl Quick {
     pub fn open(anchor: (i32, i32)) -> Quick {
         let win = popup(&tr("Quick settings"), anchor, QW, QH);
-        let volume = Slider::new(Rect::new(56, 186, QW - 56 - 64, 28), 0, 100, rt::config_get(config::VOLUME) as i32);
-        let mut q = Quick { win, volume, hover: None, hover_btn: None };
+        let volume = Slider::new(Rect::new(56, VOL_Y, QW - 56 - 64, 28), 0, 100, rt::config_get(config::VOLUME) as i32);
+        let mut q = Quick { win, volume, hover: None, hover_btn: None, notes: rt::win::notifications(), hover_note: None };
         q.draw();
         q
     }
@@ -121,7 +139,19 @@ impl Quick {
                 };
                 (on, tr("Ethernet"), sub, Icon::Network)
             }
+            Tile::Quiet => {
+                let on = rt::config_get(config::DND) == 1;
+                (on, tr("Do not disturb"), if on { tr("On") } else { tr("Off") }, Icon::Info)
+            }
+            Tile::Lock => (false, tr("Lock"), String::from("Win+L"), Icon::Power),
         }
+    }
+
+    /// Read the notification list again (it changed).
+    pub fn reload_notes(&mut self) {
+        self.notes = rt::win::notifications();
+        self.hover_note = None;
+        self.draw();
     }
 
     fn draw(&mut self) {
@@ -158,10 +188,10 @@ impl Quick {
             c.set_clip(old);
         }
         // volume
-        ui::icons::draw_tinted(&mut c, Icon::Volume, 18, 188, 24, t.text);
+        ui::icons::draw_tinted(&mut c, Icon::Volume, 18, VOL_Y + 2, 24, t.text);
         self.volume.draw(&mut c, &t);
         let vs = format!("{}", self.volume.value);
-        ui::text_styled(&mut c, QW - 16 - ui::measure(&vs), 192, &vs, 13.0, Style::Bold, t.text);
+        ui::text_styled(&mut c, QW - 16 - ui::measure(&vs), VOL_Y + 6, &vs, 13.0, Style::Bold, t.text);
         let info = rt::audio::info();
         let dev = if info.present != 0 {
             let n = info.driver.iter().position(|&b| b == 0).unwrap_or(info.driver.len());
@@ -169,7 +199,31 @@ impl Quick {
         } else {
             tr("No audio device found")
         };
-        ui::text(&mut c, 56, 222, &dev, t.text2);
+        ui::text(&mut c, 56, VOL_Y + 36, &dev, t.text2);
+        // notifications
+        c.hline(16, NOTES_Y - 14, QW - 32, t.border);
+        ui::text_styled(&mut c, 18, NOTES_Y, &tr("Notifications"), 13.0, Style::Bold, t.text);
+        if self.notes.is_empty() {
+            ui::text(&mut c, 18, NOTES_Y + 40, &tr("No notifications"), t.text2);
+        } else {
+            let cr = clear_rect();
+            if self.hover_btn == Some(9) {
+                c.round_rect(cr, 8, t.surface_hover);
+            }
+            ui::text_center(&mut c, cr, &tr("Clear all"), t.accent);
+        }
+        for (i, n) in self.notes.iter().take(NOTES_SHOWN).enumerate() {
+            let r = note_rect(i);
+            c.round_rect(r, 12, if self.hover_note == Some(i) { t.surface_hover } else { color::alpha(t.surface, if t.dark { 120 } else { 200 }) });
+            ui::icons::draw(&mut c, ui::icons::for_app(&n.app), r.x + 10, r.y + 12, 28);
+            let w = r.w - 60;
+            ui::text_styled(&mut c, r.x + 48, r.y + 7, &ui::elide(&n.title, w), 13.0, Style::Bold, t.text);
+            ui::text(&mut c, r.x + 48, r.y + 27, &ui::elide(n.body.lines().next().unwrap_or(""), w), t.text2);
+        }
+        if self.notes.len() > NOTES_SHOWN {
+            let more = format!("+{} {}", self.notes.len() - NOTES_SHOWN, tr("more"));
+            ui::text(&mut c, 18, note_rect(NOTES_SHOWN).y, &more, t.text2);
+        }
         // footer
         c.hline(16, QH - 66, QW - 32, t.border);
         let si = rt::sysinfo();
@@ -198,11 +252,13 @@ impl Quick {
             ev::KEY_DOWN if e.code == key::ESCAPE => return false,
             ev::MOUSE_MOVE => {
                 self.hover = (0..TILES.len()).find(|&i| tile_rect(i).contains(e.x, e.y));
-                self.hover_btn = (0..2).find(|&i| footer_btn(i).contains(e.x, e.y));
+                self.hover_btn = (0..2).find(|&i| footer_btn(i).contains(e.x, e.y)).or(clear_rect().contains(e.x, e.y).then_some(9));
+                self.hover_note = (0..self.notes.len().min(NOTES_SHOWN)).find(|&i| note_rect(i).contains(e.x, e.y));
             }
             ev::MOUSE_LEAVE => {
                 self.hover = None;
                 self.hover_btn = None;
+                self.hover_note = None;
             }
             ev::MOUSE_DOWN => {
                 if let Some(i) = (0..TILES.len()).find(|&i| tile_rect(i).contains(e.x, e.y)) {
@@ -223,7 +279,25 @@ impl Quick {
                             let _ = rt::proc::spawn("settings", &["network"]);
                             return false;
                         }
+                        Tile::Quiet => {
+                            let v = (rt::config_get(config::DND) == 0) as i64;
+                            let _ = rt::settings::set("dnd", v);
+                        }
+                        Tile::Lock => {
+                            rt::win::lock_screen();
+                            return false;
+                        }
                     }
+                }
+                if !self.notes.is_empty() && clear_rect().contains(e.x, e.y) {
+                    rt::win::clear_notifications(0);
+                    self.notes.clear();
+                }
+                // A click on a notification removes it (it has been seen).
+                if let Some(i) = (0..self.notes.len().min(NOTES_SHOWN)).find(|&i| note_rect(i).contains(e.x, e.y)) {
+                    rt::win::clear_notifications(self.notes[i].id);
+                    self.notes.remove(i);
+                    self.hover_note = None;
                 }
                 if footer_btn(0).contains(e.x, e.y) {
                     match ui::dialog::message(&tr("Power"), &tr("What do you want to do?"), Icon::Power, &[&tr("Shut down"), &tr("Restart"), &tr("Cancel")]) {

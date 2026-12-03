@@ -249,6 +249,88 @@ ICONS["chess"] = app("#d9a066", "#8a5a2b", (
     + '<path d="M96 196 Q94 168 116 150 Q108 144 96 150 Q82 152 84 140 Q88 124 110 112 L114 98 L124 108 Q160 112 164 156 Q166 180 160 196 Z" fill="#2d2925" stroke="#fbf6ea" stroke-width="5" stroke-linejoin="round"/>'
     '<circle cx="112" cy="128" r="5" fill="#fbf6ea"/>'))
 
+TXT = 'font-family="DejaVu Sans, sans-serif" font-weight="bold" text-anchor="middle"'
+
+# 2048: four tiles, one of them 2048.
+ICONS["merge"] = app("#f6c26b", "#e0761f", (
+    '<rect x="54" y="54" width="148" height="148" rx="18" fill="#bbada0"/>'
+    '<rect x="64" y="64" width="62" height="62" rx="10" fill="#eee4da"/><rect x="130" y="64" width="62" height="62" rx="10" fill="#f2b179"/>'
+    '<rect x="64" y="130" width="62" height="62" rx="10" fill="#f59563"/><rect x="130" y="130" width="62" height="62" rx="10" fill="#edc22e"/>'
+    f'<text x="95" y="108" {TXT} font-size="30" fill="#776e65">2</text><text x="161" y="108" {TXT} font-size="30" fill="#fff">8</text>'
+    f'<text x="95" y="174" {TXT} font-size="24" fill="#fff">16</text><text x="161" y="171" {TXT} font-size="17" fill="#fff">2048</text>'))
+
+# Falling Blocks: an L, a T and a falling I.
+_blk = lambda x, y, c: f'<rect x="{x}" y="{y}" width="30" height="30" rx="6" fill="{c}"/>'
+ICONS["blocks"] = app("#3c4b7a", "#151a33", (
+    "".join(_blk(x, y, "#5ee0a8") for x, y in [(64, 166), (96, 166), (128, 166), (128, 134)])
+    + "".join(_blk(x, y, "#b18cff") for x, y in [(160, 166), (160, 134), (160, 102), (128, 102)])
+    + "".join(_blk(x, y, "#38c6ff") for x, y in [(80, 54), (80, 86), (80, 118)])))
+
+# Reversi: a board with black and white discs.
+ICONS["reversi"] = app("#3fbf7f", "#16683f", (
+    '<rect x="60" y="60" width="136" height="136" rx="14" fill="#1f5f3a"/>'
+    '<path d="M94 60 V196 M128 60 V196 M162 60 V196 M60 94 H196 M60 128 H196 M60 162 H196" stroke="#2e8b57" stroke-width="3"/>'
+    '<circle cx="111" cy="111" r="14" fill="#f4f4f0"/><circle cx="145" cy="145" r="14" fill="#f4f4f0"/>'
+    '<circle cx="145" cy="111" r="14" fill="#1b1c21"/><circle cx="111" cy="145" r="14" fill="#1b1c21"/><circle cx="179" cy="111" r="14" fill="#1b1c21"/>'))
+
+# Memory: two cards face up with the same shape, one face down.
+ICONS["memory"] = app("#ff9ab8", "#c8326b", (
+    '<rect x="44" y="70" width="64" height="88" rx="10" fill="#ffffff" transform="rotate(-10 76 114)"/>'
+    '<circle cx="76" cy="114" r="18" fill="#d7263d" transform="rotate(-10 76 114)"/>'
+    '<rect x="96" y="96" width="64" height="88" rx="10" fill="#4b6bff"/><rect x="104" y="104" width="48" height="72" rx="6" fill="none" stroke="#ffffff" stroke-opacity=".6" stroke-width="3"/>'
+    '<rect x="148" y="70" width="64" height="88" rx="10" fill="#ffffff" transform="rotate(10 180 114)"/>'
+    '<circle cx="180" cy="114" r="18" fill="#d7263d" transform="rotate(10 180 114)"/>'))
+
+# To-do: a list with ticks.
+ICONS["todo"] = app("#5ab8ff", "#2b5fd6", (
+    '<rect x="62" y="52" width="132" height="152" rx="16" fill="#ffffff"/>'
+    + "".join(f'<rect x="78" y="{y}" width="22" height="22" rx="6" fill="{f}" stroke="#2b5fd6" stroke-width="3"/>'
+              f'<rect x="112" y="{y + 7}" width="{w}" height="8" rx="4" fill="#a7b0be"/>' for y, w, f in [(76, 64, "#2b5fd6"), (114, 54, "#2b5fd6"), (152, 60, "#ffffff")])
+    + '<path d="M83 87 L88 92 L96 81 M83 125 L88 130 L96 119" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'))
+
+# Focus Timer: a tomato-red ring with a hand.
+ICONS["focus"] = app("#ff8a5c", "#d23b1e", (
+    '<circle cx="128" cy="136" r="66" fill="#ffffff"/>'
+    '<path d="M128 70 A66 66 0 1 1 69 106" fill="none" stroke="#e0561f" stroke-width="14" stroke-linecap="round"/>'
+    '<path d="M128 136 V98" stroke="#2b2f36" stroke-width="9" stroke-linecap="round"/><circle cx="128" cy="136" r="8" fill="#2b2f36"/>'
+    '<path d="M112 58 Q128 44 144 58" fill="none" stroke="#3fbf7f" stroke-width="10" stroke-linecap="round"/>'))
+
+# Password Maker: a key and asterisks.
+ICONS["passgen"] = app("#7c8db5", "#2e3a5c", (
+    '<circle cx="96" cy="112" r="34" fill="none" stroke="#ffd35c" stroke-width="16"/>'
+    '<path d="M126 124 L190 168 M168 152 L156 170 M184 164 L174 180" stroke="#ffd35c" stroke-width="16" stroke-linecap="round"/>'
+    f'<text x="128" y="214" {TXT} font-size="40" fill="#ffffff">* * *</text>'))
+
+# Colour Picker: a colour wheel and a dropper.
+_wheel = "".join(f'<path d="M128 128 L{128 + 76 * math.cos(math.radians(a)):.1f} {128 + 76 * math.sin(math.radians(a)):.1f} A76 76 0 0 1 {128 + 76 * math.cos(math.radians(a + 60)):.1f} {128 + 76 * math.sin(math.radians(a + 60)):.1f} Z" fill="{c}"/>'
+                 for a, c in zip(range(-90, 270, 60), ["#ff5a5a", "#ffb547", "#ffe35c", "#5ee0a8", "#38a8ff", "#b18cff"]))
+ICONS["colors"] = app("#ffffff", "#dfe5ef", (_wheel + '<circle cx="128" cy="128" r="30" fill="#ffffff"/>'
+                                            '<circle cx="128" cy="128" r="18" fill="#38a8ff"/>'))
+
+# Hex Viewer: rows of hex digits.
+ICONS["hexview"] = app("#4b505b", "#1d2026", (
+    '<rect x="52" y="62" width="152" height="132" rx="14" fill="#0b0d11" fill-opacity=".45"/>'
+    + "".join(f'<text x="128" y="{y}" {TXT} font-size="24" fill="{c}">{s}</text>' for y, s, c in [(98, "7F 45 4C", "#7dffc4"), (134, "0A FF 2B", "#ffffff"), (170, "E1 03 9C", "#ffffff")])))
+
+# Markdown Reader: a page with an M and a down arrow.
+ICONS["mdview"] = app("#9aa6b8", "#4a5568", (
+    '<rect x="56" y="70" width="144" height="116" rx="16" fill="#ffffff"/>'
+    '<path d="M80 160 V96 L102 122 L124 96 V160" fill="none" stroke="#2b2f36" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
+    '<path d="M160 98 V156 M144 140 L160 158 L176 140" fill="none" stroke="#2b2f36" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'))
+
+# Maths Practice: plus, minus, times, divide.
+ICONS["mathquiz"] = app("#5ee0a8", "#18807a", (
+    '<rect x="60" y="60" width="62" height="62" rx="14" fill="#ffffff"/><rect x="134" y="60" width="62" height="62" rx="14" fill="#ffffff"/>'
+    '<rect x="60" y="134" width="62" height="62" rx="14" fill="#ffffff"/><rect x="134" y="134" width="62" height="62" rx="14" fill="#ffd35c"/>'
+    '<path d="M91 76 V106 M76 91 H106 M150 91 H180 M80 150 L102 172 M102 150 L80 172 M150 165 H180" stroke="#18807a" stroke-width="9" stroke-linecap="round"/>'
+    '<circle cx="165" cy="151" r="5" fill="#18807a"/><circle cx="165" cy="179" r="5" fill="#18807a"/>'))
+
+# Typing Practice: a keyboard.
+ICONS["typing"] = app("#b18cff", "#5f3dd6", (
+    '<rect x="44" y="82" width="168" height="98" rx="16" fill="#ffffff"/>'
+    + "".join(f'<rect x="{60 + c * 23}" y="{96 + r * 26}" width="19" height="20" rx="5" fill="#c9c2e8"/>' for r in range(2) for c in range(6) if 60 + c * 23 + 19 <= 198)
+    + '<rect x="86" y="148" width="84" height="20" rx="5" fill="#5f3dd6"/>'))
+
 # Repair & Recovery: a shield with a wrench.
 ICONS["recovery"] = app("#5ee0a8", "#14806a", (
     '<path d="M128 44 L196 70 V124 C196 168 166 198 128 214 C90 198 60 168 60 124 V70 Z" fill="url(#shield)"/>'

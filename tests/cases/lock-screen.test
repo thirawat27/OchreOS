@@ -1,0 +1,57 @@
+about: Lock screen: Win+L locks over the running session (the Start menu no longer opens on the Windows key itself, only when it is released alone), nothing of the windows shows and typed keys reach no window, wrong passwords are refused with a delay and the screen stays locked, the right password unlocks; then the password is removed again (the test disk ends as it started)
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: password of uid 1000 changed | wm: locked | wm: unlock refused | wm: unlocked (after 3 wrong tries) | password of uid 1000 removed
+forbidden: panic | (desktop) killed | (terminal) killed
+timeout: 420
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type passwd
+key ret
+sleep 1500
+key ret
+sleep 1000
+type ochretest1
+key ret
+sleep 1000
+type ochretest1
+key ret
+wait password of uid 1000 changed
+sleep 1500
+shot unlocked
+key meta_l+l
+wait wm: locked
+sleep 1500
+shot locked
+changed unlocked locked 0 0 1600 800
+type wrongpass
+key ret
+wait wm: unlock refused
+sleep 2000
+type wrongpass
+key ret
+sleep 3000
+type wrongpass
+key ret
+sleep 3000
+type ochretest1
+key ret
+wait wm: unlocked
+sleep 1500
+type passwd
+key ret
+sleep 1500
+type ochretest1
+key ret
+sleep 1000
+key ret
+sleep 1000
+key ret
+wait password of uid 1000 removed

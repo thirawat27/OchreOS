@@ -1,0 +1,35 @@
+about: Notifications: refused when empty or too long, listed newest first, removed one by one or all, at most 10 a minute from one program; a toast appears in the top-right corner and a click on it starts its action (the Calculator); with Do Not Disturb a post is kept without a toast
+arch: all
+machine: usb-hid
+markers: selftest: PASS
+after: selftest: notes: PASS | wm: notify rate limited | wm: notify "Hello from the self-test" from selftest | wm: notification opened calc | wm: notify (quiet) "Hello from the self-test"
+forbidden: panic | selftest: notes: FAIL | (desktop) killed
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type selftest notes
+key ret
+wait selftest: notes:
+sleep 6000
+shot before-toast
+type selftest post
+key ret
+wait wm: notify "Hello
+sleep 1000
+shot toast
+changed before-toast toast 1224 16 360 84
+click 1400 58
+wait wm: notification opened calc
+wait apps/calc
+sleep 2000
+# Close the Calculator so the Terminal has the keyboard again.
+key alt+f4
+sleep 1500
+type selftest post quiet
+key ret
+wait wm: notify (quiet)

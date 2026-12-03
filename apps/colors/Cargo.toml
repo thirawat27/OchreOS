@@ -1,0 +1,26 @@
+[package]
+name = "colors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "colors"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Colour Picker"
+title-th = "เลือกสี"
+summary = "Pick colours by hue, saturation and lightness; copy them as hex, RGB or HSL and check text contrast"
+summary-th = "เลือกสีตามเฉดสี ความสด และความสว่าง คัดลอกเป็น hex, RGB หรือ HSL และตรวจความต่างของสีตัวอักษร"
+category = "graphics"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

@@ -272,6 +272,38 @@ pub fn sys_user_name(uid: usize, buf: usize, len: usize) -> Result<isize, isize>
     Ok(name.len() as isize)
 }
 
+/// The name of account `uid`, if there is one (for the lock screen).
+pub fn account_name(uid: u32) -> Option<String> {
+    let _g = LOCK.lock();
+    load().into_iter().find(|a| a.uid == uid).map(|a| a.name)
+}
+
+/// Whether account `uid` has a password set.
+pub fn has_password(uid: u32) -> bool {
+    let _g = LOCK.lock();
+    load().iter().any(|a| a.uid == uid && a.hash.is_some())
+}
+
+/// Check the password of `uid` without changing any credentials (the lock
+/// screen). An account without a password accepts only the empty one. A
+/// wrong password waits as `ELEVATE` does, under the same system-wide lock.
+pub fn check_password(uid: u32, password: &[u8]) -> bool {
+    let attempt = ATTEMPT.lock();
+    let ok = {
+        let _g = LOCK.lock();
+        load().iter().find(|a| a.uid == uid).is_some_and(|a| match a.hash {
+            Some(_) => verify(a, password),
+            None => password.is_empty(),
+        })
+    };
+    if !ok {
+        klog!("wm: unlock refused");
+        refuse();
+    }
+    drop(attempt);
+    ok
+}
+
 /// `SETUID(uid)` / `SETGID(gid)`: root may become anyone; others may only
 /// "change" to what they already are.
 pub fn sys_setid(id: usize, group: bool) -> Result<isize, isize> {

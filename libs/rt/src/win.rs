@@ -2,7 +2,7 @@
 
 use abi::{Event, Rect, ScreenInfo, WinCreate, WinInfo};
 
-use crate::sys::{self, call1, call2, call3, check};
+use crate::sys::{self, call0, call1, call2, call3, check};
 
 pub struct RawWindow {
     pub id: u32,
@@ -96,4 +96,64 @@ pub fn windows() -> alloc::vec::Vec<WinInfo> {
 /// Window manager control (desktop / settings only): `op` from abi::config.
 pub fn wm_config(op: usize, value: usize) -> isize {
     call2(sys::WM_CONFIG, op, value)
+}
+
+// ---- notifications and locking -------------------------------------------------------
+
+/// One entry of the notification list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    pub id: u32,
+    /// Unix time it was posted.
+    pub time: u64,
+    /// The program that posted it.
+    pub app: alloc::string::String,
+    pub title: alloc::string::String,
+    pub body: alloc::string::String,
+}
+
+/// Post a notification: a toast in the corner (unless Do Not Disturb is on)
+/// that is also kept in the list. `action` (`program [argument]`, may be
+/// empty) starts when the toast is clicked. `EAGAIN` after 10 in a minute.
+pub fn notify(title: &str, body: &str, action: &str) -> Result<u32, isize> {
+    let r = unsafe {
+        crate::sys::syscall6(sys::NOTIFY, title.as_ptr() as usize, title.len(), body.as_ptr() as usize, body.len(), action.as_ptr() as usize, action.len())
+    };
+    check(r).map(|v| v as u32)
+}
+
+/// The notifications, newest first.
+pub fn notifications() -> alloc::vec::Vec<Notification> {
+    let mut buf = alloc::vec![0u8; 16 * 1024];
+    loop {
+        let n = call2(sys::NOTIFY_LIST, buf.as_mut_ptr() as usize, buf.len());
+        if n < 0 {
+            return alloc::vec::Vec::new();
+        }
+        if n as usize > buf.len() {
+            buf.resize(n as usize, 0);
+            continue;
+        }
+        let text = alloc::string::String::from_utf8_lossy(&buf[..n as usize]).into_owned();
+        return text
+            .lines()
+            .filter_map(|l| {
+                let f: alloc::vec::Vec<&str> = l.splitn(5, '\t').collect();
+                if f.len() != 5 {
+                    return None;
+                }
+                Some(Notification { id: f[0].parse().ok()?, time: f[1].parse().ok()?, app: f[2].into(), title: f[3].into(), body: f[4].replace('\r', "\n") })
+            })
+            .collect();
+    }
+}
+
+/// Remove one notification, or all of them with `id` 0.
+pub fn clear_notifications(id: u32) {
+    call1(sys::NOTIFY_CLEAR, id as usize);
+}
+
+/// Lock the screen (as Win+L does).
+pub fn lock_screen() {
+    call0(sys::LOCK_SCREEN);
 }

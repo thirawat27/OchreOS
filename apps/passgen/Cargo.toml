@@ -1,0 +1,26 @@
+[package]
+name = "passgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "passgen"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Password Maker"
+title-th = "สร้างรหัสผ่าน"
+summary = "Strong random passwords and passphrases from the system's random source, with their strength in bits"
+summary-th = "สร้างรหัสผ่านและวลีรหัสผ่านแบบสุ่มที่ปลอดภัย พร้อมบอกความแข็งแรงเป็นบิต"
+category = "utilities"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

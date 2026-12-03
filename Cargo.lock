@@ -103,6 +103,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "blocks"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "browser"
 version = "0.1.0"
 dependencies = [
@@ -247,6 +256,15 @@ name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "colors"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
 
 [[package]]
 name = "const-oid"
@@ -537,6 +555,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "focus"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "gfx",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -605,6 +633,15 @@ checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "hexview"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
 ]
 
 [[package]]
@@ -748,6 +785,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "mathquiz"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
+name = "mdview"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "text",
+ "ui",
+]
+
+[[package]]
+name = "memory"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
+name = "merge"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "mines"
 version = "0.1.0"
 dependencies = [
@@ -826,6 +900,15 @@ dependencies = [
  "image",
  "rt",
  "text",
+ "ui",
+]
+
+[[package]]
+name = "passgen"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
  "ui",
 ]
 
@@ -945,6 +1028,15 @@ dependencies = [
  "gfx",
  "rt",
  "sha256",
+ "ui",
+]
+
+[[package]]
+name = "reversi"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
  "ui",
 ]
 
@@ -1340,6 +1432,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "todo"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
+
+[[package]]
 name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1353,6 +1454,15 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typing"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "rt",
+ "ui",
+]
 
 [[package]]
 name = "ui"

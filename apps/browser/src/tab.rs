@@ -319,6 +319,8 @@ impl Tab {
                 self.status = Some(match saved {
                     Ok((path, n)) => {
                         rt::println!("browser: downloaded {} ({} bytes)", path, n);
+                        let name = path.rsplit('/').next().unwrap_or(&path);
+                        let _ = rt::win::notify(&tr("Download complete"), name, "files /home/Downloads");
                         format!("{} {}", tr("Downloaded"), path)
                     }
                     Err(e) => {

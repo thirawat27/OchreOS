@@ -2,7 +2,7 @@ about: Right-click menus: in Notepad a right click on the text opens Undo / Redo
 arch: all
 machine: usb-hid
 markers: selftest: PASS
-after: (9 items) | expect: ok /home/Documents/ctx.txt | (5 items) | search?q=hello
+after: (9 items) | expect: ok /home/Documents/ctx.txt | (5 items) | q=hello
 forbidden: panic | expect: FAIL
 script:
 key meta_l

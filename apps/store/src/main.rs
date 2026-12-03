@@ -182,7 +182,10 @@ impl App {
         self.draw(win);
         win.present();
         match ops::install(&a, false) {
-            Ok(_) => self.set_status(format!("{} {} {}", name, a.entry.manifest.version, tr("is installed.")), false),
+            Ok(_) => {
+                let _ = rt::win::notify(&tr("App installed"), &format!("{} {}", name, tr("is ready in Start.")), &a.entry.manifest.name);
+                self.set_status(format!("{} {} {}", name, a.entry.manifest.version, tr("is installed.")), false)
+            }
             Err(e) => self.set_status(format!("{}: {e}", tr("Cannot install")), true),
         }
         self.inst = ops::installed();

@@ -96,6 +96,20 @@ pub mod sys {
     /// `win_set_cursor(id, shape)`: the pointer shape ([`crate::cursor`]) over
     /// the window's client area. Unknown shapes: `EINVAL`.
     pub const WIN_SET_CURSOR: usize = 65;
+    /// `NOTIFY(title, title_len, body, body_len, action, action_len)` -> id.
+    /// Shown as a toast (unless Do Not Disturb is on) and kept in the list;
+    /// clicking the toast starts the action (`program [argument]`). Title
+    /// ≤ 100 characters, body ≤ 500, action ≤ 256 bytes; more than 10 posts
+    /// a minute from one process: `EAGAIN`.
+    pub const NOTIFY: usize = 66;
+    /// `NOTIFY_LIST(buf, len)` -> full length of the list as text, newest
+    /// first: `id \t unix time \t app \t title \t body` lines (line breaks
+    /// in the body as `\r`).
+    pub const NOTIFY_LIST: usize = 67;
+    /// `NOTIFY_CLEAR(id)`: remove one notification, or all with 0.
+    pub const NOTIFY_CLEAR: usize = 68;
+    /// `LOCK_SCREEN()`: lock the screen (as Win+L does).
+    pub const LOCK_SCREEN: usize = 69;
     // network
     pub const SOCKET: usize = 70;
     pub const CONNECT: usize = 71;
@@ -767,6 +781,8 @@ pub mod ev {
     pub const MOUSE_MOVE: u16 = 3;
     pub const MOUSE_DOWN: u16 = 4;
     pub const MOUSE_UP: u16 = 5;
+    /// Vertical wheel: `code` = steps as `i32`, positive when the wheel is
+    /// turned towards the user (scroll down); x/y = pointer in the window.
     pub const WHEEL: u16 = 6;
     /// The user clicked the close button (or the popup lost focus).
     pub const CLOSE: u16 = 7;
@@ -796,6 +812,8 @@ pub mod ev {
     /// Horizontal wheel or tilt: `code` = steps as `i32`, positive to the
     /// right; x/y as for `WHEEL`.
     pub const HWHEEL: u16 = 20;
+    /// (desktop only) The notification list changed.
+    pub const NOTIFICATIONS_CHANGED: u16 = 21;
 }
 
 /// Modifier bits in `Event::mods`.
@@ -1125,6 +1143,8 @@ pub mod config {
     pub const CLOCK_12H: usize = 10;
     /// Years in the Christian era (1) even in Thai, instead of the Buddhist era (0).
     pub const ERA_CE: usize = 11;
+    /// Do Not Disturb (1): notifications are kept without showing a toast.
+    pub const DND: usize = 12;
 }
 
 /// Socket kinds.

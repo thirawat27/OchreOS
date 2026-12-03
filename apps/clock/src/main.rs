@@ -193,6 +193,7 @@ impl App {
         {
             let t = format!("{:02}:{:02}", a / 60, a % 60);
             log(&format!("alarm {t} rang"));
+            let _ = rt::win::notify(&tr("Alarm"), &t, "clock");
             self.ring = Ring::Alarm(t);
             chime();
         }
@@ -204,6 +205,7 @@ impl App {
                 self.tm_left = 0;
                 self.ring = Ring::Timer;
                 log("timer finished");
+                let _ = rt::win::notify(&tr("Timer finished"), &tr("Time is up."), "clock");
                 chime();
             } else {
                 self.tm_left = end - up;

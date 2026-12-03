@@ -1,0 +1,27 @@
+[package]
+name = "focus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "focus"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Focus Timer"
+title-th = "จับเวลาโฟกัส"
+summary = "Work in focused blocks with short and long breaks between them (the Pomodoro method)"
+summary-th = "ทำงานเป็นช่วงโฟกัส สลับกับพักสั้นและพักยาว (เทคนิคโพโมโดโร)"
+category = "utilities"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }
+gfx = { path = "../../libs/gfx" }

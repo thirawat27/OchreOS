@@ -11,6 +11,8 @@ mod anim;
 mod bootscreen;
 pub mod display;
 mod draw;
+mod lock;
+mod notify;
 mod switcher;
 mod sysmenu;
 mod wallpaper;
@@ -281,6 +283,13 @@ pub struct Wm {
     snap: Option<Rect>,
     /// Boot splash (until the desktop is up) or the power-off screen.
     boot: Option<bootscreen::BootScreen>,
+    /// Notifications and their toasts.
+    notes: notify::Notes,
+    /// The lock screen, while the screen is locked.
+    lock: Option<lock::Lock>,
+    /// The Windows key is down and no other key was pressed with it (the
+    /// Start menu opens when it is released alone; Win+L locks instead).
+    gui_alone: bool,
 }
 
 static FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf");
@@ -335,6 +344,11 @@ fn kick() {
     WQ.wake_all();
 }
 
+/// Wake the window server (for its helper threads: lock screen checks).
+pub(super) fn wake() {
+    kick();
+}
+
 pub fn layout_changed() {
     kick();
 }
@@ -358,6 +372,7 @@ pub fn process_exited(pid: u32) {
         wm.destroy(id);
     }
     wm.timers.retain(|t| t.pid != pid);
+    wm.notes.process_exited(pid);
     wm.damage_dock();
     drop(g);
     kick();
@@ -529,6 +544,9 @@ fn wm_main(display: Box<dyn Display>) {
         switcher: None,
         snap: None,
         boot: None,
+        notes: notify::Notes::default(),
+        lock: None,
+        gui_alone: false,
     };
     // Show the boot splash first (before the slower wallpaper load), so the
     // screen is never black while the window server starts.
@@ -563,6 +581,7 @@ fn wm_main(display: Box<dyn Display>) {
             let now = crate::hal::now_ns();
             wm.run_timers(now);
             wm.update_clock();
+            wm.tick_lock_and_toasts(now);
             let animating = wm.is_animating();
             if (!wm.damage.is_empty() || animating) && now >= wm.last_frame + FRAME_NS {
                 wm.tick_anims(now);
@@ -571,7 +590,8 @@ fn wm_main(display: Box<dyn Display>) {
             }
             let next_frame = if wm.damage.is_empty() && !wm.is_animating() { u64::MAX } else { wm.last_frame + FRAME_NS };
             let next_timer = wm.timers.iter().map(|t| t.next).min().unwrap_or(u64::MAX);
-            deadline = next_frame.min(next_timer).min(now + 1_000_000_000);
+            let next_toast = wm.notes.next_change(now).unwrap_or(u64::MAX);
+            deadline = next_frame.min(next_timer).min(next_toast).min(now + 1_000_000_000);
         }
         WQ.wait_until_timeout(Some(deadline), || PENDING.load(Ordering::Acquire));
     }
@@ -601,6 +621,48 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
             let i = abi::ScreenInfo { width: wm.w as u32, height: wm.h as u32, cursor_x: wm.cx, cursor_y: wm.cy, flags: wm.hw_cursor as u32, refresh: 60 };
             drop(g);
             user::write_val(a[0], &i)?;
+            return Ok(0);
+        }
+        sys::NOTIFY => {
+            let (title, body, action) = notify_args(&a)?;
+            let quiet = crate::config::get(abi::config::DND) == 1;
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            let now = crate::hal::now_ns();
+            let id = wm.notes.post(p.pid, p.cred(), &p.name, &title, &body, &action, now, quiet).map_err(|_| {
+                klog!("wm: notify rate limited (pid {} {})", p.pid, p.name);
+                -err::EAGAIN
+            })?;
+            klog!("wm: notify {}\"{}\" from {}", if quiet { "(quiet) " } else { "" }, title, p.name);
+            wm.add_damage(notify::Notes::area(wm.w));
+            wm.notify_desktop();
+            drop(g);
+            kick();
+            return Ok(id as isize);
+        }
+        sys::NOTIFY_LIST => {
+            let s = WM.lock().as_ref().map(|w| w.notes.text()).unwrap_or_default();
+            let n = text::floor_char(&s, s.len().min(a[1]));
+            user::copy_to_user(a[0], &s.as_bytes()[..n])?;
+            return Ok(s.len() as isize);
+        }
+        sys::NOTIFY_CLEAR => {
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            if wm.notes.clear(a[0] as u32) {
+                wm.add_damage(notify::Notes::area(wm.w));
+                wm.notify_desktop();
+            }
+            drop(g);
+            kick();
+            return Ok(0);
+        }
+        sys::LOCK_SCREEN => {
+            let mut g = WM.lock();
+            let wm = g.as_mut().ok_or(-err::ENODEV)?;
+            wm.lock_screen();
+            drop(g);
+            kick();
             return Ok(0);
         }
         sys::SCREEN_CAPTURE => {
@@ -736,6 +798,22 @@ pub fn syscall(num: usize, a: [usize; 6]) -> Result<isize, isize> {
     drop(g);
     kick();
     r
+}
+
+/// The strings of `NOTIFY`: (title, body, action), each within its limit
+/// (`EINVAL` past it; the title must not be empty).
+fn notify_args(a: &[usize; 6]) -> Result<(String, String, String), isize> {
+    // Up to 4 bytes a character.
+    if a[1] == 0 || a[1] > notify::MAX_TITLE * 4 || a[3] > notify::MAX_BODY * 4 || a[5] > notify::MAX_ACTION {
+        return Err(-err::EINVAL);
+    }
+    let title = user::read_str(a[0], a[1])?;
+    let body = if a[3] > 0 { user::read_str(a[2], a[3])? } else { String::new() };
+    let action = if a[5] > 0 { user::read_str(a[4], a[5])? } else { String::new() };
+    if title.chars().count() > notify::MAX_TITLE || body.chars().count() > notify::MAX_BODY {
+        return Err(-err::EINVAL);
+    }
+    Ok((title, body, action))
 }
 
 fn event_wait(p: &alloc::sync::Arc<proc::Process>, out: usize, timeout: usize) -> Result<isize, isize> {
@@ -1474,6 +1552,10 @@ impl Wm {
     }
 
     fn handle_input(&mut self, e: InputEvent) {
+        if self.lock.is_some() {
+            self.locked_input(e);
+            return;
+        }
         match e {
             InputEvent::MouseRel { dx, dy, wheel } => {
                 let s = self.mouse_speed;
@@ -1766,6 +1848,14 @@ impl Wm {
 
     fn mouse_down(&mut self, bit: u32) {
         let (x, y) = (self.cx, self.cy);
+        if let Some((id, action, cred)) = self.notes.hit(self.w, x, y, crate::hal::now_ns()) {
+            self.notes.dismiss(id);
+            self.add_damage(notify::Notes::area(self.w));
+            if bit == abi::button::LEFT {
+                self.run_action(&action, cred);
+            }
+            return;
+        }
         if let Some(sw) = self.switcher.as_mut() {
             match sw.card_at(x, y) {
                 Some(i) => {
@@ -1984,6 +2074,27 @@ impl Wm {
     }
 
     fn key(&mut self, code: u32, pressed: bool, m: u16, ch: u32) {
+        let gui = code == key::LGUI || code == key::RGUI;
+        if pressed && !gui {
+            self.gui_alone = false;
+        }
+        // Win+L (by key position, so it works with the Thai layout too).
+        if pressed && m & mods::GUI != 0 && code == key::A + 11 {
+            self.lock_screen();
+            return;
+        }
+        if gui && !pressed {
+            // The Start menu opens when the key comes up alone (not after Win+L or Win+Up).
+            if core::mem::take(&mut self.gui_alone) {
+                let open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
+                if open {
+                    self.close_popups_except(None);
+                } else {
+                    self.send_start_menu();
+                }
+            }
+            return;
+        }
         if pressed
             && code == key::ESCAPE
             && let Some(f) = self.focus
@@ -2028,7 +2139,11 @@ impl Wm {
                 self.open_switcher(m & mods::SHIFT != 0);
                 return;
             }
-            if code == key::LGUI || code == key::RGUI || (code == key::ESCAPE && m & mods::CTRL != 0) {
+            if gui {
+                self.gui_alone = true;
+                return;
+            }
+            if code == key::ESCAPE && m & mods::CTRL != 0 {
                 let open = self.windows.iter().any(|w| w.flags & win::POPUP != 0 && !w.minimized);
                 if open {
                     self.close_popups_except(None);
@@ -2111,6 +2226,116 @@ impl Wm {
         let l = input::LAYOUT.load(Ordering::Relaxed);
         if LAST_LAYOUT.swap(l, Ordering::Relaxed) != l {
             self.damage_dock();
+        }
+    }
+
+    // ---- notifications and the lock screen ----------------------------------------------
+
+    /// Tell the desktop the notification list changed (for its panel).
+    fn notify_desktop(&self) {
+        if let Some(d) = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0)
+            && let Some(p) = proc::get(d.pid)
+        {
+            p.push_event(Event { kind: ev::NOTIFICATIONS_CHANGED, window: d.id, ..Default::default() });
+        }
+    }
+
+    /// Start a notification's action (`program [argument]`) as the user who
+    /// posted it. Bare names are programs in /sys/apps or /home/apps.
+    fn run_action(&mut self, action: &str, cred: crate::users::Cred) {
+        let mut parts = action.splitn(2, ' ');
+        let Some(prog) = parts.next().filter(|p| !p.is_empty() && !p.contains('/') && !p.contains("..")) else { return };
+        let arg: Vec<String> = parts.next().map(|a| alloc::vec![String::from(a.trim())]).unwrap_or_default();
+        let path = ["/sys/apps/", "/home/apps/"].iter().map(|d| alloc::format!("{d}{prog}")).find(|p| crate::fs::stat(p).is_ok());
+        let Some(path) = path else {
+            klog!("wm: notification action {} not found", prog);
+            return;
+        };
+        let opts = proc::SpawnOpts { cred: Some(cred), ..Default::default() };
+        match proc::spawn_ex(&path, &arg, 0, opts) {
+            Ok(_) => klog!("wm: notification opened {}", prog),
+            Err(e) => klog!("wm: notification action {}: {}", prog, abi::err::name(e)),
+        }
+    }
+
+    /// Lock the screen over the running session.
+    fn lock_screen(&mut self) {
+        if self.lock.is_some() {
+            return;
+        }
+        self.close_popups_except(None);
+        if self.switcher.is_some() {
+            self.close_switcher(false);
+        }
+        self.drag = None;
+        self.capture = None;
+        self.gui_alone = false;
+        let uid = self.windows.iter().find(|w| w.flags & win::DESKTOP != 0).and_then(|d| proc::get(d.pid)).map_or(abi::user::DEFAULT_UID, |p| p.cred().uid);
+        self.lock = Some(lock::Lock::new(uid));
+        // The window with the keyboard does not see the keys typed now.
+        if let Some(f) = self.focus {
+            self.send(f, Event { kind: ev::BLUR, ..Default::default() });
+        }
+        klog!("wm: locked");
+        self.damage_all();
+    }
+
+    /// Input while locked: keys go to the lock screen, the pointer moves,
+    /// clicks and the wheel go nowhere.
+    fn locked_input(&mut self, e: InputEvent) {
+        let old = self.cursor_rect();
+        match e {
+            InputEvent::MouseRel { dx, dy, .. } => {
+                self.cx = (self.cx + dx).clamp(0, self.w - 1);
+                self.cy = (self.cy + dy).clamp(0, self.h - 1);
+            }
+            InputEvent::MouseAbs { x, y, .. } => {
+                self.cx = (x as i64 * (self.w - 1) as i64 / 32767) as i32;
+                self.cy = (y as i64 * (self.h - 1) as i64 / 32767) as i32;
+            }
+            InputEvent::Buttons { buttons } => self.buttons = buttons,
+            InputEvent::Key { code, pressed: true, ch, .. } if self.lock.as_mut().is_some_and(|l| l.key(code, ch)) => self.damage_all(),
+            _ => {}
+        }
+        if self.hw_cursor {
+            self.display.move_cursor(self.cx, self.cy);
+        } else {
+            self.add_damage(old);
+            let r = self.cursor_rect();
+            self.add_damage(r);
+        }
+    }
+
+    /// Finished lock screen checks, the lock screen clock, and toasts that went away.
+    fn tick_lock_and_toasts(&mut self, now: u64) {
+        if let Some(l) = self.lock.as_mut() {
+            let (redraw, result) = l.poll();
+            match result {
+                Some(true) => {
+                    let tries = l.tries();
+                    self.lock = None;
+                    klog!("wm: unlocked (after {} wrong tries)", tries);
+                    if let Some(f) = self.focus {
+                        self.send(f, Event { kind: ev::FOCUS, ..Default::default() });
+                    }
+                    self.damage_all();
+                }
+                _ if redraw => self.damage_all(),
+                _ => {}
+            }
+            // The clock on the lock screen.
+            static LAST_MIN: AtomicU32 = AtomicU32::new(u32::MAX);
+            let m = (crate::time::local_time() / 60) as u32;
+            if LAST_MIN.swap(m, Ordering::Relaxed) != m {
+                self.damage_all();
+            }
+        }
+        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(u64::MAX);
+        let next = self.notes.next_change(now).unwrap_or(u64::MAX);
+        let prev = NEXT.swap(next, Ordering::Relaxed);
+        if prev != next && prev <= now {
+            // A toast expired: redraw where the toasts were.
+            self.add_damage(notify::Notes::area(self.w));
         }
     }
 
@@ -2464,7 +2689,7 @@ impl Wm {
                 c.set_clip(*r);
                 // The switcher covers the whole screen with an opaque picture
                 // made from a copy of the backdrop: nothing under it is seen.
-                let under_hidden = self.switcher.is_some();
+                let under_hidden = self.switcher.is_some() || self.lock.is_some();
                 let dragged = self.drag.map(|d| d.id);
                 // Start at the topmost window that hides this whole area:
                 // the wallpaper and the windows under it would be painted
@@ -2504,6 +2729,12 @@ impl Wm {
                 }
                 for card in cards.iter().filter(|k| k.high && !under_hidden) {
                     Self::draw_card(&mut c, card, theme.dark);
+                }
+                if !under_hidden && !notify::Notes::area(w).intersect(r).is_empty() {
+                    self.notes.draw(&mut c, &mut self.fonts, &theme, &self.backdrop, w, crate::hal::now_ns());
+                }
+                if let Some(l) = self.lock.as_ref() {
+                    l.draw(&mut c, &mut self.fonts, &theme, &self.wallpaper, w, h, self.lang == 1);
                 }
                 if let Some(sw) = self.switcher.as_mut() {
                     let now = crate::hal::now_ns();

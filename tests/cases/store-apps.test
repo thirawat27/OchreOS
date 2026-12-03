@@ -1,0 +1,141 @@
+about: The twelve new App Store apps install from the built-in repository and work from the Terminal: 2048 slides and merges, Falling Blocks clears rows, Reversi plays legal moves and the computer plays itself, Memory deals every card twice, To-do adds and ticks off tasks, Focus Timer plans breaks, Password Maker draws only from the chosen characters, Colour Picker gives the contrast ratio, Hex Viewer dumps a program, Markdown Reader finds the headings, Maths Practice makes whole answers, Typing Practice scores speed; bad input is refused. Then Falling Blocks and 2048 open on screen and take keys
+arch: all
+machine: usb-hid
+fixture: fresh-home
+markers: selftest: PASS
+after: of 4 moves changed the board | blocks: played: 0 rows | reversi: black 3 white 3 | reversi: refused: a1 is not a legal move | reversi: duel at level 0 | memory: dealt 6x4: every symbol twice: true | todo: added "buy milk" | todo: done: "buy milk" | todo: 1 tasks, 1 done | focus: plan for 4 blocks: 25 5 25 5 25 5 25 | focus: refused | passgen: made 24 characters from 62 ( | all from the set: true | passgen: refused: the length must be 4 to 128 | colors: #FFFFFF rgb(255, 255, 255) hsl(0, 0%, 100%) contrast with black 21.00, with white 1.00 | colors: refused "blue" | hexview: dumped 32 of | mdview: 1 headings, 0 paragraphs | mathquiz: round of 10, answers whole and not negative: true | mathquiz: refused | typing: 60 words per minute, 100% accurate | blocks: ready | merge: ready
+forbidden: panic | recovery: crash report | (merge) killed | (blocks) killed | (reversi) killed | (memory) killed | (todo) killed | (focus) killed | (passgen) killed | (colors) killed | (hexview) killed | (mdview) killed | (mathquiz) killed | (typing) killed
+timeout: 600
+script:
+key meta_l
+sleep 1500
+type terminal
+sleep 500
+key ret
+wait apps/terminal
+sleep 2500
+type pkg install merge
+key ret
+wait pkg: installed merge
+type pkg install blocks
+key ret
+wait pkg: installed blocks
+type pkg install reversi
+key ret
+wait pkg: installed reversi
+type pkg install memory
+key ret
+wait pkg: installed memory
+type pkg install todo
+key ret
+wait pkg: installed todo
+type pkg install focus
+key ret
+wait pkg: installed focus
+type pkg install passgen
+key ret
+wait pkg: installed passgen
+type pkg install colors
+key ret
+wait pkg: installed colors
+type pkg install hexview
+key ret
+wait pkg: installed hexview
+type pkg install mdview
+key ret
+wait pkg: installed mdview
+type pkg install mathquiz
+key ret
+wait pkg: installed mathquiz
+type pkg install typing
+key ret
+wait pkg: installed typing
+type merge --play LRUD 5
+key ret
+wait moves changed the board
+type blocks --play dddd 3
+key ret
+wait blocks: played
+type reversi --play d3c5
+key ret
+wait reversi: black
+type reversi --play a1
+key ret
+wait reversi: refused
+type reversi --duel 0
+key ret
+wait reversi: duel
+type memory --deal 2 99
+key ret
+wait memory: dealt
+type todo --add buy milk
+key ret
+wait todo: added
+type todo --done 1
+key ret
+wait todo: done
+type todo --list
+key ret
+wait todo: 1 tasks
+type focus --plan 4
+key ret
+wait focus: plan
+type focus --plan 99
+key ret
+wait focus: refused
+type passgen --make 24 aA1
+key ret
+wait passgen: made
+type passgen --make 2
+key ret
+wait passgen: refused
+type colors --info ffffff
+key ret
+wait colors: #FFFFFF
+type colors --info blue
+key ret
+wait colors: refused
+type hexview --dump /sys/apps/desktop 0 32
+key ret
+wait hexview: dumped
+type write /home/Documents/note.md # Notes
+key ret
+sleep 1500
+type mdview --outline /home/Documents/note.md
+key ret
+wait mdview:
+type mathquiz --round 4 2 7
+key ret
+wait mathquiz: round
+type mathquiz --round 9 0 1
+key ret
+wait mathquiz: refused
+type typing --score abcdefghij abcdefghij 2
+key ret
+wait typing:
+type blocks
+key ret
+wait blocks: ready
+sleep 2500
+shot blocks-start
+key left
+sleep 200
+key up
+sleep 200
+key spc
+sleep 1500
+shot blocks-dropped
+changed blocks-start blocks-dropped 0 0 1600 800
+key esc
+sleep 1500
+type merge
+key ret
+wait merge: ready
+sleep 2500
+shot merge-start
+key left
+sleep 800
+key up
+sleep 800
+shot merge-moved
+changed merge-start merge-moved 0 0 1600 800

@@ -1,0 +1,26 @@
+[package]
+name = "hexview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hexview"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Hex Viewer"
+title-th = "ดูไฟล์แบบฐานสิบหก"
+summary = "Look inside any file byte by byte: offsets, hex and text side by side, go to an offset, find bytes"
+summary-th = "ดูข้อมูลในไฟล์ทีละไบต์ ตำแหน่ง ค่าฐานสิบหก และข้อความเทียบกัน ไปยังตำแหน่งและค้นหาไบต์ได้"
+category = "development"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

@@ -113,6 +113,8 @@ pub fn key_event(code: u32, pressed: bool) {
     push(InputEvent::Key { code, pressed, mods: m2, ch });
 }
 
+/// `wheel`: steps, positive towards the user (scroll down), as `ev::WHEEL`
+/// reports them. Drivers convert: HID and Linux input events count the other way.
 pub fn mouse_rel(dx: i32, dy: i32, wheel: i32) {
     HAVE_INPUT.store(true, Ordering::Relaxed);
     push(InputEvent::MouseRel { dx, dy, wheel });

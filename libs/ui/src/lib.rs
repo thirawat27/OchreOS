@@ -157,6 +157,22 @@ pub fn measure(s: &str) -> i32 {
     fonts().measure(s, FONT_SIZE, Style::Regular)
 }
 
+/// `s`, shortened with "…" so it is at most `max_w` pixels wide in the
+/// regular UI font (cut at a character boundary).
+pub fn elide(s: &str, max_w: i32) -> alloc::string::String {
+    if measure(s) <= max_w {
+        return s.into();
+    }
+    let ends: alloc::vec::Vec<usize> = s.char_indices().map(|(i, _)| i).skip(1).chain(core::iter::once(s.len())).collect();
+    // The longest prefix that fits with the ellipsis (binary search: width grows with length).
+    let (mut lo, mut hi) = (0usize, ends.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if measure(&alloc::format!("{}…", &s[..ends[mid - 1]])) <= max_w { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 { "…".into() } else { alloc::format!("{}…", s[..ends[lo - 1]].trim_end()) }
+}
+
 pub fn line_height() -> i32 {
     fonts().line_height(FONT_SIZE)
 }

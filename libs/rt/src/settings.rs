@@ -21,6 +21,7 @@ pub fn key_of(name: &str) -> Option<usize> {
         "effects" => EFFECTS,
         "clock_12h" => CLOCK_12H,
         "era_ce" => ERA_CE,
+        "dnd" => DND,
         _ => return None,
     })
 }

@@ -1,0 +1,26 @@
+[package]
+name = "todo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "todo"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "To-do"
+title-th = "รายการสิ่งที่ต้องทำ"
+summary = "Keep a list of things to do: add, tick off, remove and clear what is done; saved as you go"
+summary-th = "จดสิ่งที่ต้องทำ เพิ่ม ทำเครื่องหมายว่าเสร็จ ลบ และล้างรายการที่เสร็จแล้ว บันทึกให้อัตโนมัติ"
+category = "office"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

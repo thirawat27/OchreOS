@@ -21,8 +21,10 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
   futexes, pipes, W^X everywhere, SMEP/SMAP (x86) and PAN/PXN/UXN (ARM), guard-paged
   kernel stacks, a crash in one app never takes the system down.
 - **Window server** in the kernel: glass panels, shadows, light and dark themes, 3D
-  window animations, an Alt+Tab carousel, dock magnification, edge snapping. Colour is
-  16 bits per channel end to end, dithered for 8-bit displays.
+  window animations, an Alt+Tab carousel, dock magnification, edge snapping,
+  notifications (toasts that open their app, a list in Quick Settings, Do Not Disturb),
+  a lock screen (<kbd>Win</kbd>+<kbd>L</kbd>). Colour is 16 bits per channel end to end,
+  dithered for 8-bit displays.
 - **Thai**: Noto Sans Thai with correct mark placement, dictionary word break, the
   Kedmanee layout (<kbd>~</kbd> switches), Thai UI, Buddhist-era dates.
 - **Other scripts**: Latin, Greek, Cyrillic and Vietnamese (Noto Sans), Chinese,
@@ -62,12 +64,16 @@ apps, and drivers for PC hardware. It runs on **x86_64** and **AArch64**.
 | Archives | zip, tar, tar.gz: list, extract into a new folder, pack a folder |
 | Disks, System Log | disks and volumes with a check; the kernel log and crash reports with a filter |
 | Characters, Help | every character of a Unicode block, copy one; help pages with search (English and Thai) |
-| App Store, `pkg` | install, update and remove apps from signed repositories (the one built into the system, or `http://` / `https://` sources); Unit Converter, Sudoku and Chess come from it |
+| App Store, `pkg` | install, update and remove apps from signed repositories (the one built into the system, or `http://` / `https://` sources); fifteen apps come from it: 2048, Falling Blocks, Reversi, Memory, Sudoku, Chess (games), To-do, Markdown Reader (office), Focus Timer, Password Maker, Unit Converter (utilities), Colour Picker (graphics), Hex Viewer (development), Maths Practice, Typing Practice (education) |
 | Chess | Thai chess (makruk) and international chess: against the computer (three levels), two players, or computer against computer |
 
-Keys: <kbd>Win</kbd> Start (type to search, <kbd>Enter</kbd> opens) · <kbd>Alt</kbd>+<kbd>Tab</kbd>
-switcher · <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
+Keys: <kbd>Win</kbd> Start (type to search, arrow keys choose, <kbd>Enter</kbd> opens) ·
+<kbd>Win</kbd>+<kbd>L</kbd> lock · <kbd>Alt</kbd>+<kbd>Tab</kbd> switcher ·
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd> Task Manager · <kbd>Win</kbd>+<kbd>↑</kbd>
 maximise · <kbd>~</kbd> Thai / English.
+
+Start and the desktop: the app grid scrolls (wheel, scroll bar); a right click on an app
+pins it to the desktop, a right click on a desktop icon removes it.
 
 Mouse: windows resize from every edge and corner, and the pointer changes to show what
 a press will do (resize, text, link). A right click opens a menu almost everywhere: the

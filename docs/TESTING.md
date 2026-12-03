@@ -131,6 +131,10 @@ the whole suite.
 | `home-owners` | core | a `/home` whose files belong to uid 1001 (as `mkfs.ext4 -d` leaves it on CI runners) is given to the desktop's account on first boot and the self-test's owner checks pass |
 | `libc` | core | the C library's test program passes (`ctest: PASS`, about 260 checks); a C program run from the Terminal sees a terminal on stdin and stdout, reads a typed line and reports through `syslog` (`%m` included, filtered priorities dropped) |
 
+| `start-menu` | core | the Start menu's app grid scrolls with the wheel (a wheel turned down scrolls down with USB and virtio mice too), the arrow keys choose an app and Enter opens it, a right click pins an app to the desktop and its icon appears, a right click on the icon removes it |
+| `store-apps` | core | the twelve newer App Store apps install from the built-in repository and work from the Terminal (2048, Falling Blocks, Reversi, Memory, To-do, Focus Timer, Password Maker, Colour Picker, Hex Viewer, Markdown Reader, Maths Practice, Typing Practice), bad input is refused; Falling Blocks and 2048 take keys on screen |
+| `notifications` | core | notifications are refused when empty or too long, listed and removed, limited to 10 a minute per program; a toast appears and a click on it opens the Calculator; Do Not Disturb keeps a post without a toast |
+| `lock-screen` | security | Win+L locks over the session; nothing of the windows shows and keys reach no window; three wrong passwords are refused (each delayed), the right one unlocks; the password is removed again |
 ### What the self-test covers
 
 `apps/selftest` runs at every boot and prints `selftest: PASS` only if all of these hold:

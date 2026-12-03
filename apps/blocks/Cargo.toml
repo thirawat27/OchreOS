@@ -1,0 +1,26 @@
+[package]
+name = "blocks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "blocks"
+path = "src/main.rs"
+test = false
+bench = false
+
+# Offered by the App Store instead of being part of the system.
+[package.metadata.ochre]
+store = true
+version = "1.0.0"
+title = "Falling Blocks"
+title-th = "บล็อกตก"
+summary = "Turn and place falling pieces to fill whole rows; levels speed up, with a ghost piece and hold"
+summary-th = "หมุนและวางชิ้นส่วนที่ตกลงมาให้เต็มแถว เร็วขึ้นทุกระดับ มีเงาบอกตำแหน่งและเก็บชิ้นไว้ได้"
+category = "games"
+
+[dependencies]
+abi = { workspace = true }
+rt = { path = "../../libs/rt" }
+ui = { path = "../../libs/ui" }

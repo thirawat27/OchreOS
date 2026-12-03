@@ -223,7 +223,8 @@ impl Hid {
                 }
                 // Move first so a click lands where the pointer went.
                 let (dx, dy) = (r[1] as i8 as i32, r[2] as i8 as i32);
-                let wheel = r.get(3).map_or(0, |&w| w as i8 as i32);
+                // HID counts a turn away from the user as positive.
+                let wheel = -r.get(3).map_or(0, |&w| w as i8 as i32);
                 if dx != 0 || dy != 0 || wheel != 0 {
                     crate::input::mouse_rel(dx, dy, wheel);
                 }
@@ -297,7 +298,8 @@ impl Hid {
             self.set_buttons(b);
             return;
         };
-        let wheel = l.wheel.and_then(|w| w.extract(data)).unwrap_or(0);
+        // HID counts a turn away from the user as positive.
+        let wheel = -l.wheel.and_then(|w| w.extract(data)).unwrap_or(0);
         if l.x.relative {
             if x != 0 || y != 0 || wheel != 0 {
                 crate::input::mouse_rel(x, y, wheel);
