@@ -65,7 +65,13 @@ pub fn load(image: &[u8], aspace: &mut AddressSpace) -> Result<usize, isize> {
         if memsz == 0 {
             continue;
         }
-        if off.checked_add(filesz).is_none_or(|e| e > image.len()) || filesz > memsz || vaddr.checked_add(memsz).is_none() {
+        // The segment must lie in user space; this also keeps the page
+        // rounding of its end below from overflowing.
+        if off.checked_add(filesz).is_none_or(|e| e > image.len())
+            || filesz > memsz
+            || vaddr < abi::layout::USER_MIN
+            || vaddr.checked_add(memsz).is_none_or(|e| e > abi::layout::USER_MAX)
+        {
             return Err(-err::ENOEXEC);
         }
         if pflags & PF_W != 0 && pflags & PF_X != 0 {

@@ -181,7 +181,7 @@ impl Tab {
     pub fn after_scripts(&mut self) -> Option<String> {
         engine::drain_console(&mut self.page);
         let d = self.page.script.dom();
-        if let Some(a) = d.alerts.drain(..).last() {
+        if let Some(a) = d.alerts.drain(..).next_back() {
             rt::println!("browser: alert: {}", a);
             self.alert = Some(a);
         }
@@ -635,17 +635,16 @@ impl Tab {
         if left_down
             && view.contains(e.x, e.y)
             && let Some(lay) = self.lay.as_ref()
+            && let Some(n) = web::node_at(&lay.boxes, px, py)
         {
-            if let Some(n) = web::node_at(&lay.boxes, px, py) {
-                let extra =
-                    [("clientX", js::Value::Num((e.x - view.x) as f64)), ("clientY", js::Value::Num((e.y - view.y) as f64)), ("button", js::Value::Num(0.0))];
-                prevented = self.page.script.dispatch(n, "click", Some(&extra));
-                if self.page.script.take_dirty() {
-                    self.lay = None;
-                }
-                if let Some(u) = self.after_scripts() {
-                    out.go = Some((u, Nav::Push));
-                }
+            let extra =
+                [("clientX", js::Value::Num((e.x - view.x) as f64)), ("clientY", js::Value::Num((e.y - view.y) as f64)), ("button", js::Value::Num(0.0))];
+            prevented = self.page.script.dispatch(n, "click", Some(&extra));
+            if self.page.script.take_dirty() {
+                self.lay = None;
+            }
+            if let Some(u) = self.after_scripts() {
+                out.go = Some((u, Nav::Push));
             }
         }
         self.ensure_layout(view.w);

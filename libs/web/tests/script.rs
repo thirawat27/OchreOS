@@ -16,10 +16,6 @@ fn eval(h: &mut ScriptHost, src: &str) -> String {
     }
 }
 
-fn body_html(h: &mut ScriptHost) -> String {
-    eval(h, "document.body.innerHTML")
-}
-
 #[test]
 fn scripts_change_the_page() {
     let mut h = page(

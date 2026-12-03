@@ -106,7 +106,7 @@ impl App {
     fn extract(&mut self, win: &mut Window, only: Option<usize>) {
         let Some(path) = self.path.clone() else { return };
         let mut progress = |i: usize, n: usize| {
-            if i % 50 == 0 {
+            if i.is_multiple_of(50) {
                 self.status = format!("{} {}/{}", tr("Extracting"), i, n);
                 self.draw(win);
                 win.present();
@@ -152,10 +152,10 @@ impl App {
         {
             self.extract(win, Some(i));
         }
-        if self.open.event(e) || ui::is_ctrl(e, b'o') {
-            if let Some(p) = dialog::open_file(&tr("Open archive"), "/home", &["zip", "tar", "gz", "tgz"]) {
-                self.load(&p);
-            }
+        if (self.open.event(e) || ui::is_ctrl(e, b'o'))
+            && let Some(p) = dialog::open_file(&tr("Open archive"), "/home", &["zip", "tar", "gz", "tgz"])
+        {
+            self.load(&p);
         }
         if self.extract_all.event(e) && self.extract_all.enabled {
             self.extract(win, None);

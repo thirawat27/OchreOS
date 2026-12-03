@@ -67,7 +67,7 @@ impl Window<'_> {
         self.file.seek(((self.start + lba) * 512) as i64, seek::SET).map(|_| ()).map_err(|_| ())
     }
     fn check(&self, lba: u64, len: usize) -> Result<(), ()> {
-        if len % 512 != 0 || lba.checked_add(len as u64 / 512).is_none_or(|e| e > self.len) {
+        if !len.is_multiple_of(512) || lba.checked_add(len as u64 / 512).is_none_or(|e| e > self.len) {
             return Err(());
         }
         Ok(())

@@ -221,11 +221,6 @@ impl Fill {
     }
 }
 
-/// Vertical gradient from `a` (top) to `b` (bottom) over y0..y1.
-pub fn vgrad(y0: f32, y1: f32, a: Px, b: Px) -> Fill {
-    Fill::Linear(0.0, y0, a, 0.0, y1, b)
-}
-
 /// Draw `shape` filled with `fill`, multiplied by `opacity` (0..1).
 pub fn draw(c: &mut Canvas, shape: &Shape, fill: Fill, opacity: f32) {
     let (x0, y0, x1, y1) = shape.bounds();
@@ -286,62 +281,3 @@ pub fn shadow(c: &mut Canvas, shape: &Shape, dx: f32, dy: f32, blur: f32, col: P
     }
 }
 
-/// A thin highlight just inside the top edge of a shape (light from above)
-/// and a soft darkening along the bottom edge: gives artwork physical depth
-/// without the glossy look of older UI styles.
-pub fn bevel(c: &mut Canvas, shape: &Shape, strength: f32) {
-    let (x0, y0, x1, y1) = shape.bounds();
-    let bb = Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32 + 1, (y1 - y0) as i32 + 1).intersect(&c.clip());
-    let h = (y1 - y0).max(1.0);
-    let stride = c.stride;
-    for y in bb.y..bb.bottom() {
-        let fy = y as f32 + 0.5;
-        let vt = (fy - y0) / h; // 0 top .. 1 bottom
-        let row = (y * stride) as usize;
-        for x in bb.x..bb.right() {
-            let d = shape.dist(x as f32 + 0.5, fy);
-            if d > 0.0 || d < -1.6 {
-                continue;
-            }
-            let edge = clamp(1.0 + d / 1.6, 0.0, 1.0); // 1 at the edge
-            let (col, a) = if vt < 0.5 { (color::WHITE, edge * (0.5 - vt) * 2.0 * 0.55 * strength) } else { (color::BLACK, edge * (vt - 0.5) * 2.0 * 0.22 * strength) };
-            let a16 = (a * 65535.0) as u16;
-            if a16 == 0 {
-                continue;
-            }
-            let dst = &mut c.buf[row + x as usize];
-            *dst = blend_px(*dst, color::alpha16(col, a16));
-        }
-    }
-}
-
-/// Inner shadow: darkens the inside of `shape` near its top edge.
-pub fn inner_shadow(c: &mut Canvas, shape: &Shape, depth: f32, col: Px) {
-    let (x0, y0, x1, y1) = shape.bounds();
-    let bb = Rect::new(x0 as i32, y0 as i32, (x1 - x0) as i32 + 1, (y1 - y0) as i32 + 1).intersect(&c.clip());
-    let base = color::a(col) as f32;
-    let stride = c.stride;
-    for y in bb.y..bb.bottom() {
-        let fy = y as f32 + 0.5;
-        let row = (y * stride) as usize;
-        for x in bb.x..bb.right() {
-            let fx = x as f32 + 0.5;
-            let d = shape.dist(fx, fy);
-            if d > 0.0 {
-                continue;
-            }
-            // distance to the edge measured upwards (light comes from above)
-            let du = shape.dist(fx, fy - depth);
-            if du < 0.0 {
-                continue;
-            }
-            let k = clamp(du / depth, 0.0, 1.0) * clamp(-d * 2.0, 0.0, 1.0);
-            let a = (base * k * 0.8) as u16;
-            if a == 0 {
-                continue;
-            }
-            let dst = &mut c.buf[row + x as usize];
-            *dst = blend_px(*dst, color::alpha16(col, a));
-        }
-    }
-}

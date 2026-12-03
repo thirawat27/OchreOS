@@ -267,7 +267,7 @@ impl<'a> Tokenizer<'a> {
 
     /// After `<` in RCDATA/RAWTEXT: an end tag for the open element, or text.
     fn text_end_tag(&mut self) {
-        let rest = self.src[self.pos..].as_bytes();
+        let rest = &self.src.as_bytes()[self.pos..];
         let n = self.last_start.len();
         let ok = rest.first() == Some(&b'/')
             && rest.len() > n
@@ -464,7 +464,7 @@ impl<'a> Tokenizer<'a> {
                 }
             },
             MarkupDecl => {
-                let rest = self.src[self.pos..].as_bytes();
+                let rest = &self.src.as_bytes()[self.pos..];
                 self.comment.clear();
                 if rest.starts_with(b"--") {
                     self.pos += 2;

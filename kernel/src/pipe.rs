@@ -206,7 +206,13 @@ impl PipeEnd {
         while done < len {
             let n = (len - done).min(CAPACITY);
             let data = user::read_bytes(buf + done, n)?;
-            let w = self.write(&data)?;
+            // An error after some chunks went through (a signal, the reader
+            // closing) reports what was written, as POSIX asks.
+            let w = match self.write(&data) {
+                Ok(w) => w,
+                Err(_) if done > 0 => break,
+                Err(e) => return Err(e),
+            };
             done += w;
             if w < n {
                 break;

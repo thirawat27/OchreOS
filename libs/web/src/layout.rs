@@ -201,10 +201,10 @@ pub fn layout(doc: &Document, author_sheets: &[Stylesheet], viewport_w: i32, m: 
         e.boxes[r].y = rm[0];
         height = clampc(rm[0] + e.boxes[r].h + rm[2]);
         background = e.styles[e.boxes[r].style as usize].background;
-        if background.is_transparent() {
-            if let Some(&body) = e.boxes[r].children.iter().find(|&&c| e.boxes[c].node.is_some_and(|n| doc.is_element(n, "body"))) {
-                background = e.styles[e.boxes[body].style as usize].background;
-            }
+        if background.is_transparent()
+            && let Some(&body) = e.boxes[r].children.iter().find(|&&c| e.boxes[c].node.is_some_and(|n| doc.is_element(n, "body")))
+        {
+            background = e.styles[e.boxes[body].style as usize].background;
         }
     }
     let mut lay = Layout {
@@ -307,11 +307,11 @@ impl Builder<'_> {
     }
 
     fn append_block(&mut self, stack: &[Frame], id: BoxId) {
-        if let Some(ci) = Self::container_index(stack) {
-            if let FrameKind::Container(c) = stack[ci].kind {
-                self.boxes[c].children.push(id);
-                self.boxes[c].epoch += 1;
-            }
+        if let Some(ci) = Self::container_index(stack)
+            && let FrameKind::Container(c) = stack[ci].kind
+        {
+            self.boxes[c].children.push(id);
+            self.boxes[c].epoch += 1;
         }
     }
 
@@ -387,11 +387,11 @@ impl Builder<'_> {
                     let display = st.display;
                     let float = st.float;
                     let mut href = href;
-                    if name == "a" || name == "area" {
-                        if let Some(h) = doc.attr(n, "href") {
-                            self.hrefs.push(String::from(h.trim()));
-                            href = Some((self.hrefs.len() - 1) as u32);
-                        }
+                    if (name == "a" || name == "area")
+                        && let Some(h) = doc.attr(n, "href")
+                    {
+                        self.hrefs.push(String::from(h.trim()));
+                        href = Some((self.hrefs.len() - 1) as u32);
                     }
                     let parent_inner = Self::container_index(&stack).and_then(|ci| match stack[ci].kind {
                         FrameKind::Container(c) => Some(self.boxes[c].inner),
@@ -1121,10 +1121,10 @@ impl Engine<'_> {
                         }
                     }
                     prev_wraps_space = wraps && bytes.last() == Some(&b' ');
-                    if let Some(p) = out.last_mut() {
-                        if p.item != k {
-                            prev_wraps_space = false;
-                        }
+                    if let Some(p) = out.last_mut()
+                        && p.item != k
+                    {
+                        prev_wraps_space = false;
                     }
                 }
                 Item::Atomic(_) => {
@@ -1206,13 +1206,12 @@ impl Engine<'_> {
                 let at_start = cur.frags.is_empty();
                 let (mut s, e) = (p.start, p.end);
                 // Collapsible spaces at the start of a line go away.
-                if at_start {
-                    if let Item::Text { text, style, .. } = &items[p.item] {
-                        if self.styles[*style as usize].white_space.collapses_spaces() {
-                            while s < e && text.as_bytes()[s] == b' ' {
-                                s += 1;
-                            }
-                        }
+                if at_start
+                    && let Item::Text { text, style, .. } = &items[p.item]
+                    && self.styles[*style as usize].white_space.collapses_spaces()
+                {
+                    while s < e && text.as_bytes()[s] == b' ' {
+                        s += 1;
                     }
                 }
                 let w = if s == p.start {
@@ -1543,8 +1542,8 @@ impl Engine<'_> {
         let mut lines: Vec<(usize, usize)> = Vec::new();
         let mut s = 0;
         let mut acc = 0i64;
-        for k in 0..kids.len() {
-            let outer = base[k].0 + base[k].1;
+        for (k, b) in base.iter().enumerate().take(kids.len()) {
+            let outer = b.0 + b.1;
             if st.flex_wrap && k > s && acc + col_gap + outer > content_w {
                 lines.push((s, k));
                 s = k;
@@ -1590,7 +1589,7 @@ impl Engine<'_> {
             if autos > 0 {
                 free = 0;
             }
-            let (x0, between) = justify(st.justify, free, (b - a) as usize);
+            let (x0, between) = justify(st.justify, free, b - a);
             let line_h = if lines.len() == 1 && def_h.is_some() {
                 def_h.unwrap_or(0)
             } else {
@@ -1751,14 +1750,14 @@ impl Engine<'_> {
         y += sp;
         let mut group_start: Vec<(BoxId, i64)> = Vec::new();
         for &(r, g) in &rows {
-            if let Some(g) = g {
-                if !group_start.iter().any(|x| x.0 == g) {
-                    group_start.push((g, y));
-                    self.edges(g, table_w);
-                    self.boxes[g].x = left;
-                    self.boxes[g].y = y;
-                    self.boxes[g].w = table_w;
-                }
+            if let Some(g) = g
+                && !group_start.iter().any(|x| x.0 == g)
+            {
+                group_start.push((g, y));
+                self.edges(g, table_w);
+                self.boxes[g].x = left;
+                self.boxes[g].y = y;
+                self.boxes[g].w = table_w;
             }
             if !standalone {
                 self.edges(r, table_w);

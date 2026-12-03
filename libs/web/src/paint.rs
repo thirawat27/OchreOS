@@ -54,10 +54,8 @@ fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, 
     let link = |links: &mut Vec<(Rect, u32)>, items: &mut Vec<DisplayItem>, r: Rect, h: u32| {
         if r.w > 0 && r.h > 0 {
             links.push((r, h));
-            if paint {
-                if let Some(href) = l.hrefs.get(h as usize) {
-                    items.push(DisplayItem::Link { rect: r, href: href.clone() });
-                }
+            if paint && let Some(href) = l.hrefs.get(h as usize) {
+                items.push(DisplayItem::Link { rect: r, href: href.clone() });
             }
         }
     };
@@ -85,43 +83,43 @@ fn walk(l: &Layout, items: &mut Vec<DisplayItem>, links: &mut Vec<(Rect, u32)>, 
                 let widths = [c32(b.border[0]), c32(b.border[1]), c32(b.border[2]), c32(b.border[3])];
                 items.push(DisplayItem::Border { x: c32(ax), y: c32(ay), w: c32(b.w), h: c32(b.h), widths, colors: st.border_color });
             }
-            if b.inner == Inner::Replaced {
-                if let Some(src) = &b.src {
-                    let (x, y) = (ax + b.border[3] + b.padding[3], ay + b.border[0] + b.padding[0]);
-                    let w = b.w - b.border[1] - b.border[3] - b.padding[1] - b.padding[3];
-                    let h = b.h - b.border[0] - b.border[2] - b.padding[0] - b.padding[2];
-                    items.push(DisplayItem::Image { x: c32(x), y: c32(y), w: c32(w.max(0)), h: c32(h.max(0)), src: src.clone() });
-                }
+            if b.inner == Inner::Replaced
+                && let Some(src) = &b.src
+            {
+                let (x, y) = (ax + b.border[3] + b.padding[3], ay + b.border[0] + b.padding[0]);
+                let w = b.w - b.border[1] - b.border[3] - b.padding[1] - b.padding[3];
+                let h = b.h - b.border[0] - b.border[2] - b.padding[0] - b.padding[2];
+                items.push(DisplayItem::Image { x: c32(x), y: c32(y), w: c32(w.max(0)), h: c32(h.max(0)), src: src.clone() });
             }
         }
-        if let Some(h) = b.href {
-            if !b.inline_level || b.inner != Inner::Text {
-                // Block-level links and atomic inlines inside links are clickable as a whole.
-                if b.inner != Inner::Inline && b.inner != Inner::Text {
-                    link(links, items, rect(ax, ay, b.w, b.h), h);
-                }
+        if let Some(h) = b.href
+            && (!b.inline_level || b.inner != Inner::Text)
+        {
+            // Block-level links and atomic inlines inside links are clickable as a whole.
+            if b.inner != Inner::Inline && b.inner != Inner::Text {
+                link(links, items, rect(ax, ay, b.w, b.h), h);
             }
         }
         let (cx, cy) = (ax, ay + b.content_dy);
-        if let Some(mk) = &b.marker {
-            if let FragKind::Marker { text, style } = &mk.kind {
-                let ms = &l.styles[*style as usize];
-                if paint && ms.visible {
-                    items.push(DisplayItem::Text {
-                        x: c32(cx + mk.x),
-                        y: c32(cy + mk.y),
-                        w: c32(mk.w),
-                        h: c32(mk.h),
-                        text: text.clone(),
-                        px: ms.font_size,
-                        bold: ms.bold(),
-                        italic: false,
-                        mono: ms.mono,
-                        color: ms.color,
-                        underline: false,
-                        strike: false,
-                    });
-                }
+        if let Some(mk) = &b.marker
+            && let FragKind::Marker { text, style } = &mk.kind
+        {
+            let ms = &l.styles[*style as usize];
+            if paint && ms.visible {
+                items.push(DisplayItem::Text {
+                    x: c32(cx + mk.x),
+                    y: c32(cy + mk.y),
+                    w: c32(mk.w),
+                    h: c32(mk.h),
+                    text: text.clone(),
+                    px: ms.font_size,
+                    bold: ms.bold(),
+                    italic: false,
+                    mono: ms.mono,
+                    color: ms.color,
+                    underline: false,
+                    strike: false,
+                });
             }
         }
         let mut atomics = Vec::new();

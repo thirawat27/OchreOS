@@ -1213,6 +1213,10 @@ pub struct AudioInfo {
 
 pub const VERSION: &str = "Ochre 0.1";
 
+/// Longest path (in bytes) a system call accepts, and the longest symbolic
+/// link target. The C library's `PATH_MAX` is the same value.
+pub const MAX_PATH: usize = 4096;
+
 #[cfg(test)]
 mod tests {
     #[test]

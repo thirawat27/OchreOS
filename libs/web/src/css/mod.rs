@@ -184,13 +184,13 @@ pub fn parse_stylesheet_with(src: &str, limits: &Limits) -> Stylesheet {
                     Some(Tok::LBrace) => i = skip_block(&toks, end),
                     Some(Tok::RBrace) => i = end,
                     _ => {
-                        if name == "import" {
-                            if let Some(u) = prelude.iter().find_map(|t| match t {
+                        if name == "import"
+                            && let Some(u) = prelude.iter().find_map(|t| match t {
                                 Tok::Url(u) | Tok::Str(u) => Some(u.clone()),
                                 _ => None,
-                            }) {
-                                sheet.imports.push(u);
-                            }
+                            })
+                        {
+                            sheet.imports.push(u);
                         }
                         i = end + 1;
                     }
@@ -210,15 +210,15 @@ pub fn parse_stylesheet_with(src: &str, limits: &Limits) -> Stylesheet {
                 let block_end = skip_block(&toks, end);
                 let body_end = if matches!(toks.get(block_end.wrapping_sub(1)), Some(Tok::RBrace)) && block_end - 1 > end { block_end - 1 } else { block_end };
                 let prelude = &toks[i..end];
-                if sheet.rules.len() < limits.max_css_rules {
-                    if let Some(sel) = selector::parse_list(values::trim(prelude), limits.max_selector_len) {
-                        let decls = parse_decl_list(&toks[end + 1..body_end.max(end + 1)]);
-                        if !decls.is_empty() {
-                            let media = stack.iter().rev().find_map(|m| *m);
-                            // A skipped (deeply nested) block has no entry: its rules are dropped.
-                            if stack.len() < MAX_MEDIA_NESTING {
-                                sheet.rules.push(Rule { selectors: sel, decls, media });
-                            }
+                if sheet.rules.len() < limits.max_css_rules
+                    && let Some(sel) = selector::parse_list(values::trim(prelude), limits.max_selector_len)
+                {
+                    let decls = parse_decl_list(&toks[end + 1..body_end.max(end + 1)]);
+                    if !decls.is_empty() {
+                        let media = stack.iter().rev().find_map(|m| *m);
+                        // A skipped (deeply nested) block has no entry: its rules are dropped.
+                        if stack.len() < MAX_MEDIA_NESTING {
+                            sheet.rules.push(Rule { selectors: sel, decls, media });
                         }
                     }
                 }
@@ -246,11 +246,11 @@ pub fn parse_decl_list(toks: &[Tok]) -> Vec<Decl> {
                 if decl.get(j) == Some(&Tok::Colon) && !name.starts_with("--") {
                     let mut value = values::trim(&decl[j + 1..]);
                     let mut important = false;
-                    if let [rest @ .., Tok::Delim('!'), Tok::Ident(imp)] | [rest @ .., Tok::Delim('!'), Tok::Ws, Tok::Ident(imp)] = value {
-                        if imp.eq_ignore_ascii_case("important") {
-                            important = true;
-                            value = values::trim(rest);
-                        }
+                    if let [rest @ .., Tok::Delim('!'), Tok::Ident(imp)] | [rest @ .., Tok::Delim('!'), Tok::Ws, Tok::Ident(imp)] = value
+                        && imp.eq_ignore_ascii_case("important")
+                    {
+                        important = true;
+                        value = values::trim(rest);
                     }
                     // A nested block in a value makes it invalid.
                     if !value.iter().any(|t| matches!(t, Tok::LBrace | Tok::BadStr | Tok::BadUrl)) {

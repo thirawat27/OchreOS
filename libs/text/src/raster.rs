@@ -212,7 +212,7 @@ mod tests {
         let b = glyph(&f, l, 40.0).unwrap();
         // 'l' is a vertical bar: a full-coverage column in the middle row.
         let mid = &b.coverage[b.height / 2 * b.width..][..b.width];
-        assert!(mid.iter().any(|&c| c == 255), "{mid:?}");
+        assert!(mid.contains(&255), "{mid:?}");
         assert!(b.advance > 5.0 && b.ymin == 0 && b.height >= 28);
         // 'o' has a hole: the centre is empty, the ring is inked.
         let o = glyph(&f, f.glyph_index('o').unwrap().0, 40.0).unwrap();

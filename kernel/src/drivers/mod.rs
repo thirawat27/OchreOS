@@ -21,6 +21,21 @@ pub mod usb;
 pub mod vbox;
 pub mod virtio;
 
+/// Spin until `cond` holds or `ms` milliseconds pass (for controller
+/// handshakes before interrupts or the scheduler can be relied on).
+pub fn spin_until(ms: u64, mut cond: impl FnMut() -> bool) -> bool {
+    let deadline = crate::hal::now_ns() + ms * 1_000_000;
+    loop {
+        if cond() {
+            return true;
+        }
+        if crate::hal::now_ns() > deadline {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+}
+
 pub fn init() {
     pci::init();
     #[cfg(target_arch = "x86_64")]

@@ -118,8 +118,15 @@ pub struct Url {
 
 impl Url {
     /// Parse an absolute URL. A URL without a scheme is taken as `http://`.
+    ///
+    /// As in the WHATWG URL standard, tabs and line breaks are removed (an
+    /// `href` attribute may be split over lines), and spaces, other control
+    /// characters and non-ASCII characters in the path are percent-encoded.
+    /// The path goes into the request line as it is, so a raw space or CRLF
+    /// would end the line early and let the rest be read as more headers.
     pub fn parse(s: &str) -> Option<Url> {
-        let s = s.trim();
+        let cleaned: String = s.trim().chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+        let s = cleaned.as_str();
         let (https, rest) = if let Some(r) = strip_prefix_ci(s, "https://") {
             (true, r)
         } else if let Some(r) = strip_prefix_ci(s, "http://") {
@@ -156,9 +163,9 @@ impl Url {
         let path = if path.is_empty() {
             "/".to_string()
         } else if path.starts_with('?') {
-            format!("/{path}")
+            format!("/{}", encode_path(path))
         } else {
-            path.to_string()
+            encode_path(path)
         };
         Some(Url { https, host: host.to_ascii_lowercase(), port, path })
     }
@@ -201,6 +208,20 @@ impl fmt::Display for Url {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}://{}{}", if self.https { "https" } else { "http" }, self.authority(), self.path)
     }
+}
+
+/// `path` with every byte that may not appear in a request line (controls,
+/// space, DEL, non-ASCII) percent-encoded; `%` sequences already there are kept.
+fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for &b in path.as_bytes() {
+        if b <= b' ' || b >= 0x7f {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(b as char);
+        }
+    }
+    out
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {

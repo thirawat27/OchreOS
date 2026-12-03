@@ -1,21 +1,12 @@
 //! Pseudo-terminals (`PTY_OPEN`, `PTY_CTL`): line editing, echo, end of file,
 //! raw mode, signals to the foreground program, hang-up, and refusals.
 
+use crate::check_all;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use rt::abi::{err, pty as P, sig};
 use rt::{fs, proc, pty, signal, sys};
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 /// One read (waits unless the descriptor is non-blocking).
 fn read1(fd: usize) -> Result<Vec<u8>, isize> {

@@ -2,6 +2,7 @@
 //! `LOCAL_PEER`): talking to another process, end of file and broken
 //! connections, names coming and going, poll, signals, and what is refused.
 
+use crate::check_all;
 use alloc::format;
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -9,16 +10,6 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use rt::abi::poll::{HUP, IN};
 use rt::abi::{PollFd, err, sig};
 use rt::{fs, local, proc, signal, sys};
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 /// A name no other run uses.
 fn unique(what: &str) -> String {

@@ -2,19 +2,10 @@
 //! `GETCWD`, on the RAM file system (`/tmp`) and on ext4 (`/home`), and what
 //! they must refuse.
 
+use crate::check_all;
 use rt::abi::{err, fcntl, open, seek};
 use rt::fs::{self, File};
 use rt::{proc, sys};
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 /// Every check: (name, passed).
 pub fn checks() -> [(&'static str, bool); 10] {

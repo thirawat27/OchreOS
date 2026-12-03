@@ -14,7 +14,6 @@ use alloc::vec::Vec;
 
 use abi::err;
 
-use crate::mm::paging::flags;
 use crate::mm::{PAGE_SIZE, frame};
 use crate::proc::FdObj;
 
@@ -75,21 +74,6 @@ pub fn sys_create(len: usize) -> Result<isize, isize> {
     p.alloc_fd(FdObj::Shm(obj)).map(|fd| fd as isize)
 }
 
-/// Page-table flags for `prot` (`abi::mmap` bits), refusing W+X.
-fn prot_flags(prot: usize) -> Result<usize, isize> {
-    let mut fl = 0;
-    if prot & abi::mmap::WRITE != 0 {
-        fl |= flags::WRITE;
-    }
-    if prot & abi::mmap::EXEC != 0 {
-        fl |= flags::EXEC;
-    }
-    if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
-        return Err(-err::EINVAL);
-    }
-    Ok(fl)
-}
-
 /// `MMAP_FD(fd, len, prot, offset)` -> address. A shared memory object is
 /// mapped shared (`offset` and the range must lie inside it, `offset` page
 /// aligned); a regular file opened for reading is copied into a private area.
@@ -97,7 +81,7 @@ pub fn sys_mmap_fd(fd: usize, len: usize, prot: usize, offset: usize) -> Result<
     if len == 0 || !offset.is_multiple_of(PAGE_SIZE) {
         return Err(-err::EINVAL);
     }
-    let fl = prot_flags(prot)?;
+    let fl = crate::mm::prot_flags(prot)?;
     let p = crate::proc::current_process().ok_or(-err::ESRCH)?;
     match p.get_fd(fd)? {
         FdObj::Shm(obj) => {

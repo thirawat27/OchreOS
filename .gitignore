@@ -4,3 +4,4 @@
 *.iso
 /dist
 .claude/
+__pycache__/

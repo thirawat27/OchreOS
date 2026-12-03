@@ -3071,14 +3071,6 @@ impl UriError for Interp {
 }
 
 impl Interp {
-    /// `true` if `v` is a String (primitive or wrapper).
-    pub fn is_string(&self, v: &Value) -> bool {
-        match v {
-            Value::Str(_) => true,
-            Value::Obj(id) => matches!(self.obj(*id).kind, Kind::Prim(Value::Str(_))),
-            _ => false,
-        }
-    }
     /// The string of a value for display, never failing.
     pub fn to_display_string(&mut self, v: &Value) -> String {
         self.to_string(v).map(|s| s.to_string()).unwrap_or_else(|_| String::from("[object]"))

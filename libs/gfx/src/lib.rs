@@ -88,10 +88,6 @@ pub mod color {
     pub fn darken(p: Px, amount: u32) -> Px {
         mix(p, p & (0xffff << 48), amount)
     }
-    /// Relative luminance 0..65535.
-    pub fn luma(p: Px) -> u32 {
-        (r(p) * 2126 + g(p) * 7152 + b(p) * 722) / 10000
-    }
 
     pub const BLACK: Px = hex(0x000000);
     pub const WHITE: Px = hex(0xffffff);
@@ -868,15 +864,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Horizontal gradient.
-    pub fn gradient_h(&mut self, r: Rect, a: Px, b: Px) {
-        let w = (r.w - 1).max(1);
-        for i in 0..r.w {
-            let t = (i as u32) * 65535 / w as u32;
-            self.vline(r.x + i, r.y, r.h, color::mix(a, b, t));
-        }
-    }
-
     /// Soft drop shadow for a rounded rectangle `r` (shadow drawn outside and under it).
     pub fn shadow(&mut self, r: Rect, rad: i32, size: i32, offset_y: i32, c: Px) {
         let ext = Rect::new(r.x - size, r.y - size + offset_y, r.w + 2 * size, r.h + 2 * size);
@@ -976,18 +963,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Blit 8-bit ARGB (decoded images) with blending.
-    pub fn blit_argb8(&mut self, src: &[u32], sw: i32, sh: i32, dx: i32, dy: i32) {
-        let dst = Rect::new(dx, dy, sw, sh).intersect(&self.clip);
-        for y in dst.y..dst.bottom() {
-            for x in dst.x..dst.right() {
-                let s = color::argb8(src[((y - dy) * sw + (x - dx)) as usize]);
-                let p = &mut self.buf[(y * self.stride + x) as usize];
-                *p = blend_px(*p, s);
-            }
-        }
-    }
-
     /// Scaled blit with bilinear filtering of 64-bit pixels. Source positions
     /// are worked out once per column and once per row; the filtering itself
     /// is two-lane integer arithmetic with 8-bit weights (no division).
@@ -1075,13 +1050,6 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Frosted glass panel: backdrop + tint + 1px light edge + top highlight.
-    pub fn glass_panel(&mut self, r: Rect, rad: i32, backdrop: &[Px], bstride: i32, t: &Theme) {
-        // Frosted glass with a hairline edge (no gloss band).
-        self.glass(r, rad, backdrop, bstride, t.glass);
-        self.round_rect_outline(r, rad, t.glass_edge);
-    }
-
     /// Fill with a checker pattern (transparency preview).
     pub fn checker(&mut self, r: Rect, size: i32) {
         let r2 = r.intersect(&self.clip);
@@ -1130,25 +1098,6 @@ impl<'a> Canvas<'a> {
                     push(stack, &mut sp, (xx, y + 1));
                 }
             }
-        }
-    }
-
-    /// Invert a rectangle outline (rubber band / text cursor).
-    pub fn invert_outline(&mut self, r: Rect) {
-        for x in r.x..r.right() {
-            self.inv(x, r.y);
-            self.inv(x, r.bottom() - 1);
-        }
-        for y in r.y + 1..r.bottom() - 1 {
-            self.inv(r.x, y);
-            self.inv(r.right() - 1, y);
-        }
-    }
-
-    fn inv(&mut self, x: i32, y: i32) {
-        if self.clip.contains(x, y) {
-            let p = &mut self.buf[(y * self.stride + x) as usize];
-            *p ^= 0x0000_ffff_ffff_ffff;
         }
     }
 }

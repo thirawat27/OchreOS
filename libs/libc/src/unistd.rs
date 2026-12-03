@@ -12,7 +12,7 @@ use core::ptr::null_mut;
 use crate::{EBADF, EINVAL, ENOSYS, ERANGE, Global, cstr, errno, path, set_errno, sysret};
 use rt::sys::{self, call1, call2, call3, call4, call5};
 
-pub const PATH_MAX: usize = 4096;
+pub const PATH_MAX: usize = abi::MAX_PATH;
 
 // fcntl.h
 pub const O_RDONLY: c_int = 0;

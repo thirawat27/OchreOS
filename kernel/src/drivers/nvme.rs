@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::pci::PciDevice;
+use super::spin_until;
 use super::virtio::{DmaBuf, IrqSignal, dma_barrier};
 use crate::drivers::block::BlockDevice;
 use crate::mm::PAGE_SIZE;
@@ -214,19 +215,6 @@ fn rd64(a: usize) -> u64 {
 fn wr64(a: usize, v: u64) {
     wr32(a, v as u32);
     wr32(a + 4, (v >> 32) as u32);
-}
-
-fn spin_until(ms: u64, mut cond: impl FnMut() -> bool) -> bool {
-    let deadline = crate::hal::now_ns() + ms * 1_000_000;
-    loop {
-        if cond() {
-            return true;
-        }
-        if crate::hal::now_ns() > deadline {
-            return false;
-        }
-        core::hint::spin_loop();
-    }
 }
 
 impl Controller {

@@ -89,6 +89,10 @@ struct Account {
 
 /// One password check or change at a time (the file is read and written whole).
 static LOCK: Mutex<()> = Mutex::new(());
+/// Held from a password check until its failure delay is over, so the delay
+/// limits guesses for the whole system. Without it a program could start
+/// many threads and have each one wait out its own delay in parallel.
+static ATTEMPT: Mutex<()> = Mutex::new(());
 
 fn defaults() -> Vec<Account> {
     let a = |name: &str, uid, gid| Account { name: String::from(name), uid, gid, admin: true, salt: [0; 16], hash: None };
@@ -206,14 +210,18 @@ pub fn sys_elevate(ptr: usize, len: usize) -> Result<isize, isize> {
     if c.is_root() {
         return Ok(0);
     }
+    let attempt = ATTEMPT.lock();
     let ok = {
         let _g = LOCK.lock();
         load().iter().find(|a| a.uid == c.uid).is_some_and(|a| a.admin && verify(a, &pw))
     };
     if !ok {
         klog!("users: pid {} ({}) was refused root", p.pid, p.name);
-        return Err(refuse());
+        let e = refuse();
+        drop(attempt);
+        return Err(e);
     }
+    drop(attempt);
     p.set_cred(Cred::ROOT);
     klog!("users: pid {} ({}) became root", p.pid, p.name);
     Ok(0)
@@ -224,6 +232,7 @@ pub fn sys_passwd(old: usize, old_len: usize, new: usize, new_len: usize) -> Res
     let old = read_password(old, old_len)?;
     let new = read_password(new, new_len)?;
     let c = current();
+    let attempt = ATTEMPT.lock();
     let _g = LOCK.lock();
     let mut list = load();
     let a = list.iter_mut().find(|a| a.uid == c.uid).ok_or(-err::ENOENT)?;
@@ -233,8 +242,11 @@ pub fn sys_passwd(old: usize, old_len: usize, new: usize, new_len: usize) -> Res
     };
     if !allowed {
         drop(_g);
-        return Err(refuse());
+        let e = refuse();
+        drop(attempt);
+        return Err(e);
     }
+    drop(attempt);
     if new.is_empty() {
         a.hash = None;
     } else {

@@ -285,14 +285,15 @@ impl Builder {
     /// The appropriate place for inserting a node: (parent, insert before).
     fn place(&self) -> (NodeId, Option<NodeId>) {
         let cur = self.cur();
-        if self.foster && in_list(self.name(cur), TABLE_CTX) {
-            if let Some(i) = self.open.iter().rposition(|&n| self.name(n) == "table") {
-                let t = self.open[i];
-                return match self.doc.nodes[t].parent {
-                    Some(p) => (p, Some(t)),
-                    None => (self.open[i.saturating_sub(1)], None),
-                };
-            }
+        if self.foster
+            && in_list(self.name(cur), TABLE_CTX)
+            && let Some(i) = self.open.iter().rposition(|&n| self.name(n) == "table")
+        {
+            let t = self.open[i];
+            return match self.doc.nodes[t].parent {
+                Some(p) => (p, Some(t)),
+                None => (self.open[i.saturating_sub(1)], None),
+            };
         }
         (cur, None)
     }
@@ -323,11 +324,11 @@ impl Builder {
             Some(b) => self.doc.nodes[b].prev_sibling,
             None => self.doc.nodes[p].last_child,
         };
-        if let Some(prev) = prev {
-            if let NodeData::Text(t) = &mut self.doc.nodes[prev].data {
-                t.push_str(s);
-                return;
-            }
+        if let Some(prev) = prev
+            && let NodeData::Text(t) = &mut self.doc.nodes[prev].data
+        {
+            t.push_str(s);
+            return;
         }
         if let Some(id) = self.new_node(NodeData::Text(String::from(s))) {
             self.put(id, (p, before));
@@ -353,10 +354,10 @@ impl Builder {
     }
 
     fn pop(&mut self) {
-        if let Some(n) = self.open.pop() {
-            if in_list(self.name(n), MARKERS) {
-                self.clear_afe_to_marker();
-            }
+        if let Some(n) = self.open.pop()
+            && in_list(self.name(n), MARKERS)
+        {
+            self.clear_afe_to_marker();
         }
     }
 
@@ -540,14 +541,14 @@ impl Builder {
                     break;
                 }
                 let mut ap = self.afe_pos(node);
-                if inner > 3 {
-                    if let Some(p) = ap {
-                        self.afe.remove(p);
-                        if p < bookmark {
-                            bookmark -= 1;
-                        }
-                        ap = None;
+                if inner > 3
+                    && let Some(p) = ap
+                {
+                    self.afe.remove(p);
+                    if p < bookmark {
+                        bookmark -= 1;
                     }
+                    ap = None;
                 }
                 let Some(p) = ap else {
                     self.open.remove(node_i);
@@ -806,10 +807,10 @@ impl Builder {
     }
 
     fn leave_head(&mut self) {
-        if let Some(h) = self.head {
-            if let Some(i) = self.open.iter().position(|&n| n == h) {
-                self.open.truncate(i);
-            }
+        if let Some(h) = self.head
+            && let Some(i) = self.open.iter().position(|&n| n == h)
+        {
+            self.open.truncate(i);
         }
         self.mode = Mode::AfterHead;
     }
@@ -1040,10 +1041,10 @@ impl Builder {
                     "caption" | "colgroup" => {
                         self.close_cell();
                         self.pop_to_ctx(&["table"]);
-                        if let Some((_, true)) = self.insert(&tg, true) {
-                            if n == "caption" {
-                                self.push_marker();
-                            }
+                        if let Some((_, true)) = self.insert(&tg, true)
+                            && n == "caption"
+                        {
+                            self.push_marker();
                         }
                     }
                     "col" => {
@@ -1164,21 +1165,21 @@ impl Builder {
         let saved = self.stopped;
         self.stopped = false;
         if self.ensure_html() {
-            if self.head.is_none() {
-                if let Some(id) = self.new_node(NodeData::Element { name: String::from("head"), attrs: Vec::new() }) {
-                    let html = self.html.unwrap_or(0);
-                    match self.doc.nodes[html].first_child {
-                        Some(f) => self.doc.insert_before(html, id, f),
-                        None => self.doc.append(html, id),
-                    }
-                    self.head = Some(id);
+            if self.head.is_none()
+                && let Some(id) = self.new_node(NodeData::Element { name: String::from("head"), attrs: Vec::new() })
+            {
+                let html = self.html.unwrap_or(0);
+                match self.doc.nodes[html].first_child {
+                    Some(f) => self.doc.insert_before(html, id, f),
+                    None => self.doc.append(html, id),
                 }
+                self.head = Some(id);
             }
-            if self.body.is_none() {
-                if let Some(id) = self.new_node(NodeData::Element { name: String::from("body"), attrs: Vec::new() }) {
-                    self.doc.append(self.html.unwrap_or(0), id);
-                    self.body = Some(id);
-                }
+            if self.body.is_none()
+                && let Some(id) = self.new_node(NodeData::Element { name: String::from("body"), attrs: Vec::new() })
+            {
+                self.doc.append(self.html.unwrap_or(0), id);
+                self.body = Some(id);
             }
         }
         self.stopped = saved;

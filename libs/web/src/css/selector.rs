@@ -633,10 +633,10 @@ fn same_type_sibling(ctx: &MatchCtx, e: NodeId, forward: bool) -> bool {
 pub fn compound_matches(ctx: &MatchCtx, c: &Compound, e: NodeId) -> bool {
     let doc = ctx.doc;
     let Some(name) = doc.tag(e) else { return false };
-    if let Some(t) = &c.tag {
-        if t != name {
-            return false;
-        }
+    if let Some(t) = &c.tag
+        && t != name
+    {
+        return false;
     }
     for s in &c.items {
         let ok = match s {

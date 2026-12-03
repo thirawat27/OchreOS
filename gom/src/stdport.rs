@@ -162,7 +162,7 @@ fn fingerprint(lib: &Path) -> String {
     files.push(root().join("gom/src/stdport.rs"));
     files.sort();
     for f in files {
-        s.push_str(&*sha256::hex(&sha256::digest(&fs::read(&f).unwrap_or_default())));
+        s.push_str(&sha256::hex(&sha256::digest(&fs::read(&f).unwrap_or_default())));
     }
     s
 }

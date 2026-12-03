@@ -35,6 +35,12 @@ fn ptr<T>(v: &T) -> usize {
     v as *const T as usize
 }
 
+/// Address of a buffer the kernel writes into. It must come from a mutable
+/// reference: memory behind a shared one is assumed never to change.
+fn out_ptr<T>(v: &mut T) -> usize {
+    v as *mut T as usize
+}
+
 /// Every check: (name, passed).
 pub fn checks() -> [(&'static str, bool); 4] {
     let up = rt::net::info().up != 0;
@@ -86,7 +92,7 @@ fn listener() -> bool {
     let mut b = [0u8; 4];
     expect("receive datagram on TCP", call5(sys::NET_RECVFROM, s, b.as_mut_ptr() as usize, 4, 0, 0), -err::EINVAL);
     let mut name = SockAddr::default();
-    expect("listener name", call2(sys::NET_SOCKNAME, s, ptr(&mut name)), 0);
+    expect("listener name", call2(sys::NET_SOCKNAME, s, out_ptr(&mut name)), 0);
     if name.port as isize != port {
         rt::log(&alloc::format!("selftest: net listener name port {} vs {port}", name.port));
         ok.set(false);
@@ -115,12 +121,12 @@ fn datagrams() -> bool {
     expect("unspecified address", send(&addr(sock::AF_INET, [0, 0, 0, 0], 9), 1), -err::EINVAL);
     expect("datagram too large", send(&addr(sock::AF_INET, [10, 0, 2, 2], 9), sock::MAX_DATAGRAM + 1), -err::EINVAL);
     let mut name = SockAddr::default();
-    expect("name before bind", call2(sys::NET_SOCKNAME, u, ptr(&mut name)), 0);
+    expect("name before bind", call2(sys::NET_SOCKNAME, u, out_ptr(&mut name)), 0);
     if name.port != 0 {
         ok.set(false);
     }
     let port = call2(sys::NET_BIND, u, 0);
-    expect("name after bind", call2(sys::NET_SOCKNAME, u, ptr(&mut name)), 0);
+    expect("name after bind", call2(sys::NET_SOCKNAME, u, out_ptr(&mut name)), 0);
     if port <= 0 || name.port as isize != port || name.family as usize != sock::AF_INET {
         rt::log(&alloc::format!("selftest: net bound name {:?} vs port {port}", name));
         ok.set(false);

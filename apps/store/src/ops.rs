@@ -175,7 +175,7 @@ pub fn catalog() -> Catalog {
             }
         }
     }
-    cat.items.sort_by(|a, b| a.entry.manifest.title.to_lowercase().cmp(&b.entry.manifest.title.to_lowercase()));
+    cat.items.sort_by_key(|a| a.entry.manifest.title.to_lowercase());
     cat
 }
 

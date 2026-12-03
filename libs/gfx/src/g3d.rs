@@ -117,13 +117,6 @@ pub mod ease {
             } / 2.0
         }
     }
-    /// Overshoots a little before settling (springy).
-    pub fn out_back(t: f32) -> f32 {
-        let c1 = 1.70158;
-        let c3 = c1 + 1.0;
-        let u = t - 1.0;
-        1.0 + c3 * u * u * u + c1 * u * u
-    }
     /// A damped spring settling at 1.
     pub fn spring(t: f32) -> f32 {
         let (s, c) = super::sincos(t * 9.0);

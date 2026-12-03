@@ -232,10 +232,11 @@ impl Document {
                     let rel = self.attr(d, "rel").unwrap_or("");
                     let is_sheet = rel.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet"));
                     let alternate = rel.split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("alternate"));
-                    if is_sheet && !alternate {
-                        if let Some(h) = self.attr(d, "href") {
-                            v.push(StyleSource::Link(String::from(h.trim())));
-                        }
+                    if is_sheet
+                        && !alternate
+                        && let Some(h) = self.attr(d, "href")
+                    {
+                        v.push(StyleSource::Link(String::from(h.trim())));
                     }
                 }
                 _ => {}

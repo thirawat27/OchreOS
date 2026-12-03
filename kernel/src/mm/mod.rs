@@ -43,6 +43,22 @@ pub const fn align_down(x: usize, a: usize) -> usize {
     x & !(a - 1)
 }
 
+/// Page-table flags for `prot` (`abi::mmap` bits) of `MMAP`, `MPROTECT` and
+/// `MMAP_FD`; writable and executable together is refused (W^X).
+pub fn prot_flags(prot: usize) -> Result<usize, isize> {
+    let mut fl = 0;
+    if prot & abi::mmap::WRITE != 0 {
+        fl |= paging::flags::WRITE;
+    }
+    if prot & abi::mmap::EXEC != 0 {
+        fl |= paging::flags::EXEC;
+    }
+    if fl & paging::flags::WRITE != 0 && fl & paging::flags::EXEC != 0 {
+        return Err(-abi::err::EINVAL);
+    }
+    Ok(fl)
+}
+
 unsafe extern "C" {
     static __kernel_start: u8;
     static __text_start: u8;

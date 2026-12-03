@@ -4,7 +4,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::hal::TrapFrame;
-use crate::mm::paging::flags;
 use crate::mm::user::{self, Fault};
 use crate::proc::{self, FdObj};
 use crate::{fs, sched};
@@ -187,7 +186,7 @@ fn cred() -> crate::users::Cred {
 
 /// Read a path argument and make it absolute relative to the cwd.
 pub fn path_arg(ptr: usize, len: usize) -> Result<String, isize> {
-    if len > 1024 {
+    if len > abi::MAX_PATH {
         return Err(-err::ENAMETOOLONG);
     }
     let s = user::read_str(ptr, len)?;
@@ -297,29 +296,14 @@ fn sys_mmap(len: usize, prot: usize) -> SysResult {
     if len == 0 || len > (1usize << 40) {
         return Err(-err::EINVAL);
     }
-    let mut fl = 0;
-    if prot & abi::mmap::WRITE != 0 {
-        fl |= flags::WRITE;
-    }
-    if prot & abi::mmap::EXEC != 0 {
-        fl |= flags::EXEC;
-    }
-    if fl & flags::WRITE != 0 && fl & flags::EXEC != 0 {
-        return Err(-err::EINVAL); // W^X
-    }
+    let fl = crate::mm::prot_flags(prot)?;
     let p = cur();
     let mut a = p.aspace.lock();
     a.mmap_anon(len, fl).map(|v| v as isize).map_err(|_| -err::ENOMEM)
 }
 
 fn sys_mprotect(addr: usize, len: usize, prot: usize) -> SysResult {
-    let mut fl = 0;
-    if prot & abi::mmap::WRITE != 0 {
-        fl |= flags::WRITE;
-    }
-    if prot & abi::mmap::EXEC != 0 {
-        fl |= flags::EXEC;
-    }
+    let fl = crate::mm::prot_flags(prot)?;
     let p = cur();
     let mut a = p.aspace.lock();
     a.protect(addr, len, fl).map(|_| 0).map_err(|_| -err::EINVAL)
@@ -377,7 +361,13 @@ fn sys_write(fd: usize, buf: usize, len: usize) -> SysResult {
             while done < len {
                 let n = (len - done).min(CHUNK);
                 let data = user::read_bytes(buf + done, n)?;
-                let w = f.write(&data)?;
+                // An error after earlier chunks were written (the disk filled
+                // up) reports what was written, as POSIX asks.
+                let w = match f.write(&data) {
+                    Ok(w) => w,
+                    Err(_) if done > 0 => break,
+                    Err(e) => return Err(e),
+                };
                 done += w;
                 if w < n {
                     break;
@@ -503,7 +493,7 @@ fn sys_getcwd(buf: usize, len: usize) -> SysResult {
 
 fn sys_symlink(target: usize, tlen: usize, link: usize, llen: usize) -> SysResult {
     // The target is stored as written (relative targets stay relative).
-    if tlen > 4096 {
+    if tlen > abi::MAX_PATH {
         return Err(-err::ENAMETOOLONG);
     }
     let t = user::read_str(target, tlen)?;

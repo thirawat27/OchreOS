@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use super::pci::PciDevice;
+use super::spin_until;
 use super::virtio::{DmaBuf, IrqSignal, dma_barrier};
 use crate::drivers::block::BlockDevice;
 use crate::sched::Mutex;
@@ -112,20 +113,6 @@ fn rd(addr: usize) -> u32 {
 #[inline]
 fn wr(addr: usize, v: u32) {
     unsafe { (addr as *mut u32).write_volatile(v) }
-}
-
-/// Spin until `cond` holds or `ms` milliseconds pass.
-fn spin_until(ms: u64, mut cond: impl FnMut() -> bool) -> bool {
-    let deadline = crate::hal::now_ns() + ms * 1_000_000;
-    loop {
-        if cond() {
-            return true;
-        }
-        if crate::hal::now_ns() > deadline {
-            return false;
-        }
-        core::hint::spin_loop();
-    }
 }
 
 /// Interrupt context shared by all ports of one HBA.

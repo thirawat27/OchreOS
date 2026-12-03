@@ -152,7 +152,7 @@ fn kw(t: &[Tok], list: &[&'static str]) -> Option<&'static str> {
     }
 }
 
-fn ident<'a>(t: &'a [Tok]) -> Option<&'a str> {
+fn ident(t: &[Tok]) -> Option<&str> {
     match trim(t) {
         [Tok::Ident(s)] => Some(s),
         _ => None,
@@ -656,23 +656,23 @@ pub fn parse_declaration(name: &str, value: &[Tok], important: bool, out: &mut V
                 return false;
             }
             for x in &c {
-                if w.is_none() {
-                    if let Some(v) = border_width(x) {
-                        w = Some(v);
-                        continue;
-                    }
+                if w.is_none()
+                    && let Some(v) = border_width(x)
+                {
+                    w = Some(v);
+                    continue;
                 }
-                if s.is_none() {
-                    if let Some(v) = kw(x, BORDER_STYLE) {
-                        s = Some(Value::Kw(v));
-                        continue;
-                    }
+                if s.is_none()
+                    && let Some(v) = kw(x, BORDER_STYLE)
+                {
+                    s = Some(Value::Kw(v));
+                    continue;
                 }
-                if col.is_none() {
-                    if let Some(v) = color_value(x) {
-                        col = Some(v);
-                        continue;
-                    }
+                if col.is_none()
+                    && let Some(v) = color_value(x)
+                {
+                    col = Some(v);
+                    continue;
                 }
                 return false;
             }
@@ -699,10 +699,10 @@ pub fn parse_declaration(name: &str, value: &[Tok], important: bool, out: &mut V
         "list-style" => {
             let mut ty = None;
             for x in &c {
-                if let Some(v) = kw(x, LIST_STYLE) {
-                    if v != "none" || ty.is_none() {
-                        ty = Some(v);
-                    }
+                if let Some(v) = kw(x, LIST_STYLE)
+                    && (v != "none" || ty.is_none())
+                {
+                    ty = Some(v);
                 }
             }
             alloc::vec![(Prop::ListStyleType, Value::Kw(ty.unwrap_or("disc")))]

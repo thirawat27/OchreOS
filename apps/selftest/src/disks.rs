@@ -2,19 +2,10 @@
 //! files (`BOOT_FILE`): mostly refusals. Nothing here writes to a disk: a
 //! disk that is free is only opened, read and closed.
 
+use crate::check_all;
 use rt::abi::{boot_file, disk, err, open, seek};
 use rt::sys;
 use rt::{proc, user};
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 fn open_raw(name: &[u8], flags: usize) -> isize {
     let r = sys::call3(sys::DISK_OPEN, name.as_ptr() as usize, name.len(), flags);

@@ -1,20 +1,11 @@
 //! Shared memory (`SHM_CREATE`, `MMAP_FD`) and private file mappings, and
 //! what they must refuse.
 
+use crate::check_all;
 use rt::abi::{err, mmap, open};
 use rt::{fs, proc, shm, sys};
 
 const PAGE: usize = 4096;
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 /// Every check: (name, passed).
 pub fn checks() -> [(&'static str, bool); 5] {

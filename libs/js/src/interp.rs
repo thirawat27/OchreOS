@@ -642,11 +642,6 @@ impl Interp {
         }
     }
 
-    pub fn get_v(&mut self, base: &Value, k: &Value) -> Res {
-        let k = self.key(k)?;
-        self.get(base, &k)
-    }
-
     pub fn set(&mut self, base: &Value, k: &str, v: Value) -> Result<(), Ctl> {
         let id = match base {
             Value::Obj(o) => *o,
@@ -701,11 +696,6 @@ impl Interp {
                 Ok(())
             }
         }
-    }
-
-    pub fn set_v(&mut self, base: &Value, k: &Value, v: Value) -> Result<(), Ctl> {
-        let k = self.key(k)?;
-        self.set(base, &k, v)
     }
 
     /// Own enumerable string keys in order (indices first for arrays and strings).

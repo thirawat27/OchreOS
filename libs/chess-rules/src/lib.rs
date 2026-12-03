@@ -239,7 +239,7 @@ impl Position {
             return Err(FenError::Kings);
         }
         for (sq, &p) in board.iter().enumerate() {
-            if kind(p) == PAWN && (sq < 8 || sq >= 56) {
+            if kind(p) == PAWN && !(8..56).contains(&sq) {
                 return Err(FenError::PawnRank);
             }
         }

@@ -915,25 +915,25 @@ fn presentational_hints(doc: &Document, n: NodeId, name: &str, out: &mut Vec<Dec
             push(Prop::MarginRight, Value::Len(Len::Auto));
         }
     }
-    if let Some(c) = attr("bgcolor").and_then(attr_color) {
-        if matches!(name, "body" | "table" | "tr" | "td" | "th" | "thead" | "tbody" | "tfoot") {
-            push(Prop::BackgroundColor, Value::Color(c));
-        }
+    if let Some(c) = attr("bgcolor").and_then(attr_color)
+        && matches!(name, "body" | "table" | "tr" | "td" | "th" | "thead" | "tbody" | "tfoot")
+    {
+        push(Prop::BackgroundColor, Value::Color(c));
     }
-    if name == "body" {
-        if let Some(c) = attr("text").and_then(attr_color) {
-            push(Prop::Color, Value::Color(c));
-        }
+    if name == "body"
+        && let Some(c) = attr("text").and_then(attr_color)
+    {
+        push(Prop::Color, Value::Color(c));
     }
-    if matches!(name, "table" | "td" | "th" | "img" | "col" | "hr" | "iframe" | "video" | "canvas" | "embed" | "object" | "svg") {
-        if let Some(l) = attr("width").and_then(dim_attr) {
-            push(Prop::Width, Value::Len(l));
-        }
+    if matches!(name, "table" | "td" | "th" | "img" | "col" | "hr" | "iframe" | "video" | "canvas" | "embed" | "object" | "svg")
+        && let Some(l) = attr("width").and_then(dim_attr)
+    {
+        push(Prop::Width, Value::Len(l));
     }
-    if matches!(name, "table" | "td" | "th" | "tr" | "img" | "iframe" | "video" | "canvas" | "embed" | "object" | "svg") {
-        if let Some(l) = attr("height").and_then(dim_attr) {
-            push(Prop::Height, Value::Len(l));
-        }
+    if matches!(name, "table" | "td" | "th" | "tr" | "img" | "iframe" | "video" | "canvas" | "embed" | "object" | "svg")
+        && let Some(l) = attr("height").and_then(dim_attr)
+    {
+        push(Prop::Height, Value::Len(l));
     }
     if matches!(name, "td" | "th" | "tr") {
         if let Some(v) = attr("valign") {
@@ -968,23 +968,23 @@ fn presentational_hints(doc: &Document, n: NodeId, name: &str, out: &mut Vec<Dec
             push(Prop::BorderSpacing, Value::Len(Len::Px(v)));
         }
     }
-    if matches!(name, "td" | "th") {
-        if let Some(t) = ancestor_table(doc, n) {
-            if let Some(Len::Px(v)) = doc.attr(t, "cellpadding").and_then(dim_attr) {
-                for p in [Prop::PaddingTop, Prop::PaddingRight, Prop::PaddingBottom, Prop::PaddingLeft] {
-                    push(p, Value::Len(Len::Px(v)));
-                }
+    if matches!(name, "td" | "th")
+        && let Some(t) = ancestor_table(doc, n)
+    {
+        if let Some(Len::Px(v)) = doc.attr(t, "cellpadding").and_then(dim_attr) {
+            for p in [Prop::PaddingTop, Prop::PaddingRight, Prop::PaddingBottom, Prop::PaddingLeft] {
+                push(p, Value::Len(Len::Px(v)));
             }
-            if doc.attr(t, "border").and_then(dim_attr).is_some_and(|l| l != Len::Px(0.0)) {
-                for p in [Prop::BorderTopWidth, Prop::BorderRightWidth, Prop::BorderBottomWidth, Prop::BorderLeftWidth] {
-                    push(p, Value::Len(Len::Px(1.0)));
-                }
-                for p in [Prop::BorderTopStyle, Prop::BorderRightStyle, Prop::BorderBottomStyle, Prop::BorderLeftStyle] {
-                    push(p, Value::Kw("inset"));
-                }
-                for p in [Prop::BorderTopColor, Prop::BorderRightColor, Prop::BorderBottomColor, Prop::BorderLeftColor] {
-                    push(p, Value::Color(Color::rgb(128, 128, 128)));
-                }
+        }
+        if doc.attr(t, "border").and_then(dim_attr).is_some_and(|l| l != Len::Px(0.0)) {
+            for p in [Prop::BorderTopWidth, Prop::BorderRightWidth, Prop::BorderBottomWidth, Prop::BorderLeftWidth] {
+                push(p, Value::Len(Len::Px(1.0)));
+            }
+            for p in [Prop::BorderTopStyle, Prop::BorderRightStyle, Prop::BorderBottomStyle, Prop::BorderLeftStyle] {
+                push(p, Value::Kw("inset"));
+            }
+            for p in [Prop::BorderTopColor, Prop::BorderRightColor, Prop::BorderBottomColor, Prop::BorderLeftColor] {
+                push(p, Value::Color(Color::rgb(128, 128, 128)));
             }
         }
     }
@@ -1012,23 +1012,23 @@ fn presentational_hints(doc: &Document, n: NodeId, name: &str, out: &mut Vec<Dec
             }
         }
     }
-    if matches!(name, "ol" | "ul" | "li") {
-        if let Some(t) = attr("type") {
-            let k = match t.trim() {
-                "1" => Some("decimal"),
-                "a" => Some("lower-alpha"),
-                "A" => Some("upper-alpha"),
-                "i" => Some("lower-roman"),
-                "I" => Some("upper-roman"),
-                x if x.eq_ignore_ascii_case("disc") => Some("disc"),
-                x if x.eq_ignore_ascii_case("circle") => Some("circle"),
-                x if x.eq_ignore_ascii_case("square") => Some("square"),
-                x if x.eq_ignore_ascii_case("none") => Some("none"),
-                _ => None,
-            };
-            if let Some(k) = k {
-                push(Prop::ListStyleType, Value::Kw(k));
-            }
+    if matches!(name, "ol" | "ul" | "li")
+        && let Some(t) = attr("type")
+    {
+        let k = match t.trim() {
+            "1" => Some("decimal"),
+            "a" => Some("lower-alpha"),
+            "A" => Some("upper-alpha"),
+            "i" => Some("lower-roman"),
+            "I" => Some("upper-roman"),
+            x if x.eq_ignore_ascii_case("disc") => Some("disc"),
+            x if x.eq_ignore_ascii_case("circle") => Some("circle"),
+            x if x.eq_ignore_ascii_case("square") => Some("square"),
+            x if x.eq_ignore_ascii_case("none") => Some("none"),
+            _ => None,
+        };
+        if let Some(k) = k {
+            push(Prop::ListStyleType, Value::Kw(k));
         }
     }
     if name == "hr" && attr("noshade").is_some() {

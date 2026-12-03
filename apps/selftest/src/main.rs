@@ -23,6 +23,17 @@ use rt::{println, proc};
 
 rt::entry!(main);
 
+/// True if every check passed; otherwise logs the first that failed.
+pub(crate) fn check_all(name: &str, checks: &[bool]) -> bool {
+    match checks.iter().position(|ok| !ok) {
+        None => true,
+        Some(i) => {
+            rt::println!("selftest: {}: check {} failed", name, i);
+            false
+        }
+    }
+}
+
 fn main() -> i32 {
     let args = rt::args();
     if !args.is_empty() {
@@ -623,7 +634,7 @@ fn cpu_time_accounted() -> bool {
     let (c0, t0) = (rt::cpu_stats(), rt::time::uptime_ms());
     rt::time::sleep_ms(400);
     let (c1, t1) = (rt::cpu_stats(), rt::time::uptime_ms());
-    let dt = (t1 - t0) as u64 * c1.len() as u64;
+    let dt = (t1 - t0) * c1.len() as u64;
     let acc: u64 = c1.iter().zip(c0.iter()).map(|(a, b)| (a.busy_ms + a.idle_ms).saturating_sub(b.busy_ms + b.idle_ms)).sum();
     let wall_ok = acc * 100 >= dt * 80 && acc * 100 <= dt * 120;
     // Spin for 200 ms. Busy plus idle time of every CPU must cover the window
@@ -642,7 +653,7 @@ fn cpu_time_accounted() -> bool {
     let (ps1, cs1, end) = (rt::proc::ps(), rt::cpu_stats(), rt::time::uptime_ms());
     let mine = |ps: &[rt::abi::ProcInfo]| ps.iter().find(|p| p.pid == me).map(|p| p.cpu_ms).unwrap_or(0);
     let spun = mine(&ps1).saturating_sub(mine(&ps0));
-    let window = (end - start) as u64 * cs1.len() as u64;
+    let window = (end - start) * cs1.len() as u64;
     let covered = spent(&cs1).saturating_sub(spent(&cs0));
     rt::log(&alloc::format!("selftest: cpu accounting: {acc} of {dt} ms over {} cpus; spin window {covered} of {window} ms covered, {spun} ms ours", c1.len()));
     wall_ok && spun >= 40 && covered * 100 >= window * 70 && covered * 100 <= window * 130

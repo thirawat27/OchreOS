@@ -60,6 +60,14 @@ impl Rng {
     }
 }
 
+/// Error the reference itself may add, in ulps. glibc's results are the
+/// reference the bounds below were set against. Other C libraries are less
+/// exact: Windows' UCRT is 2 ulps off for `expm1(0.3732003769648997)` and
+/// `atanh(0.06085787711930779)`, where this library is within 1 ulp of the
+/// correctly rounded value. Elsewhere the distance to the host can therefore
+/// be our error plus the host's.
+const HOST_SLACK: u64 = if cfg!(all(target_os = "linux", target_env = "gnu")) { 0 } else { 2 };
+
 fn check1(name: &str, ours: fn(f64) -> f64, host: fn(f64) -> f64, inputs: &[f64], max_ulps: u64) {
     let mut worst = (0u64, 0.0f64);
     for &x in inputs {
@@ -68,6 +76,7 @@ fn check1(name: &str, ours: fn(f64) -> f64, host: fn(f64) -> f64, inputs: &[f64]
             worst = (u, x);
         }
     }
+    let max_ulps = max_ulps + HOST_SLACK;
     assert!(worst.0 <= max_ulps, "{name}({:e}) = {:e}, host {:e}: {} ulps", worst.1, ours(worst.1), host(worst.1), worst.0);
     eprintln!("{name}: worst {} ulps", worst.0);
 }

@@ -58,7 +58,10 @@ key ret
 sleep 1500
 type disks --check /home
 key ret
-sleep 4000
+# The check takes 7 s on emulated AArch64: wait for its result, not a fixed time,
+# or the next commands are typed while Disks still runs in the foreground.
+wait disks: /home: no problems found
+sleep 1000
 type disks --check /nowhere
 key ret
 sleep 1200

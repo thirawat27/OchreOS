@@ -7,20 +7,11 @@
 //! sets or removes a password (that would change the real account); the
 //! success path of `sudo`/`passwd` is the `users` boot case, on the test disk.
 
+use crate::check_all;
 use alloc::format;
 
 use rt::abi::{err, sig};
 use rt::{fs, proc, signal, sys, user};
-
-fn check_all(name: &str, checks: &[bool]) -> bool {
-    match checks.iter().position(|ok| !ok) {
-        None => true,
-        Some(i) => {
-            rt::println!("selftest: {}: check {} failed", name, i);
-            false
-        }
-    }
-}
 
 const DIR: &str = "/tmp/.perm";
 /// An ordinary user that has no account (so it can never be elevated).
